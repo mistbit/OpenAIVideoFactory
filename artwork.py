@@ -12,6 +12,15 @@ PAPER, INK, TEXT = "#f5f3e9", "#142724", "#40554d"
 PALETTES = [("#143f39", "#d7fa72"), ("#30283e", "#d9c2fa"), ("#442e26", "#ffc59d")]
 
 
+def spaced_text(text: str) -> str:
+    """Insert clean optical spacing between CJK characters and ASCII alphanumerics."""
+    if not text:
+        return ""
+    s = re.sub(r"([\u3400-\u9fff])([A-Za-z0-9])", r"\1 \2", text)
+    s = re.sub(r"([A-Za-z0-9])([\u3400-\u9fff])", r"\1 \2", s)
+    return s
+
+
 @lru_cache(maxsize=100)
 def font(size, bold=False):
     return ImageFont.truetype("/System/Library/Fonts/Hiragino Sans GB.ttc", size, index=2 if bold else 0)

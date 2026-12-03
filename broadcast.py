@@ -20,6 +20,7 @@ from huggingface_hub import try_to_load_from_cache
 from open_vivid_dub.atoms.render import SubtitleCue, write_srt_file
 from open_vivid_dub.media_tools import resolve_ffmpeg
 
+from artwork import spaced_text
 from editorial import Beat
 from job_progress import report, stage
 from narration import CUSTOM_VOICE, CUSTOM_REVISION, read_pcm
@@ -69,19 +70,63 @@ def video_encoder_args(ff: str, *, crf: str = "18") -> list[str]:
     ]
 
 
+def display_caption(text: str) -> str:
+    """Strip trailing non-expressive punctuation and add clean CJK/Latin optical spacing."""
+    s = (text or "").strip()
+    if not s:
+        return s
+    # Keep ？ and !, strip trailing commas, periods, semicolons, colons, enumeration commas.
+    s = re.sub(r"[，。；：、]+$", "", s)
+    s = re.sub(r"[，。；：、]+([”’」』])$", r"\1", s)
+    return spaced_text(s)
+
+
 def phrases(line):
-    matches = re.findall(r".+?(?:[。！？；，：、]+[”’」』]?|$)", line)
-    result = []
-    for part in matches or [line]:
+    """Segment Chinese narration cleanly on clause boundaries (never splitting on '、' or '：')."""
+    matches = re.findall(r".+?(?:[。！？；，]+[”’」』]?|$)", line)
+    parts = [m.strip() for m in matches if m.strip()] or [line.strip()]
+    merged = []
+    for part in parts:
         if (
-            result
-            and len(result[-1]) + len(part) <= 23
-            and not result[-1].endswith(("。", "？", "！"))
+            merged
+            and len(merged[-1]) + len(part) <= 23
+            and not merged[-1].endswith(("。", "？", "！", "。”", "？”", "！”"))
         ):
+            merged[-1] += part
+        else:
+            merged.append(part)
+    # Prevent awkward tiny fragments (< 8 chars) from flashing alone on screen.
+    result = []
+    for part in merged:
+        if result and len(part) < 8 and len(result[-1]) + len(part) <= 28:
             result[-1] += part
         else:
             result.append(part)
+    if len(result) > 1 and len(result[0]) < 8 and len(result[0]) + len(result[1]) <= 28:
+        result[1] = result[0] + result[1]
+        result.pop(0)
     return result
+
+
+def _stretch_wav(ff: str, src: Path, dst: Path, speed: float) -> Path:
+    subprocess.run(
+        [
+            ff,
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(src),
+            "-af",
+            f"atempo={speed:.4f}",
+            "-c:a",
+            "pcm_s16le",
+            str(dst),
+        ],
+        check=True,
+    )
+    return dst
 
 
 def normalized(text):
@@ -128,11 +173,12 @@ class Clip:
     kind: str
     line: str
     beat: object
-    path: Path
+    path: Path | None
     samples: np.ndarray
     start: int
     stop: int
     captions: list
+    section_meta: tuple[str, int, int, int] | None = None
 
 
 def write_audio(path, rate, samples):
@@ -196,13 +242,14 @@ def master_filter(ff, wav):
 
 
 def chapter_groups(brief, script, program):
-    if program and program.opening:
+    opening = program.opening_text(script) if program else ""
+    if opening:
         yield (
             "opening",
             None,
             "开场白",
             None,
-            [(program.opening, Beat(shot="title", hold=0.32))],
+            [(opening, Beat(shot="title", hold=0.32))],
         )
     for index, (source, story) in enumerate(
         zip(brief.stories, script.stories, strict=True)
@@ -227,6 +274,7 @@ def chapter_groups(brief, script, program):
 @stage("render")
 def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     folder = folder.resolve()
+    ff = resolve_ffmpeg()
     report("render",done=0,total=len(paths),note="正在对齐字幕和配音")
     aligner = None
     weights = try_to_load_from_cache(
@@ -241,61 +289,117 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     rate, _ = read_pcm(paths[0])
     frame_at = lambda sample: round(sample * FPS / rate)
     turns = []
+    section_chimes = []
     turn = (
         program.turn_samples(rate)
         if program and len(brief.stories) > 1
         else np.empty(0, np.float32)
     )
-    for kind, si, headline, source, lines in chapter_groups(brief, script, program):
-        chapters.append((cursor / rate, headline, source, kind))
-        for j, (line, beat) in enumerate(lines):
-            path = paths[len(clips)]
-            sr, raw = read_pcm(path)
-            if sr != rate:
-                raise ValueError("本期语音采样率不一致")
-            samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
-            sec = len(samples) / rate
-            last_line = j + 1 == len(lines)
-            hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
-            gap = round(rate * hold)
+    speech_rate = float(program.speech_rate) if program else 1.0
+    use_tempo = abs(speech_rate - 1.0) > 1e-3
+    unique_sections = list(dict.fromkeys(s.section for s in brief.stories if s.section))
+    section_counts = {
+        sec: sum(1 for s in brief.stories if s.section == sec) for sec in unique_sections
+    }
+    want_section_cards = bool(
+        program and program.section_cards and brief.digest_url and len(unique_sections) >= 2
+    )
+    seen_section = None
+    audio_idx = 0
+
+    with tempfile.TemporaryDirectory(dir=folder) as tempo_tmp:
+        tempo_dir = Path(tempo_tmp)
+        for kind, si, headline, source, lines in chapter_groups(brief, script, program):
             if (
-                len(turn)
+                want_section_cards
                 and kind == "story"
-                and last_line
-                and si + 1 < len(brief.stories)
+                and source is not None
+                and source.section
+                and source.section != seen_section
             ):
-                lead, tail = round(0.09 * rate), round(0.08 * rate)
-                turns.append(cursor + len(samples) + lead)
-                gap = max(gap, lead + len(turn) + tail)
-            stop = cursor + len(samples) + gap
-            timings = caption_offsets(
-                line, path, sec, aligner if not beat.spoken else None
-            )
-            caps = []
-            for k, (time, part) in enumerate(timings):
-                first = frame_at(cursor + round(time * rate))
-                caps.append((first, part))
-                last = frame_at(
-                    cursor
-                    + round((timings[k + 1][0] if k + 1 < len(timings) else sec) * rate)
-                )
-                if last > first:
-                    cues.append(
-                        SubtitleCue(len(cues) + 1, first / FPS, last / FPS, [part])
+                seen_section = source.section
+                sec_num = unique_sections.index(source.section) + 1
+                sec_samples = round(rate * 1.15)
+                chapters.append((cursor / rate, f"板块 · {source.section}", None, "section"))
+                section_chimes.append(cursor + round(rate * 0.12))
+                clips.append(
+                    Clip(
+                        None,
+                        "section",
+                        "",
+                        Beat(shot="title", hold=0.0),
+                        None,
+                        np.zeros(sec_samples, dtype=np.float32),
+                        cursor,
+                        cursor + sec_samples,
+                        [],
+                        section_meta=(
+                            source.section,
+                            sec_num,
+                            len(unique_sections),
+                            section_counts[source.section],
+                        ),
                     )
-            if beat.take:
-                takes[beat.take] = dict(
-                    label=beat.reveal or beat.take,
-                    seconds=sec,
-                    env=envelope(samples),
-                    quiet=internal_quiet(samples, rate),
-                    text=beat.spoken or line,
-                    direction=beat.direction,
                 )
-                shutil.copyfile(path, folder / f"take-{beat.take}.wav")
-            clips.append(Clip(si, kind, line, beat, path, samples, cursor, stop, caps))
-            cursor = stop
-    if len(clips) != len(paths):
+                cursor += sec_samples
+            chapters.append((cursor / rate, headline, source, kind))
+            for j, (line, beat) in enumerate(lines):
+                path = paths[audio_idx]
+                audio_idx += 1
+                if use_tempo:
+                    path = _stretch_wav(
+                        ff, path, tempo_dir / f"tempo-{audio_idx:03d}.wav", speech_rate
+                    )
+                sr, raw = read_pcm(path)
+                if sr != rate:
+                    raise ValueError("本期语音采样率不一致")
+                samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+                sec = len(samples) / rate
+                last_line = j + 1 == len(lines)
+                hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
+                gap = round(rate * hold)
+                next_same_section = (
+                    kind == "story"
+                    and si + 1 < len(brief.stories)
+                    and (
+                        not want_section_cards
+                        or brief.stories[si + 1].section == source.section
+                    )
+                )
+                if len(turn) and kind == "story" and last_line and next_same_section:
+                    lead, tail = round(0.09 * rate), round(0.08 * rate)
+                    turns.append(cursor + len(samples) + lead)
+                    gap = max(gap, lead + len(turn) + tail)
+                stop = cursor + len(samples) + gap
+                timings = caption_offsets(
+                    line, path, sec, aligner if not beat.spoken else None
+                )
+                caps = []
+                for k, (time, part) in enumerate(timings):
+                    shown = display_caption(part)
+                    first = frame_at(cursor + round(time * rate))
+                    caps.append((first, shown))
+                    last = frame_at(
+                        cursor
+                        + round((timings[k + 1][0] if k + 1 < len(timings) else sec) * rate)
+                    )
+                    if last > first:
+                        cues.append(
+                            SubtitleCue(len(cues) + 1, first / FPS, last / FPS, [shown])
+                        )
+                if beat.take:
+                    takes[beat.take] = dict(
+                        label=beat.reveal or beat.take,
+                        seconds=sec,
+                        env=envelope(samples),
+                        quiet=internal_quiet(samples, rate),
+                        text=beat.spoken or line,
+                        direction=beat.direction,
+                    )
+                    shutil.copyfile(path, folder / f"take-{beat.take}.wav")
+                clips.append(Clip(si, kind, line, beat, path, samples, cursor, stop, caps))
+                cursor = stop
+    if audio_idx != len(paths):
         raise ValueError("录音数量与节目分段不符")
     del aligner
     import mlx.core as mx
@@ -303,12 +407,17 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     mx.clear_cache()
     voice = np.zeros(cursor, np.float32)
     for c in clips:
-        voice[c.start : c.start + len(c.samples)] = c.samples
+        if c.kind != "section":
+            voice[c.start : c.start + len(c.samples)] = c.samples
     write_audio(folder / "narration.wav", rate, voice)
     mixed = voice.copy()
     if program is not None:
         for start in turns:
             mixed[start : start + len(turn)] += turn
+        for chime_start in section_chimes:
+            chime_len = min(int(rate * 0.28), max(0, len(mixed) - chime_start))
+            if chime_len > 0:
+                mixed[chime_start : chime_start + chime_len] += chapter_sound(chime_len, rate) * 1.15
         bgm = program.bgm_samples(len(mixed), rate, voice)
         if len(bgm):
             mixed += bgm
@@ -430,7 +539,12 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
             try:
                 for idx, c in enumerate(clips):
-                    if c.kind != "story":
+                    if c.kind == "section" and c.section_meta:
+                        from digest import PortraitSectionCardShot, SectionCardShot
+
+                        sec_cls = PortraitSectionCardShot if portrait else SectionCardShot
+                        shot = sec_cls(brief, *c.section_meta)
+                    elif c.kind != "story":
                         from digest import BookendShot, PortraitBookendShot
 
                         shot = (PortraitBookendShot if portrait else BookendShot)(brief, c.kind)

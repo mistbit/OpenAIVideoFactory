@@ -720,7 +720,10 @@ def worker(kind, folder, snapshot, sid, *, program=None):
     destination = renders / key
     if not (destination / "quality.json").is_file():
         paths = anchor_audio(
-            program.narration(line for s in active_script.stories for line in s.narration),
+            program.narration(
+                (line for s in active_script.stories for line in s.narration),
+                script=active_script,
+            ),
             cache,
         )
         with tempfile.TemporaryDirectory(dir=renders) as tmp:

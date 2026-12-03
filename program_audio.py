@@ -79,21 +79,42 @@ class ProgramSettings(BaseModel):
     aspect: Literal["16:9", "9:16"] = "16:9"
     bgm: bool = False
     bgm_volume: int = Field(default=12, ge=0, le=50)
+    speech_rate: float = Field(default=1.0, ge=0.85, le=1.25)
+    dynamic_opening: bool = False
+    section_cards: bool = False
 
     @field_validator("opening", "closing")
     @classmethod
     def single_paragraph(cls, value):
         return " ".join(value.split())
 
-    def narration(self, lines):
+    def opening_text(self, script=None) -> str:
+        """Return either a dynamic headline hook from the current edition or the static opening."""
+        if not self.opening:
+            return ""
+        if self.dynamic_opening and script is not None and getattr(script, "stories", None):
+            titles = [s.headline.strip("。！？ ") for s in script.stories[:2] if s.headline.strip()]
+            total = len(script.stories)
+            if len(titles) >= 2:
+                candidate = f"今天带你关注{titles[0]}、{titles[1]}等{total}条AI资讯。"
+                if len(candidate) <= 88:
+                    return candidate
+            if titles:
+                candidate = f"今天带你关注{titles[0]}等{total}条AI资讯。"
+                if len(candidate) <= 88:
+                    return candidate
+        return self.opening
+
+    def narration(self, lines, script=None):
+        opening = self.opening_text(script)
         return (
-            ([self.opening] if self.opening else [])
+            ([opening] if opening else [])
             + list(lines)
             + ([self.closing] if self.closing else [])
         )
 
     def render_key(self, script, extra_key: str = ""):
-        # Keep the exact v1 hash for default 16:9 / no-BGM settings so existing renders stay valid.
+        # Keep the exact v1 hash for default settings so existing renders stay valid.
         base_settings = self.model_dump_json(
             include={"opening", "closing", "page_turn", "volume"}
         )
@@ -104,11 +125,21 @@ class ProgramSettings(BaseModel):
         )
         if self.page_turn and self.volume:
             content += hashlib.sha256(TURN_FILE.read_bytes()).digest()
-        if self.aspect != "16:9" or (self.bgm and self.bgm_volume > 0):
+        has_new = (
+            self.aspect != "16:9"
+            or (self.bgm and self.bgm_volume > 0)
+            or abs(self.speech_rate - 1.0) > 1e-4
+            or self.dynamic_opening
+            or self.section_cards
+        )
+        if has_new:
             extra = {
                 "aspect": self.aspect,
                 "bgm": bool(self.bgm and self.bgm_volume > 0),
                 "bgm_volume": self.bgm_volume if self.bgm else 0,
+                "speech_rate": round(float(self.speech_rate), 3),
+                "dynamic_opening": self.dynamic_opening,
+                "section_cards": self.section_cards,
             }
             content += b"\0" + json.dumps(extra, sort_keys=True).encode()
             if self.bgm and self.bgm_volume > 0 and CUSTOM_BGM_FILE.is_file():

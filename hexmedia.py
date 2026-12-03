@@ -4,9 +4,11 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -77,9 +79,37 @@ def release_anchor_model():
             pass
 
 
+def tts_spoken_text(text: str) -> str:
+    """Normalize subtle TTS pronunciation traps while keeping display subtitles untouched."""
+    s = (text or "").strip()
+    if not s:
+        return s
+    # Strip diacritics on Latin letters (e.g. Alpöge -> Alpoge) without touching CJK.
+    out = []
+    for ch in s:
+        if ord(ch) > 127 and unicodedata.category(ch).startswith("L") and "LATIN" in unicodedata.name(ch, ""):
+            decomposed = unicodedata.normalize("NFKD", ch)
+            out.append("".join(c for c in decomposed if not unicodedata.combining(c)))
+        else:
+            out.append(ch)
+    s = "".join(out)
+    # Deduplicate bilingual brand stutters like 小米Xiaomi-...
+    s = re.sub(r"小米\s*Xiaomi[-_\s]*", "小米 ", s, flags=re.I)
+    # Make storage / colon / hyphen technical tokens natural for Chinese TTS.
+    s = re.sub(r"百\s*GB(?![A-Za-z])", "上百G", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*GB(?![A-Za-z])", r"\1 G", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*TB(?![A-Za-z])", r"\1 T", s, flags=re.I)
+    s = re.sub(r"([A-Za-z])[:/_]([A-Za-z0-9])", r"\1 \2", s)
+    s = re.sub(r"([A-Za-z0-9])-([A-Za-z])", r"\1 \2", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
 def voice_cache_name(text):
+    spoken = tts_spoken_text(text)
     ref_hash = hashlib.sha256((ROOT / "assets/serena-reference.wav").read_bytes()).hexdigest()
-    key = "|".join(("serena-v1", REVISION, ref_hash, REF_TEXT, text))
+    # Keep identical hash when text needs no pronunciation cleanup so existing WAV cache stays 100% warm.
+    key = "|".join(("serena-v1", REVISION, ref_hash, REF_TEXT, spoken))
     return hashlib.sha256(key.encode()).hexdigest() + ".wav"
 
 
@@ -95,14 +125,17 @@ def anchor_audio(lines, cache, *, force=False):
     reused = 0
     report("voice", done=0, total=len(lines))
     for n, text in enumerate(lines, 1):
+        spoken = tts_spoken_text(text)
         dest = cache / voice_cache_name(text)
         if force or not dest.exists():
             if engine is None:
                 engine = _load_anchor_engine()
-            mx.random.seed(31)
+            # Deterministic per-line seed variation keeps takes reproducible while avoiding identical openings.
+            seed = 31 + (int(hashlib.sha256(spoken.encode()).hexdigest()[:4], 16) % 97)
+            mx.random.seed(seed)
             pieces = []
             for item in engine.generate(
-                text=text,
+                text=spoken,
                 ref_audio=str(ref),
                 ref_text=REF_TEXT,
                 lang_code="chinese",
@@ -110,7 +143,7 @@ def anchor_audio(lines, cache, *, force=False):
                 top_p=0.9,
                 top_k=40,
                 repetition_penalty=1.08,
-                max_tokens=min(1600, max(160, 7 * len(text))),
+                max_tokens=min(1600, max(160, 7 * len(spoken))),
                 split_pattern="",
                 verbose=False,
             ):
@@ -395,7 +428,9 @@ def produce(brief, folder, *, prepare_only=False):
         lines = [line for s in script.stories for line in s.narration]
         if not prepare_only:
             program = load_program(folder.parents[1])
-            paths = anchor_audio(program.narration(lines), folder.parents[1] / ".audio")
+            paths = anchor_audio(
+                program.narration(lines, script=script), folder.parents[1] / ".audio"
+            )
         evidence = evidence_job.result()
     for story, record in zip(brief.stories, evidence, strict=True):
         story.evidence_image = record["file"]

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from artwork import H, W, font, paragraph, wrap
+from artwork import H, W, font, paragraph, spaced_text, wrap
 
 INK, SECOND, LINE = "#191a1e", "#555c67", "#dce0e5"
 ACCENTS = ("#3859c9", "#25705d", "#a34c35")
@@ -32,7 +32,7 @@ def subtitle(value):
     layer = Image.new("RGBA", (W, 155))
     d = ImageDraw.Draw(layer)
     face = font(47, False)
-    rows = wrap(d, value, face, 1640)
+    rows = wrap(d, spaced_text(value), face, 1640)
     y = (155 - 62 * len(rows)) / 2
     for i, row in enumerate(rows):
         d.text((W / 2, y + 62 * i), row, font=face, fill=INK, anchor="mt")

@@ -48,6 +48,16 @@ async page => {
             :paper?source.locator('blockquote.abstract:visible').first()
             :source.locator('article p:visible,main article p:visible,#js_content p:visible,main p:visible').filter({hasText:/.{60}/}).first();
           await el.waitFor({timeout:5000});
+          if (post) {
+            await source.evaluate(() => {
+              for (const node of document.querySelectorAll('a, button, span')) {
+                const t = (node.textContent || '').trim();
+                if (/^(Show more|Read more|查看更多|展开全文)$/i.test(t) && node.children.length === 0) {
+                  node.style.display = 'none';
+                }
+              }
+            }).catch(() => {});
+          }
           let txt=(await el.innerText()).trim();
           let citedPost=null;
           if(post && txt.length<165) {
