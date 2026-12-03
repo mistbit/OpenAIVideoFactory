@@ -458,7 +458,6 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
             json.dumps(receipts, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
-    ff = resolve_ffmpeg()
     from paper import PaperShot
 
     directed_comparison = any(c.beat.shot in {"listen", "compare"} for c in clips)

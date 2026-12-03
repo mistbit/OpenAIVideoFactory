@@ -11,11 +11,11 @@ from PIL import Image
 
 from broadcast import export_broadcast, video_encoder_args
 from digest import DigestShot, PortraitBookendShot, PortraitDigestShot
-from editorial import Beat, Brief, Script, save_json, strip_json_fence
+from editorial import Brief, Script, save_json, strip_json_fence
 from hexmedia import playwright_env, verify_film, voice_cache_name
 from local_editor import create_app
 from maintenance import cleanup_storage, disk_summary, rotate_log_if_needed
-from pipeline_tasks import TaskStore, drain, format_error_detail, read_worker_logs, sanitize_text
+from pipeline_tasks import TaskStore, drain, format_error_detail, sanitize_text
 from program_audio import ProgramSettings
 
 

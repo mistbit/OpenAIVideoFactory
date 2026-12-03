@@ -604,7 +604,7 @@ def portrait_subtitle(text):
     return layer
 
 
-def portrait_evidence_plate(path, publisher, host, color, marked=False):
+def portrait_evidence_plate(path, publisher, host, color):
     plate = Image.new("RGBA", (956, 650), (0, 0, 0, 0))
     g = ImageDraw.Draw(plate)
     g.rounded_rectangle((2, 2, 953, 647), 26, fill="white", outline=HAIR, width=3)
@@ -773,7 +773,6 @@ class PortraitDigestShot:
                 source.image_credit or source.source,
                 (source.evidence_page or source.url).host,
                 self.color,
-                bool(source.evidence_terms),
             )
         if source.supporting_image and source.related_urls:
             self.supporting = portrait_evidence_plate(
