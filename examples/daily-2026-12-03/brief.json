@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-03",
+  "edition_style": "paper",
+  "date_basis": "北京时间（UTC+8）按首发时间归档",
+  "stories": [
+    {
+      "id": "cbe7fe7c43bf",
+      "source": "Tether AI Research",
+      "url": "https://huggingface.co/blog/qvac/visionpsy2-blog",
+      "topic": "Tether 发布两款端侧视觉语言模型",
+      "facts": [
+        "Tether AI Research 在自己的 Hugging Face 社区文章发布 VisionPsy2，两款规格分别为八亿五千万参数和四亿九千万参数。",
+        "作者把它定位为在设备本地处理图像的视觉语言模型，场景包括相机、屏幕截图和文档。没有本节目的设备速度实测。"
+      ],
+      "image": null,
+      "image_credit": "",
+      "evidence_image": null,
+      "evidence_text": "VisionPsy2 introduces two",
+      "feed_url": "https://huggingface.co/blog/feed.xml",
+      "published_at": "2026-12-03T05:01:31Z",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts",
+      "evidence_terms": [
+        "VisionPsy2-850M",
+        "VisionPsy2-490M"
+      ]
+    },
+    {
+      "id": "7f006054e4be",
+      "source": "Google",
+      "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/",
+      "topic": "谷歌更新实时语音与口译模型",
+      "facts": [
+        "谷歌发布 Gemini 4 Live 及实时口译模型。按谷歌数据，对话模型首声等待从超过一秒降到零点三九秒。",
+        "实时口译覆盖七十多种语言，译音启动从三秒多缩到不到两秒。逐步进入谷歌翻译和 Google Meet。"
+      ],
+      "image": null,
+      "image_credit": "",
+      "evidence_image": null,
+      "evidence_text": "cutting initial latency down to 0.39 seconds",
+      "feed_url": "https://blog.google/rss/",
+      "published_at": "2026-12-02T17:00:00Z",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts",
+      "evidence_terms": [
+        "0.39 seconds"
+      ]
+    },
+    {
+      "id": "aws-ops",
+      "source": "AWS",
+      "topic": "AWS 将代码变更风险分析正式商用",
+      "url": "https://aws.amazon.com/about-aws/whats-new/2026/12/ops-agent-code-change-analysis/",
+      "facts": [
+        "AWS Ops Agent 的代码变更风险分析结束预览并正式可用，可在代码部署之前评估改动。",
+        "它借助连接的代码仓库及运行环境判断改动是否会让监控告警、访问权限或数据流出问题。",
+        "团队可按分支选检查深度，例如日常改动使用较快的静态分析，合并主分支时跑验证测试。"
+      ],
+      "evidence_text": "You can now set review depth",
+      "feed_url": "https://aws.amazon.com/about-aws/whats-new/recent/feed/",
+      "publication_date": "2026-12-03",
+      "published_at": "2026-12-03T00:00:00+08:00",
+      "evidence_terms": [
+        "set review depth for each branch",
+        "merges to the main branch run verification testing"
+      ]
+    }
+  ]
+}

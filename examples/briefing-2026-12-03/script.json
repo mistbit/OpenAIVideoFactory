@@ -1,0 +1,186 @@
+{
+  "date": "2026-12-03",
+  "writer": "river/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "stories": [
+    {
+      "id": "tasks",
+      "headline": "Gemini 后台任务免费范围扩大",
+      "deck": "免费用户现在也能在更多地方用上后台任务，但得先看自己符不符合条件。",
+      "highlights": [
+        "覆盖190个国家和地区",
+        "限年满18岁的符合条件用户",
+        "最多同时跑15项任务"
+      ],
+      "narration": [
+        "想让人工智能盯着机票，降到预算就提醒你？谷歌把这项后台任务的免费范围，扩大到了一百九十个国家和地区。",
+        "十二月三日，五条快讯。两款模型有了新用法，写代码多了个选择，还有一场让人工智能自己做研究的考试。",
+        "注意这个数字。它是扩区后的总数。按谷歌的帮助说明，你需要年满十八岁，同时最多能跑十五个任务。"
+      ],
+      "beats": [
+        {
+          "graphic": "globe",
+          "supertitle": "Gemini 后台任务\n免费扩区",
+          "note": "个国家和地区",
+          "display_value": "190",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。"
+        },
+        {
+          "graphic": "agenda",
+          "supertitle": "12 月 3 日，五条快讯",
+          "note": "",
+          "display_value": "",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。"
+        },
+        {
+          "graphic": "evidence",
+          "supertitle": "谁能免费用？",
+          "note": "Google Gemini · 官方公告",
+          "display_value": "",
+          "hold": 0.32,
+          "direction": "像边指原文边向听众解释，重点词稍重，逗号轻停，语速流畅，不拖尾。"
+        }
+      ]
+    },
+    {
+      "id": "glm",
+      "headline": "Mistral 云端上架智谱 GLM-5.4",
+      "deck": "原来用 GLM-5.3 的客户不用换接口，就能在同一个云端 API 里用上新版。",
+      "highlights": [
+        "官方账号确认云端上架",
+        "沿用同一个 Mistral Cloud API",
+        "新版支持图像输入"
+      ],
+      "narration": [
+        "模型消息。智谱的旗舰模型已经接入欧洲的米斯特拉尔云。原先接五点三版的开发者，可以沿用同一个接口。",
+        "新版也能看图。比如排查一个界面问题，可以把截图直接交给模型，省去把每个按钮的位置描述一遍。"
+      ],
+      "beats": [
+        {
+          "graphic": "layers",
+          "supertitle": "智谱模型，\n多了一个云入口",
+          "note": "Mistral Cloud",
+          "display_value": "GLM-5.4",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。",
+          "examples": [
+            "界面截图",
+            "GLM-5.4",
+            "云端 API"
+          ]
+        },
+        {
+          "graphic": "evidence",
+          "supertitle": "现在能把截图交给模型",
+          "note": "Mistral · 官方说明",
+          "display_value": "",
+          "hold": 0.32,
+          "direction": "像边指原文边向听众解释，重点词稍重，逗号轻停，语速流畅，不拖尾。"
+        }
+      ]
+    },
+    {
+      "id": "live",
+      "headline": "Gemini Live 新增两千多种预设声音",
+      "deck": "做实时语音应用的开发者，现在可以从更大的音色库里挑声音。",
+      "highlights": [
+        "面向 AI Studio 和 Live API",
+        "新增超过2000种预设音色",
+        "支持画面变化时主动开口"
+      ],
+      "narration": [
+        "再看语音开发。谷歌的实时助手可以在屏幕画面变化时主动开口。想给它配一副合适的声音，现在有两千多种预设音色可选。",
+        "原文列了两个入口：谷歌的开发工作台，以及实时语音接口。做语音应用的人，可以直接从这批声音里挑。"
+      ],
+      "beats": [
+        {
+          "graphic": "sound",
+          "supertitle": "给语音助手选声音",
+          "note": "开发者预设音色",
+          "display_value": "2,000+",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。"
+        },
+        {
+          "graphic": "evidence",
+          "supertitle": "在哪能选这些声音？",
+          "note": "Google · Gemini 4 Live",
+          "display_value": "",
+          "hold": 0.32,
+          "direction": "像边指原文边向听众解释，重点词稍重，逗号轻停，语速流畅，不拖尾。"
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "headline": "Grok Build 接入 GPT-6 全系列",
+      "deck": "原来在 Cursor 里的用户，留在这个编程工具也能选 OpenAI 的模型了。",
+      "highlights": [
+        "提供 GPT-6 全系列模型",
+        "点名 Astra 与 Sol 6.2",
+        "未披露具体套餐价格"
+      ],
+      "narration": [
+        "开发工具这边，原来叫 Cursor 的编辑器，现在叫 Grok Build。团队今天确认，会提供 OpenAI 的整个 GPT 六系列。",
+        "公告里点名了 Astra 和 Sol 六点二。对已经在这个编辑器里写代码的人，变化很直接，多了模型可以选。"
+      ],
+      "beats": [
+        {
+          "graphic": "selector",
+          "supertitle": "在同一个编辑器里\n换模型",
+          "note": "Grok Build",
+          "display_value": "GPT-6",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。",
+          "examples": [
+            "Grok Build",
+            "Astra",
+            "Sol 6.2"
+          ]
+        },
+        {
+          "graphic": "evidence",
+          "supertitle": "官方点名了两个选项",
+          "note": "Grok Build · 官方公告",
+          "display_value": "",
+          "hold": 0.32,
+          "direction": "像边指原文边向听众解释，重点词稍重，逗号轻停，语速流畅，不拖尾。"
+        }
+      ]
+    },
+    {
+      "id": "rsi",
+      "headline": "AI 做 AI 研究，差距补了近三成",
+      "deck": "这个分数衡量的是离理论最优还差多少，不是答对了多少题。",
+      "highlights": [
+        "45 道研发任务来自约60人",
+        "每题有基线和预算限制",
+        "Astra 弥合差距 29.7%"
+      ],
+      "narration": [
+        "最后看研究。六十名左右的研究人员拿出四十五道真实研发题，让模型从一个能跑的方案出发，在固定预算内改进它。",
+        "按发布方的测试，表现最好的模型把起点到理论最优之间的差距，平均缩小了百分之二十九点七。计分看的是方案进步了多少。"
+      ],
+      "beats": [
+        {
+          "graphic": "gauge",
+          "supertitle": "AI 做 AI 研究，\n能推进多少？",
+          "note": "平均缩小的差距",
+          "display_value": "29.7%",
+          "hold": 0.17,
+          "direction": "像科技新闻主播把今日最值得知道的一件事告诉听众。节奏明快，重读变化，数字清晰，句尾自然收住。"
+        },
+        {
+          "graphic": "evidence",
+          "supertitle": "29.7% 衡量的是什么？",
+          "note": "Scale Labs · 发布方评测",
+          "display_value": "",
+          "hold": 0.32,
+          "direction": "像边指原文边向听众解释，重点词稍重，逗号轻停，语速流畅，不拖尾。"
+        }
+      ]
+    }
+  ],
+  "editorial_note": "Magpie 根据当日一手资料起草；编辑复核数字、公告时间和适用条件，重排为头条、速览、分类短讯。"
+}

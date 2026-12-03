@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.playwright-cli/
+node_modules/
+.venv/
+output/
+.DS_Store
+# Earlier local voice take; the daily pipeline uses assets/serena-reference.wav.
+/assets/narrator.wav

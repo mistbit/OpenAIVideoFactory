@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+ovd=${OPENVIVIDDUB_DIR:-"$(dirname "$root")/OpenVividDub"}
+python_bin=${FACTORY_PYTHON:-"$ovd/.venv/bin/python"}
+if [ ! -x "$python_bin" ]; then
+    echo "找不到 OpenVividDub Python 环境。可用 OPENVIVIDDUB_DIR 或 FACTORY_PYTHON 指定。" >&2
+    exit 1
+fi
+exec "$python_bin" "$root/factory.py" "$@"

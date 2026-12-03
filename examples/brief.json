@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-03",
+  "stories": [
+    {
+      "id": "gemini-live",
+      "visual": "speech",
+      "source": "Google",
+      "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/",
+      "topic": "谷歌更新实时对话与翻译模型",
+      "facts": [
+        "Gemini 4 Live 面向实时语音对话，Live Translate 面向语音翻译。",
+        "按谷歌的说法，实时翻译覆盖超过七十种语言，翻译时的等待有所缩短。",
+        "谷歌列出的体验入口包括 Gemini 应用、Google 翻译和 Google AI Studio。",
+        "开发者能在 Google AI Studio 使用超过两千种预设声音。两款模型也计划用于谷歌预告十二月十日推出的智能眼镜。"
+      ]
+    },
+    {
+      "id": "claude-watch",
+      "visual": "watch",
+      "source": "Anthropic",
+      "url": "https://support.claude.com/en/articles/18637277-use-claude-for-apple-watch",
+      "topic": "在苹果手表上与 Claude 对话",
+      "facts": [
+        "可以从手表开始语音会话，也可以继续最近的对话。",
+        "手表需运行 watchOS 26 或更新版本，并与装有最新版 Claude 应用的 iPhone 配对。",
+        "先在手机上登录，手表连接无线局域网或蜂窝网络时，也能离开手机使用。",
+        "音乐或来电中断对话后，可以点手表上的继续按钮恢复。企业版默认关闭这一功能，可由管理员开启。"
+      ]
+    },
+    {
+      "id": "fish-speech",
+      "visual": "timeline",
+      "source": "Fish Audio",
+      "url": "https://docs.fish.audio/developer-guide/models-pricing/models/s3-pro",
+      "topic": "给语音合成稿加上朗读指令",
+      "facts": [
+        "Fish Audio 的 S3 Pro 文字转语音模型支持六十八种语言。",
+        "可以在文本中用方括号添加表演指令，也可以编排多个说话人的对白。",
+        "提供标准语音合成接口和带时间戳的接口；制作字幕时可以使用时间戳。",
+        "官方提供相同模型的免费试用入口，受公平使用限制，定位是测试、做原型和开发。"
+      ]
+    }
+  ]
+}

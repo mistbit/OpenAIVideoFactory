@@ -1,0 +1,138 @@
+{
+  "date": "2026-12-03",
+  "edition_style": "briefing",
+  "date_basis": "北京时间；按官方公告、官方账号公开确认或 RSS 时间入选。",
+  "stories": [
+    {
+      "id": "tasks",
+      "source": "Google Gemini",
+      "url": "https://x.com/GeminiApp/status/2128202754875441383",
+      "topic": "Gemini 后台任务免费扩至 190 个国家和地区",
+      "facts": [
+        "这是免费使用范围扩大，并非新增190个国家，且限符合条件的用户。",
+        "官推宣布覆盖190个国家和地区；帮助页列举了跟踪机票、酒店降价的用途。使用需满18岁，同时最多15项任务。"
+      ],
+      "image": "01-head.png",
+      "image_credit": "Google Gemini 原文浏览器截图",
+      "evidence_image": "01-marked.png",
+      "evidence_text": "We’re expanding Tasks",
+      "evidence_terms": [
+        "free of charge",
+        "190 countries and territories"
+      ],
+      "feed_url": "https://x.com/GeminiApp/status/2128202754875441383",
+      "related_urls": [
+        "https://support.google.com/gemini/answer/17094507?hl=en"
+      ],
+      "section": "要闻",
+      "published_at": "2026-12-03T03:00:51+08:00",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts",
+      "supporting_text": "You can have up to 15 tasks running at a given time.",
+      "supporting_image": "01-supporting.png"
+    },
+    {
+      "id": "glm",
+      "source": "Mistral",
+      "url": "https://mistral.ai/news/glm-5-4/",
+      "topic": "Mistral 确认上线智谱 GLM-5.4",
+      "facts": [
+        "本日是 Mistral 官方账号确认云端上架的消息，模型本身此前已发布。原用 GLM-5.3 的客户可继续用同一个 Mistral Cloud API。",
+        "GLM-5.4 支持图像输入，可配合界面截图、架构图使用。"
+      ],
+      "image": "02-head.png",
+      "image_credit": "Mistral 原文浏览器截图",
+      "evidence_image": "02-marked.png",
+      "evidence_text": "GLM-5.4 also takes image input",
+      "evidence_terms": [
+        "image input",
+        "UI screenshots"
+      ],
+      "feed_url": "https://x.com/MistralAI/status/2128172448981885077",
+      "related_urls": [],
+      "section": "模型",
+      "published_at": "2026-12-03T01:00:26+08:00",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts"
+    },
+    {
+      "id": "live",
+      "source": "Google",
+      "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/",
+      "topic": "Gemini Live 给开发者增加两千多种预设声音",
+      "facts": [
+        "Google 给 AI Studio 和 Gemini Live API 开发者新增超过2000种预设音色。",
+        "实时对话模型 Gemini 4 Live 也支持主动视频，开发者可以让模型在摄像头或屏幕画面改变时主动开口；官方用游戏中的敌人进入视野等场景作例。"
+      ],
+      "image": "03-head.png",
+      "image_credit": "Google 原文浏览器截图",
+      "evidence_image": "03-marked.png",
+      "evidence_text": "We’ve also added more than 2,000 preset voices",
+      "evidence_terms": [
+        "2,000 preset voices",
+        "Gemini Live API"
+      ],
+      "feed_url": "https://blog.google/rss/",
+      "related_urls": [],
+      "section": "模型",
+      "published_at": "2026-12-03T01:00:00+08:00",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts"
+    },
+    {
+      "id": "build",
+      "source": "Grok Build",
+      "url": "https://x.com/build/status/2128274521883054094",
+      "topic": "Grok Build 宣布接入 GPT-6 全系列",
+      "facts": [
+        "Grok Build 官方宣布提供 OpenAI 的 GPT-6 系列，点名 Astra 与 Sol 6.2。",
+        "OpenAI 的更新说明双方达成新协议，原 Cursor 用户留在这个编程工具也有 OpenAI 模型可选。本条未披露具体套餐价格。"
+      ],
+      "image": "04-head.png",
+      "image_credit": "Grok Build 原文浏览器截图",
+      "evidence_image": "04-marked.png",
+      "evidence_text": "OpenAI models will now",
+      "evidence_terms": [
+        "Grok Build",
+        "Astra, Sol 6.2"
+      ],
+      "feed_url": "https://x.com/build/status/2128274521883054094",
+      "related_urls": [
+        "https://openai.com/index/our-decision-on-cursor-following-its-acquisition-by-spacex/"
+      ],
+      "section": "开发工具",
+      "published_at": "2026-12-03T07:46:02+08:00",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts"
+    },
+    {
+      "id": "rsi",
+      "source": "Scale Labs",
+      "url": "https://labs.scale.com/blog/rsi-bench",
+      "topic": "AI 做 AI 研究，离目标还有多远？",
+      "facts": [
+        "Scale 发布 RSI Bench，约60名研究人员贡献45道研发任务。每题提供可工作的基线和有限的计算、时间预算。",
+        "按发布方平均得分，GPT-6.2 Astra 弥合基线与理论最优之间差距的29.7%。这是差距缩小比例，并非答对题目的比例，也不是专家基准。"
+      ],
+      "image": "05-head.png",
+      "image_credit": "Scale Labs 原文浏览器截图",
+      "evidence_image": "05-marked.png",
+      "evidence_text": "Averaged over all 45 tasks",
+      "evidence_terms": [
+        "all 45 tasks",
+        "29.7% of the gap"
+      ],
+      "feed_url": "https://x.com/ScaleAILabs/status/2128216058708492468",
+      "related_urls": [],
+      "section": "研究",
+      "published_at": "2026-12-03T03:53:43+08:00",
+      "publication_date": "2026-12-03",
+      "chart": null,
+      "visual": "facts"
+    }
+  ]
+}

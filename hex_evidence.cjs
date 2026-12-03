@@ -1,0 +1,82 @@
+async page => {
+  const spec = SPEC;
+  await page.setViewportSize({ width: 1100, height: 720 });
+  // The saved response keeps the edition's exact text and order throughout this run.
+  await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+  await page.goto(spec.snapshot, {waitUntil:'domcontentloaded'});
+  await page.addStyleTag({content:'body{font:22px/1.65 system-ui;color:#17191c;background:#fff}li{max-width:880px}li img,li svg{display:none}'});
+  const matches = await page.evaluate(() => {
+    const all=[];
+    for (const h of document.querySelectorAll('h3[id]')) {
+      for(let node=h.nextElementSibling; node && !/^H[123]$/.test(node.tagName); node=node.nextElementSibling) {
+        if(!['OL','UL'].includes(node.tagName)) continue;
+        for(const el of node.children) {
+          if(el.tagName!=='LI') continue;
+          el.dataset.issueRow=String(all.length);
+          all.push(el.innerText.trim());
+        }
+      }
+    }
+    return all;
+  });
+  if(matches.length!==spec.items.length) throw Error('日报条目数和截图定位不一致 '+matches.length);
+  const result=new Array(matches.length);
+  for(let i=0;i<matches.length;i++) {
+    const story=spec.items[i];
+    if(!matches[i].includes(story.topic)) throw Error('条目标题与网页不同 '+story.id);
+    await page.locator('[data-issue-row="'+i+'"]').screenshot({path:story.fallback,animations:'disabled',timeout:6000});
+    result[i]={id:story.id, type:'日报转述',url:spec.issue,file:story.fallback,excerpt:matches[i]};
+  }
+  let next=0;
+  const worker=async()=>{
+    const source=await page.context().newPage();
+    try {
+      await source.setViewportSize({width:1000,height:740});
+      while(next<matches.length) {
+        const i=next++, story=spec.items[i], parsed=new URL(story.url);
+        const post=parsed.hostname==='x.com' && parsed.pathname.match(/\/status\/(\d+)/);
+        if(story.url===spec.issue || parsed.hostname==='weixin.sogou.com') continue;
+        const paper=parsed.hostname==='arxiv.org';
+        const target=post?'https://platform.twitter.com/embed/Tweet.html?id='+post[1]:story.url;
+        try {
+          const resp=await source.goto(target,{waitUntil:'domcontentloaded',timeout:12000});
+          if(!resp || !resp.ok()) throw Error('来源 HTTP '+resp?.status());
+          let el=post?source.locator('[data-testid="tweetText"]:visible').first()
+            :paper?source.locator('blockquote.abstract:visible').first()
+            :source.locator('article p:visible,main article p:visible,#js_content p:visible,main p:visible').filter({hasText:/.{60}/}).first();
+          await el.waitFor({timeout:5000});
+          let txt=(await el.innerText()).trim();
+          let citedPost=null;
+          if(post && txt.length<165) {
+            // Short quote posts often carry the announcement in the embedded original.
+            try {
+              const info=await source.request.get('https://cdn.syndication.twimg.com/tweet-result',{
+                params:{id:post[1],lang:'en',token:'0'},timeout:5000});
+              const quote=(await info.json()).quoted_tweet;
+              if(quote && /^\d+$/.test(quote.id_str) && quote.text.length>txt.length) {
+                const embedded=await page.context().newPage();
+                try {
+                  await embedded.goto('https://platform.twitter.com/embed/Tweet.html?id='+quote.id_str,{waitUntil:'domcontentloaded',timeout:12000});
+                  const quoted=embedded.locator('[data-testid="tweetText"]:visible').first();
+                  const text=(await quoted.innerText({timeout:5000})).trim();
+                  if(text.length>txt.length) {
+                    await quoted.screenshot({path:story.original,animations:'disabled',timeout:5000});
+                    citedPost={id:story.id,type:'X 引用的原帖',url:embedded.url(),linked_from:story.url,file:story.original,excerpt:text};
+                  }
+                } finally {await embedded.close();}
+              }
+            } catch {}
+          }
+          if(citedPost) {result[i]=citedPost;continue;}
+          if(txt.length<12 || /enable javascript|verify you are human|consent to|cookies to continue|验证后继续/i.test(txt)) throw Error('正文不可读');
+          const bounds=await el.boundingBox();
+          if(!bounds || bounds.width<160 || bounds.height>1800) throw Error('正文截图尺寸异常');
+          await el.screenshot({path:story.original,animations:'disabled',timeout:5000});
+          result[i]={id:story.id,type:post?'X 原帖':paper?'论文摘要':'引用页正文',url:source.url(),file:story.original,excerpt:txt};
+        } catch(err) {result[i].detail=String(err).split('\n')[0].slice(0,180);}
+      }
+    } finally {await source.close();}
+  };
+  await Promise.all([worker(),worker(),worker()]);
+  return result;
+}

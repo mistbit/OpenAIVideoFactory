@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-03",
+  "sources": [
+    {
+      "source": "Google Gemini",
+      "url": "https://x.com/GeminiApp/status/2128202754875441383",
+      "feed": "https://x.com/GeminiApp/status/2128202754875441383",
+      "published_at": "2026-12-03T03:00:51+08:00",
+      "captured_at": "2026-12-03T16:20:49+08:00",
+      "excerpt_locator": "We’re expanding Tasks",
+      "head": {
+        "file": "01-head.png",
+        "sha256": "be4fa6dc200a93d8ca9a343cb0f5f707a0e1e77cf0b57ba1f3428103ea252109"
+      },
+      "detail": {
+        "file": "01-detail.png",
+        "sha256": "0dcf277b378c3792f797b5fc33b94e55125434d07223fcd4723cfdeb5fee0026"
+      },
+      "context": {
+        "file": "01-context.png",
+        "sha256": "7e0e5735706ee18595ce2a79ffbff40ad443b51191542af5b450a8f7f10e29f2"
+      },
+      "marked": {
+        "file": "01-marked.png",
+        "sha256": "a44b56a866f8cfb9d053d4acd0dd061230297e214eaa05891939b47d16e756ad"
+      },
+      "supporting": {
+        "file": "01-supporting.png",
+        "sha256": "c70e09ab4a1e141e6e3282ed8c695492b7c260a84f074ebff6cf0386f2b57c59",
+        "url": "https://support.google.com/gemini/answer/17094507?hl=en",
+        "captured_at": "2026-12-03T16:24:17+08:00"
+      }
+    },
+    {
+      "source": "Mistral",
+      "url": "https://mistral.ai/news/glm-5-4/",
+      "feed": "https://x.com/MistralAI/status/2128172448981885077",
+      "published_at": "2026-12-03T01:00:26+08:00",
+      "captured_at": "2026-12-03T16:20:59+08:00",
+      "excerpt_locator": "GLM-5.4 also takes image input",
+      "head": {
+        "file": "02-head.png",
+        "sha256": "6d06dde32d1297481a69d2bb265756c56b28fbf333816b90d1bc521c8e0b14ca",
+        "captured_at": "2026-12-03T16:24:17+08:00"
+      },
+      "detail": {
+        "file": "02-detail.png",
+        "sha256": "e5dc9e89b61b1da53bd498c6f814c0b4e813a0c03528221cf89b6885f53c9848"
+      },
+      "context": {
+        "file": "02-context.png",
+        "sha256": "9a527c4f56220d5668e6b425affe494e3ce577e6c72d345781ec2bcccf5c2fab"
+      },
+      "marked": {
+        "file": "02-marked.png",
+        "sha256": "f14add91d1166f1c7dee0ee4415751cf9617c558d558defd437411663d361544"
+      }
+    },
+    {
+      "source": "Google",
+      "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/",
+      "feed": "https://blog.google/rss/",
+      "published_at": "2026-12-03T01:00:00+08:00",
+      "captured_at": "2026-12-03T16:21:04+08:00",
+      "excerpt_locator": "We’ve also added more than 2,000 preset voices",
+      "head": {
+        "file": "03-head.png",
+        "sha256": "bb309449eae04414cebde01fb0cb18b50daafb150a489acc4b88931c5ad5837c"
+      },
+      "detail": {
+        "file": "03-detail.png",
+        "sha256": "b11811a0c07d2f2ea9c7520bac83b30062adf7e38af2f4d2fb3eb98d84437b3b"
+      },
+      "context": {
+        "file": "03-context.png",
+        "sha256": "f5eac28692d9c13e021e5c665fb25887b67a25107958c625334b3a82f80d5df7"
+      },
+      "marked": {
+        "file": "03-marked.png",
+        "sha256": "507f82a99a9934f1f341d017c665e4d06ecd7ee0a040101da0e3c557ed94efd4"
+      }
+    },
+    {
+      "source": "Grok Build",
+      "url": "https://x.com/build/status/2128274521883054094",
+      "feed": "https://x.com/build/status/2128274521883054094",
+      "published_at": "2026-12-03T07:46:02+08:00",
+      "captured_at": "2026-12-03T16:20:58+08:00",
+      "excerpt_locator": "OpenAI models will now",
+      "head": {
+        "file": "04-head.png",
+        "sha256": "eb6b61c025533bc3e6c471281a3e3a26c89ff6290a3984dd337c7cbda3c76205"
+      },
+      "detail": {
+        "file": "04-detail.png",
+        "sha256": "1b047afc08b77660d79007497f4765b85448edd5eebbda2a75d88a838fa82e48"
+      },
+      "context": {
+        "file": "04-context.png",
+        "sha256": "763250d7b46fd41f59cc5289179af3915a9bd958a22e57c63ae0b6e586773ab1"
+      },
+      "marked": {
+        "file": "04-marked.png",
+        "sha256": "f5dd5c740c2f04f7641c324b98076954f79524917082dd43134c9a6eeddb7a8d"
+      }
+    },
+    {
+      "source": "Scale Labs",
+      "url": "https://labs.scale.com/blog/rsi-bench",
+      "feed": "https://x.com/ScaleAILabs/status/2128216058708492468",
+      "published_at": "2026-12-03T03:53:43+08:00",
+      "captured_at": "2026-12-03T16:21:06+08:00",
+      "excerpt_locator": "Averaged over all 45 tasks",
+      "head": {
+        "file": "05-head.png",
+        "sha256": "122ad0d74744cb0c72b5b08cc3902674fc6a2bd50327de00d8a2583c3d4b640c"
+      },
+      "detail": {
+        "file": "05-detail.png",
+        "sha256": "5fdb16d795af17ba10c19b3aed08d9f6a7c9d2e1819617b8e71a289ad10673c8"
+      },
+      "context": {
+        "file": "05-context.png",
+        "sha256": "b9a91b92687b845af7b26ba36e285e781c300fc8f5372dd8acdc99407017e263"
+      },
+      "marked": {
+        "file": "05-marked.png",
+        "sha256": "d2402099a6874a8733f24553ce759545216fa913602b137d167de61126d7c9f9"
+      }
+    }
+  ]
+}
