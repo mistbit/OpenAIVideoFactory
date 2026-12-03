@@ -28,6 +28,9 @@ const paths = {
     '<path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   terminal: '<path d="m4 17 6-6-6-6m8 14h8"/>',
+  sparkles:
+    '<path d="m12 3 1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8-4.7-1.8 4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 };
 
 const icon = (name) =>
@@ -614,6 +617,7 @@ function setMode(next) {
     video.removeAttribute("src");
     video.load();
     $("chapters").append(node("p", "no-results", "点击上方「合成整期」后可在此按章节预览"));
+    renderPublishPack();
     return;
   }
   if (video.getAttribute("src") !== film.url) {
@@ -622,6 +626,7 @@ function setMode(next) {
   }
   $("download").href = film.url;
   $("download-srt").href = film.url.replace("video.mp4", "captions.srt");
+  renderPublishPack();
 
   film.chapters.forEach((c, idx) => {
     const b = node("button", "chapter" + (idx === 0 ? " active" : ""));
@@ -641,6 +646,199 @@ function setMode(next) {
 
 $("edit-tab").onclick = () => setMode("edit");
 $("film-tab").onclick = () => setMode("film");
+
+/* ===== Publish Title Generator ===== */
+async function copyText(text, label = "已复制到剪贴板") {
+  if (!text) return;
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+  } else {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  notice(label);
+}
+
+function safeFileName(title, fallback = "AI新闻") {
+  const cleaned = (title || "")
+    .replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || fallback;
+}
+
+let descMode = "long";
+
+function currentDescription(pack) {
+  if (!pack) return "";
+  return descMode === "short"
+    ? pack.description_short || pack.summary || ""
+    : pack.description_long || pack.summary || pack.description_short || "";
+}
+
+function renderDescriptionBox() {
+  const pack = edition?.publish;
+  const text = currentDescription(pack);
+  $("publish-desc").value = text;
+  $("desc-count").textContent = Array.from(text).length + " 字";
+  document.querySelectorAll(".desc-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.descTab === descMode);
+  });
+}
+
+document.querySelectorAll(".desc-tab").forEach((tab) => {
+  tab.onclick = () => {
+    descMode = tab.dataset.descTab;
+    renderDescriptionBox();
+  };
+});
+
+function renderPublishPack() {
+  const pack = edition?.publish;
+  const hasTitles = Boolean(pack?.titles?.length);
+  $("titles-empty").hidden = hasTitles;
+  $("titles-content").hidden = !hasTitles;
+  $("copy-desc-btn").hidden = !hasTitles;
+  $("gen-titles-btn").innerHTML =
+    icon("sparkles") + (hasTitles ? "换一批标题与简介" : "生成标题与简介");
+  $("publish-hint").textContent = hasTitles
+    ? `${pack.titles.length} 个候选标题 + 双版本简介 · 点击可设为本期主标题`
+    : "一键生成 5 个标题 + 双版本简介";
+
+  if (!hasTitles) {
+    $("download").download = "AI新闻.mp4";
+    $("download-srt").download = "AI新闻.srt";
+    return;
+  }
+
+  const activeTitle = pack.selected || pack.titles[0].title;
+  const baseName = safeFileName(activeTitle);
+  $("download").download = baseName + ".mp4";
+  $("download-srt").download = baseName + ".srt";
+
+  const listEl = $("title-options");
+  listEl.replaceChildren();
+  for (const opt of pack.titles) {
+    const isSelected = opt.title === activeTitle;
+    const row = node("div", "title-option" + (isSelected ? " selected" : ""));
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+
+    const body = node("div", "title-option-body");
+    body.append(node("span", "title-option-text", opt.title));
+    if (opt.reason) body.append(node("span", "title-option-reason", opt.reason));
+
+    const copyBtn = node("button", "btn secondary compact");
+    copyBtn.type = "button";
+    copyBtn.innerHTML = icon("copy") + "复制";
+    copyBtn.onclick = attempt(async (e) => {
+      e.stopPropagation();
+      await copyText(opt.title, "已复制标题");
+    });
+
+    const pick = attempt(async () => {
+      edition.publish = await api("edition/" + edition.id + "/titles", "PUT", {
+        selected: opt.title,
+      });
+      renderPublishPack();
+      notice("已设为本期主标题（下载文件名已同步）");
+    });
+    row.onclick = pick;
+    row.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        pick();
+      }
+    };
+
+    row.append(node("span", "title-style-chip", opt.style), body, copyBtn);
+    listEl.append(row);
+  }
+
+  renderDescriptionBox();
+  const tagsBox = $("publish-tags");
+  tagsBox.replaceChildren();
+  for (const tag of pack.tags || []) {
+    const chipBtn = node("button", "tag-chip", "#" + tag);
+    chipBtn.type = "button";
+    chipBtn.onclick = attempt(() => copyText("#" + tag, "已复制 #" + tag));
+    tagsBox.append(chipBtn);
+  }
+}
+
+$("publish-desc").oninput = () => {
+  $("desc-count").textContent = Array.from($("publish-desc").value).length + " 字";
+};
+
+$("publish-desc").onchange = attempt(async () => {
+  if (!edition?.publish) return;
+  const val = $("publish-desc").value.trim();
+  const patch =
+    descMode === "short" ? { description_short: val } : { description_long: val };
+  edition.publish = await api("edition/" + edition.id + "/titles", "PUT", patch);
+  renderDescriptionBox();
+  notice("简介修改已保存");
+});
+
+$("copy-summary-only").onclick = attempt(async () => {
+  const val = $("publish-desc").value.trim();
+  if (!val) return;
+  await copyText(val, descMode === "short" ? "已复制精简版简介" : "已复制详细版简介");
+});
+
+$("gen-titles-btn").onclick = attempt(async () => {
+  if (!edition) return;
+  const btn = $("gen-titles-btn");
+  const hadTitles = Boolean(edition.publish?.titles?.length);
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>正在构思标题与简介…';
+  try {
+    const hint = $("title-style-hint").value.trim();
+    edition.publish = await api("edition/" + edition.id + "/titles", "POST", {
+      refresh: hadTitles,
+      style_hint: hint,
+    });
+    renderPublishPack();
+    notice("已生成 5 个发布标题与双版本简介");
+  } finally {
+    btn.disabled = false;
+    renderPublishPack();
+  }
+});
+
+$("copy-tags-btn").onclick = attempt(async () => {
+  const tags = edition?.publish?.tags || [];
+  if (!tags.length) return;
+  await copyText(tags.map((t) => "#" + t).join(" "), "已复制全部话题标签");
+});
+
+$("copy-desc-btn").onclick = attempt(async () => {
+  const pack = edition?.publish;
+  if (!pack) return;
+  const lines = [];
+  if (pack.selected) lines.push(pack.selected, "");
+  const desc = $("publish-desc").value.trim() || currentDescription(pack);
+  if (desc) lines.push(desc, "");
+  const chapters = edition?.film?.chapters || [];
+  if (descMode === "long" && chapters.length) {
+    lines.push("【章节时间轴】");
+    for (const c of chapters) {
+      lines.push(`${format(c.start)} ${spaced(c.title)}`);
+    }
+    lines.push("");
+  }
+  if (pack.tags?.length) {
+    lines.push(pack.tags.map((t) => "#" + t).join(" "));
+  }
+  await copyText(
+    lines.join("\n").trim(),
+    descMode === "short" ? "已复制短视频发布文案（标题+精简简介+标签）" : "已复制完整发布文案（含章节时间轴）",
+  );
+});
 
 async function withPending(fn) {
   if (pending) return;

@@ -233,31 +233,95 @@
         </section>
       </div>
 
-      <section class="film-layout" id="film-panel" hidden>
-        <div class="card film-stage-card">
-          <div class="card-head">
-            <div class="film-head-left">
-              <h2>整期成片</h2>
-              <span class="status-pill" id="film-status"></span>
+      <section class="film-section" id="film-panel" hidden>
+        <div class="film-layout">
+          <div class="card film-stage-card">
+            <div class="card-head">
+              <div class="film-head-left">
+                <h2>整期成片</h2>
+                <span class="status-pill" id="film-status"></span>
+              </div>
+              <div class="film-head-actions">
+                <a id="download-srt" class="btn secondary compact" download="AI新闻.srt" hidden>下载字幕</a>
+                <a id="download" class="btn primary compact" download="AI新闻.mp4">
+                  <span data-icon="download"></span>下载 MP4
+                </a>
+              </div>
             </div>
-            <div class="film-head-actions">
-              <a id="download-srt" class="btn secondary compact" download="AI新闻.srt" hidden>下载字幕</a>
-              <a id="download" class="btn primary compact" download="AI新闻.mp4">
-                <span data-icon="download"></span>下载 MP4
-              </a>
+            <div class="video-stage">
+              <video id="film" controls preload="metadata" playsinline></video>
             </div>
           </div>
-          <div class="video-stage">
-            <video id="film" controls preload="metadata" playsinline></video>
-          </div>
+          <aside class="card chapters-card">
+            <div class="card-head">
+              <h3>章节目录</h3>
+              <span id="chapter-count" class="meta-pill"></span>
+            </div>
+            <div id="chapters" class="chapters-list"></div>
+          </aside>
         </div>
-        <aside class="card chapters-card">
-          <div class="card-head">
-            <h3>章节目录</h3>
-            <span id="chapter-count" class="meta-pill"></span>
+
+        <section class="card publish-card" aria-label="发布标题与简介">
+          <div class="card-head publish-head">
+            <div class="publish-head-left">
+              <h2><span data-icon="sparkles"></span>爆款发布标题与简介</h2>
+              <span id="publish-hint" class="meta-pill">一键生成 5 个标题 + 双版本简介</span>
+            </div>
+            <div class="publish-head-actions">
+              <input
+                id="title-style-hint"
+                class="style-hint-input"
+                type="text"
+                maxlength="40"
+                placeholder="风格偏好，如：偏B站硬核"
+                aria-label="标题与简介风格偏好"
+              />
+              <button id="copy-desc-btn" class="btn secondary compact" type="button" hidden>
+                <span data-icon="copy"></span>复制完整发布文案
+              </button>
+              <button id="gen-titles-btn" class="btn primary compact" type="button">
+                <span data-icon="sparkles"></span>生成标题与简介
+              </button>
+            </div>
           </div>
-          <div id="chapters" class="chapters-list"></div>
-        </aside>
+          <div id="titles-empty" class="publish-empty">
+            点击右上角「生成标题与简介」，基于本期全部有效选题一键生成 5 个不同风格的高点击率标题、详细/精简双版本简介与话题标签。
+          </div>
+          <div id="titles-content" hidden>
+            <div id="title-options" class="title-options"></div>
+            <div class="publish-meta-row">
+              <div class="publish-summary-box">
+                <div class="desc-head">
+                  <div class="desc-head-left">
+                    <strong>视频简介</strong>
+                    <div class="desc-tabs" role="tablist" aria-label="简介版本">
+                      <button type="button" class="desc-tab active" data-desc-tab="long">详细版 · B站/YouTube</button>
+                      <button type="button" class="desc-tab" data-desc-tab="short">精简版 · 短视频/小红书</button>
+                    </div>
+                  </div>
+                  <div class="desc-head-actions">
+                    <span id="desc-count" class="char-pill"></span>
+                    <button id="copy-summary-only" class="link-btn compact-link" type="button">复制简介</button>
+                  </div>
+                </div>
+                <textarea
+                  id="publish-desc"
+                  class="publish-desc-input"
+                  rows="5"
+                  spellcheck="false"
+                  aria-label="视频简介"
+                ></textarea>
+              </div>
+              <div class="publish-tags-box">
+                <div class="publish-tags-head">
+                  <strong>推荐话题标签</strong>
+                  <button id="copy-tags-btn" class="link-btn compact-link" type="button">复制全部标签</button>
+                </div>
+                <div id="publish-tags" class="tag-chips"></div>
+              </div>
+            </div>
+          </div>
+        </section>
       </section>
 
       <section class="card empty" id="empty" hidden>

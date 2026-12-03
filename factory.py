@@ -96,6 +96,10 @@ def main():
     clean.add_argument("--no-prune-audio", action="store_true", help="跳过无引用音频缓存清理")
     clean.add_argument("--max-log-mb", type=float, default=10.0, help="日志超过多少 MB 时自动轮转")
     clean.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    titler = sub.add_parser("titles", help="为指定期号（默认最新一期）生成 5 个高点击率发布标题与标签")
+    titler.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
+    titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、偏短视频口语")
+    titler.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
     hexi = sub.add_parser("hex", help="何夕2077 全量日报，从选题、截图到配音和 MP4")
     hexi.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
     hexi.add_argument("--html", type=Path, help="回放已保存的原始日报网页")
@@ -159,6 +163,34 @@ def main():
             f"无引用配音 {result['removed_audio']} 个，轮转日志 {result['rotated_logs']} 个，"
             f"释放 {result['freed_human']}（磁盘剩余 {result['summary']['volume_free_human']}）"
         )
+        return
+    if args.command == "titles":
+        from editorial import generate_edition_titles
+        from local_editor import apply_plan, editions, load_copy, load_plan
+
+        folder = args.edition.resolve() if args.edition else None
+        if folder is None:
+            found = editions(args.output_dir.resolve())
+            if not found:
+                raise ValueError("尚未找到已生成的期号，请先运行 ./factory hex --prepare")
+            folder = found[0]
+        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        raw_script, _ = load_copy(folder)
+        plan = load_plan(folder, [s.id for s in raw_brief.stories])
+        active_brief, active_script = apply_plan(raw_brief, raw_script, plan, drop_excluded=True)
+        pack = generate_edition_titles(active_brief, active_script, style_hint=args.style)
+        save_json(folder / ".editor" / "titles.json", pack)
+        print(f"=== {raw_brief.date} 推荐发布标题 ===")
+        for i, opt in enumerate(pack["titles"], 1):
+            print(f"{i}. [{opt['style']}] {opt['title']}")
+            if opt.get("reason"):
+                print(f"   抓手: {opt['reason']}")
+        if pack.get("description_long"):
+            print("\n=== 详细版简介（B站 / YouTube）===\n" + pack["description_long"])
+        if pack.get("description_short"):
+            print("\n=== 精简版简介（视频号 / 抖音 / 小红书）===\n" + pack["description_short"])
+        if pack.get("tags"):
+            print("\n标签: " + " ".join(f"#{t}" for t in pack["tags"]))
         return
     if args.command == "hex":
         from hexnews import run_edition

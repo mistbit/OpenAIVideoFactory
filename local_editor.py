@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from editorial import Brief, Script, save_json
+from editorial import Brief, Script, generate_edition_titles, save_json
 from hexmedia import MODEL, REVISION, ROOT, anchor_audio, verify_film, voice_cache_name
 from job_progress import report
 from maintenance import cleanup_storage, disk_summary
@@ -239,6 +239,17 @@ class CleanupRequest(BaseModel):
     prune_audio: bool = True
 
 
+class TitleGenerateRequest(BaseModel):
+    refresh: bool = False
+    style_hint: str = Field(default="", max_length=100)
+
+
+class TitleSelectRequest(BaseModel):
+    selected: str | None = Field(default=None, min_length=1, max_length=60)
+    description_long: str | None = Field(default=None, max_length=1200)
+    description_short: str | None = Field(default=None, max_length=400)
+
+
 def create_app(root):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -350,6 +361,8 @@ def create_app(root):
                 "seconds": read(place / "quality.json")["duration_seconds"],
                 "chapters": read(place / "chapters.json"),
             }
+        titles_path = folder / ".editor" / "titles.json"
+        publish = read(titles_path) if titles_path.is_file() else None
         return {
             "id": eid,
             "date": str(brief.date),
@@ -357,7 +370,63 @@ def create_app(root):
             "stories": rows,
             "version": key,
             "film": film,
+            "publish": publish,
         }
+
+    @app.post("/api/edition/{eid}/titles")
+    def create_titles(eid: str, body: TitleGenerateRequest | None = None):
+        folder = folder_for(eid)
+        req = body or TitleGenerateRequest()
+        titles_path = folder / ".editor" / "titles.json"
+        previous = []
+        if titles_path.is_file():
+            old = read(titles_path)
+            if not req.refresh and not req.style_hint.strip() and old.get("titles"):
+                return old
+            previous = [t.get("title", "") for t in old.get("titles") or [] if t.get("title")]
+        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        raw_script, _ = load_copy(folder)
+        default_order = [s.id for s in raw_brief.stories]
+        plan = load_plan(folder, default_order)
+        active_brief, active_script = apply_plan(
+            raw_brief, raw_script, plan, drop_excluded=True
+        )
+        try:
+            pack = generate_edition_titles(
+                active_brief,
+                active_script,
+                previous=previous,
+                style_hint=req.style_hint,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                502,
+                "标题生成失败：" + sanitize_text(str(exc), max_len=160),
+            ) from exc
+        pack["generated_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(
+            timespec="seconds"
+        )
+        save_json(titles_path, pack)
+        return pack
+
+    @app.put("/api/edition/{eid}/titles")
+    def select_title(eid: str, body: TitleSelectRequest):
+        folder = folder_for(eid)
+        titles_path = folder / ".editor" / "titles.json"
+        data = (
+            read(titles_path)
+            if titles_path.is_file()
+            else {"titles": [], "tags": [], "description_long": "", "description_short": "", "summary": ""}
+        )
+        if body.selected is not None:
+            data["selected"] = body.selected.strip()
+        if body.description_long is not None:
+            data["description_long"] = body.description_long.strip()
+        if body.description_short is not None:
+            data["description_short"] = body.description_short.strip()
+            data["summary"] = data["description_short"]
+        save_json(titles_path, data)
+        return data
 
     @app.put("/api/edition/{eid}/plan")
     def update_plan(eid: str, body: PlanUpdate):

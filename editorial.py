@@ -135,6 +135,20 @@ class Script(BaseModel):
         return self
 
 
+class TitleOption(BaseModel):
+    style: Annotated[Text, Field(max_length=16)]
+    title: Annotated[Text, Field(max_length=48)]
+    reason: str = Field(default="", max_length=60)
+
+
+class TitlePack(BaseModel):
+    titles: list[TitleOption] = Field(min_length=3, max_length=6)
+    tags: list[Annotated[Text, Field(max_length=24)]] = Field(default_factory=list, max_length=8)
+    description_long: str = Field(default="", max_length=900)
+    description_short: str = Field(default="", max_length=320)
+    summary: str = Field(default="", max_length=320)
+
+
 def strip_json_fence(raw: str) -> str:
     text = (raw or "").strip()
     if text.startswith("```"):
@@ -209,3 +223,103 @@ highlights（三条短语，每条不超过 16 字，写具体变化或条件）
                     raise ValueError("写稿结果未通过格式检查：" + detail) from None
                 messages.extend([{"role": "assistant", "content": content},
                                  {"role": "user", "content": "请重写合法 JSON，核对每个字段、长度以及 id 的顺序。具体错误：" + detail}])
+
+
+def generate_edition_titles(
+    brief: Brief,
+    script: Script,
+    *,
+    previous: list[str] | None = None,
+    style_hint: str = "",
+) -> dict:
+    """Generate 5 distinct high-CTR Chinese video titles + detailed/short descriptions + tags."""
+    key = os.environ.get("MAGPIE_API_KEY")
+    if not key:
+        raise ValueError("请在 .env 中设置 MAGPIE_API_KEY")
+    model = os.environ.get("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    effort = os.getenv("MAGPIE_REASONING_EFFORT", "low").strip().lower()
+    extra_kwargs = (
+        {"reasoning_effort": effort}
+        if effort and effort not in ("off", "none", "default")
+        else {}
+    )
+    digest_lines = [
+        f"{i}. [{src.section}] {copy.headline}：{copy.narration[0] if copy.narration else ''}"
+        for i, (src, copy) in enumerate(zip(brief.stories, script.stories, strict=True), 1)
+    ]
+    prompt = """你是顶级中文科技视频频道（B站、视频号、YouTube、抖音、小红书）的资深标题与简介策划。
+严格返回 JSON 对象：
+{
+  "titles": [
+    {"style": "风格名", "title": "视频主标题", "reason": "16字内说明抓手"}
+  ],
+  "description_long": "适合 B站/YouTube 的详细版简介（180至380字）：1句吸引人的开篇导语 + 换行后用「·」列出本期最重磅的 4-5 条核心看点（每条1句带关键数字/影响）+ 末尾1句自然互动引导（如欢迎评论区讨论）",
+  "description_short": "适合视频号/抖音/小红书的精简版简介（75至135字）：一句话直击最大看点 + 2-3个重点串联 + 一句简短互动提问",
+  "tags": ["AI日报", "OpenAI", "..."]
+}
+要求：
+1. titles 生成 5 个不同风格的高点击率中文标题，风格依次为：「数字冲击」「头条合集」「悬念反差」「极客聚焦」「短平快」。
+2. 前 4 个标题 18-32 字，「短平快」12-18 字。
+3. 严禁虚构事实或夸大未证实结论（未证实/预测保留「据称/预计/审查」），严禁低俗震惊体（不用「震惊！」「炸裂！」）。
+4. 善用真实数字、大厂同框反差和清晰看点；中英文与数字之间留空格。
+5. tags 提供 5-7 个精准标签（不带 # 号）。"""
+    user_lines = [f"期号：{brief.date}（共 {len(digest_lines)} 条资讯）", *digest_lines]
+    if previous:
+        user_lines.append("请避开与以下旧标题雷同的表达：" + " / ".join(previous[:8]))
+    if style_hint.strip():
+        user_lines.append("额外风格偏好：" + style_hint.strip()[:100])
+
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": "\n".join(user_lines)},
+    ]
+    with OpenAI(
+        api_key=key,
+        base_url=os.environ.get("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
+        timeout=75,
+        max_retries=2,
+    ) as client:
+        for attempt in range(2):
+            try:
+                reply = client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                    max_tokens=3000,
+                    **extra_kwargs,
+                )
+            except BadRequestError:
+                if not extra_kwargs:
+                    raise
+                extra_kwargs = {}
+                reply = client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                    max_tokens=3000,
+                )
+            content = strip_json_fence(reply.choices[0].message.content or "")
+            try:
+                pack = TitlePack.model_validate_json(content)
+                data = pack.model_dump()
+                if not data["description_short"] and data["summary"]:
+                    data["description_short"] = data["summary"]
+                if not data["description_long"]:
+                    data["description_long"] = data["description_short"]
+                if not data["summary"]:
+                    data["summary"] = data["description_short"] or data["description_long"][:160]
+                data["model"] = model
+                data["selected"] = data["titles"][0]["title"]
+                return data
+            except ValueError as exc:
+                if attempt:
+                    raise ValueError("标题与简介生成结果格式无效，请重试") from exc
+                messages.extend(
+                    [
+                        {"role": "assistant", "content": content},
+                        {
+                            "role": "user",
+                            "content": "请严格按 JSON 结构返回 titles（5条）、description_long、description_short 和 tags。",
+                        },
+                    ]
+                )

@@ -165,3 +165,81 @@ class ContentAndVideoTests(unittest.TestCase):
             srt = (out_dir / "captions.srt").read_text(encoding="utf-8")
             self.assertNotIn("云额度。", srt)
             self.assertIn("2500 万美元", srt)
+
+    def test_publish_title_api_generation_and_selection(self):
+        from fastapi.testclient import TestClient
+        from editorial import save_json
+        from local_editor import create_app
+        from pipeline_tasks import TaskStore
+
+        fake_pack = {
+            "titles": [
+                {"style": "数字冲击", "title": "OpenAI 预计明年烧 450 亿美元，DeepSeek 开源昇腾代码", "reason": "重磅数字直击眼球"},
+                {"style": "头条合集", "title": "OpenAI 新安全模型 + DeepSeek 昇腾开源 + 赛富时接入 ChatGPT", "reason": "多巨头热点同框"},
+                {"style": "短平快", "title": "OpenAI 明年烧 450 亿，开源能追上吗？", "reason": "短句反问强停留"},
+            ],
+            "tags": ["AI日报", "OpenAI", "DeepSeek"],
+            "description_long": "本期详细版简介内容。",
+            "description_short": "本期精简版简介内容。",
+            "summary": "本期精简版简介内容。",
+            "model": "test-model",
+            "selected": "OpenAI 预计明年烧 450 亿美元，DeepSeek 开源昇腾代码",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eid = "2026-12-03_012345abcdef"
+            folder = root / "2026-12-03" / "012345abcdef"
+            save_json(
+                folder / "brief.json",
+                {
+                    "date": "2026-12-03",
+                    "digest_url": "https://example.org/daily/",
+                    "stories": [
+                        {
+                            "id": "news-001",
+                            "topic": "OpenAI 推出新安全模型",
+                            "section": "产品更新",
+                            "source": "OpenAI",
+                            "url": "https://example.org/1",
+                            "facts": ["提供 2500 万美元额度"],
+                        }
+                    ],
+                },
+            )
+            save_json(
+                folder / "script.json",
+                {
+                    "stories": [
+                        {
+                            "id": "news-001",
+                            "headline": "OpenAI 推新安全模型",
+                            "deck": "安全模型",
+                            "highlights": ["安全模型"],
+                            "narration": ["OpenAI 推出新安全模型。"],
+                        }
+                    ]
+                },
+            )
+            headers = {"X-Editor": "studio"}
+            with (
+                patch.object(TaskStore, "wake"),
+                patch("local_editor.generate_edition_titles", return_value=dict(fake_pack)),
+            ):
+                client = TestClient(create_app(root))
+                self.assertIsNone(client.get(f"/api/edition/{eid}").json()["publish"])
+                r = client.post(f"/api/edition/{eid}/titles", json={}, headers=headers)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(len(r.json()["titles"]), 3)
+                # Select second title and update long description
+                sel = client.put(
+                    f"/api/edition/{eid}/titles",
+                    json={
+                        "selected": fake_pack["titles"][1]["title"],
+                        "description_long": "修改后的详细简介。",
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(sel.status_code, 200)
+                saved_pub = client.get(f"/api/edition/{eid}").json()["publish"]
+                self.assertEqual(saved_pub["selected"], fake_pack["titles"][1]["title"])
+                self.assertEqual(saved_pub["description_long"], "修改后的详细简介。")
