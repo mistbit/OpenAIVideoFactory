@@ -95,10 +95,13 @@ def capture(brief_path, output, work):
         "playwright-cli",
     ]
     cli.append("--session=news-" + uuid.uuid4().hex[:9])
+    from hexmedia import playwright_env
+
+    pw_env = playwright_env()
 
     def run(*args):
         done = subprocess.run(
-            [*cli, *args], cwd=work, text=True, capture_output=True, timeout=110
+            [*cli, *args], cwd=work, env=pw_env, text=True, capture_output=True, timeout=110
         )
         if done.returncode or "### Error" in done.stdout:
             raise RuntimeError((done.stdout + done.stderr)[-1600:])
@@ -186,7 +189,7 @@ def capture(brief_path, output, work):
                 story.image_credit = f"{story.source} 原文浏览器截图"
                 print(f"已截取 {story.source} 标题、正文和上下文", flush=True)
         finally:
-            subprocess.run([*cli, "close"], cwd=work, capture_output=True, timeout=20)
+            subprocess.run([*cli, "close"], cwd=work, env=pw_env, capture_output=True, timeout=20)
         for img in temp.glob("*.png"):
             shutil.copy2(img, output.parent / img.name)
     save_json(

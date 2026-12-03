@@ -21,7 +21,7 @@ from open_vivid_dub.media_tools import resolve_ffmpeg
 from artwork import PALETTES, caption_frame, card
 from editorial import Brief, Script, draft, save_json
 from narration import perform, read_pcm
-from broadcast import export_broadcast
+from broadcast import export_broadcast, video_encoder_args
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
@@ -66,10 +66,11 @@ def export(brief, script, paths, folder, materials):
         wav.close()
         cuts.append(f"file '{file}'")
         (scratch / "frames.txt").write_text("\n".join(cuts)+"\n")
-        command = [resolve_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+        ff = resolve_ffmpeg()
+        command = [ff, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "concat", "-safe", "1", "-i", "frames.txt", "-i", str(folder / "narration.wav"),
             "-map", "0:v", "-map", "1:a", "-r", str(FPS), "-t", f"{cursor/rate:.6f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+            *video_encoder_args(ff, crf="19"),
             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "video.mp4"]
         subprocess.run(command, cwd=scratch, check=True)
         (scratch / "video.mp4").replace(folder / "video.mp4")
@@ -90,6 +91,11 @@ def main():
     local = sub.add_parser("ui", help="启动本地新闻编辑室")
     local.add_argument("--port", type=int, default=8740)
     local.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    clean = sub.add_parser("cleanup", help="清理旧成片版本、无引用配音缓存并轮转大日志")
+    clean.add_argument("--keep-renders", type=int, default=2, help="每期保留的最新渲染版本数")
+    clean.add_argument("--no-prune-audio", action="store_true", help="跳过无引用音频缓存清理")
+    clean.add_argument("--max-log-mb", type=float, default=10.0, help="日志超过多少 MB 时自动轮转")
+    clean.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
     hexi = sub.add_parser("hex", help="何夕2077 全量日报，从选题、截图到配音和 MP4")
     hexi.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
     hexi.add_argument("--html", type=Path, help="回放已保存的原始日报网页")
@@ -138,6 +144,22 @@ def main():
     if args.command == "ui":
         from local_editor import serve
         return serve(args.output_dir, args.port)
+    if args.command == "cleanup":
+        from maintenance import cleanup_storage
+
+        result = cleanup_storage(
+            args.output_dir,
+            ROOT,
+            keep_renders=args.keep_renders,
+            prune_audio=not args.no_prune_audio,
+            max_log_mb=args.max_log_mb,
+        )
+        print(
+            f"清理完成：删除旧成片 {result['removed_renders']} 个，"
+            f"无引用配音 {result['removed_audio']} 个，轮转日志 {result['rotated_logs']} 个，"
+            f"释放 {result['freed_human']}（磁盘剩余 {result['summary']['volume_free_human']}）"
+        )
+        return
     if args.command == "hex":
         from hexnews import run_edition
         return run_edition(args)

@@ -7,9 +7,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import wave
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,47 @@ from narration import CUSTOM_VOICE, CUSTOM_REVISION, read_pcm
 from studio import W, H, Shot, envelope, text_bitmap
 
 FPS = 25
+
+
+@lru_cache(maxsize=8)
+def _supports_videotoolbox(ff: str) -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        out = subprocess.check_output(
+            [ff, "-hide_banner", "-encoders"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        return "h264_videotoolbox" in out
+    except Exception:
+        return False
+
+
+def video_encoder_args(ff: str, *, crf: str = "18") -> list[str]:
+    """Return FFmpeg H.264 encoder flags honoring FACTORY_VIDEO_ENCODER (auto|videotoolbox|libx264)."""
+    choice = os.getenv("FACTORY_VIDEO_ENCODER", "auto").strip().lower()
+    if choice in ("auto", "videotoolbox", "h264_videotoolbox") and _supports_videotoolbox(ff):
+        quality = os.getenv("FACTORY_VT_QUALITY", "68").strip() or "68"
+        return [
+            "-c:v",
+            "h264_videotoolbox",
+            "-q:v",
+            quality,
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    return [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        crf,
+        "-pix_fmt",
+        "yuv420p",
+    ]
 
 
 def phrases(line):
@@ -266,6 +309,9 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     if program is not None:
         for start in turns:
             mixed[start : start + len(turn)] += turn
+        bgm = program.bgm_samples(len(mixed), rate, voice)
+        if len(bgm):
+            mixed += bgm
     else:
         for sec, _, _, _ in chapters[1:]:
             end = round(sec * rate) - int(0.06 * rate)
@@ -310,9 +356,15 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     light = brief.edition_style == "paper" or (brief.edition_style is None and not directed_comparison)
     shot_class = PaperShot if light else Shot
     make_caption = PaperShot.caption_bitmap if light else text_bitmap
+    portrait = bool(program and program.aspect == "9:16" and brief.edition_style == "briefing")
+    frame_w, frame_h = (1080, 1920) if portrait else (W, H)
     if brief.edition_style == "briefing":
-        from digest import DigestShot
-        shot_class, make_caption = DigestShot, DigestShot.caption_bitmap
+        from digest import DigestShot, PortraitDigestShot
+
+        if portrait:
+            shot_class, make_caption = PortraitDigestShot, PortraitDigestShot.caption_bitmap
+        else:
+            shot_class, make_caption = DigestShot, DigestShot.caption_bitmap
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         scratch = Path(scratch)
         write_audio(scratch / "mix.wav", rate, mixed)
@@ -328,7 +380,7 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
             "-pixel_format",
             "rgb24",
             "-video_size",
-            f"{W}x{H}",
+            f"{frame_w}x{frame_h}",
             "-framerate",
             str(FPS),
             "-i",
@@ -339,14 +391,7 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
             "0:v",
             "-map",
             "1:a",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
+            *video_encoder_args(ff, crf="18"),
             "-af",
             audio_filter,
             "-ar",
@@ -386,9 +431,9 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
             try:
                 for idx, c in enumerate(clips):
                     if c.kind != "story":
-                        from digest import BookendShot
+                        from digest import BookendShot, PortraitBookendShot
 
-                        shot = BookendShot(brief, c.kind)
+                        shot = (PortraitBookendShot if portrait else BookendShot)(brief, c.kind)
                     else:
                         source = brief.stories[c.story_index]
                         story = script.stories[c.story_index]
@@ -410,6 +455,7 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                     layers = [make_caption(x[1]) for x in c.captions]
                     if idx == 0:
                         shot.frame(1.0, None).save(folder / "cover.jpg", quality=94)
+                    fast_render = getattr(shot, "frame_bytes", None)
                     for f in range(start, stop):
                         t = (f - start) / FPS
                         ix = bisect.bisect_right(times, f) - 1
@@ -418,8 +464,10 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                             if ix >= 0 and f < frame_at(c.start + len(c.samples))
                             else None
                         )
-                        frame = shot.frame(t, layer)
-                        proc.stdin.write(frame.tobytes())
+                        if fast_render is not None:
+                            proc.stdin.write(fast_render(t, layer))
+                        else:
+                            proc.stdin.write(shot.frame(t, layer).tobytes())
                     report("render",done=idx+1,total=len(clips),note="渲染镜头")
                     print(f"  动态镜头 {idx + 1}/{len(clips)}", flush=True)
             finally:

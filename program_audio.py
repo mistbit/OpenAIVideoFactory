@@ -1,8 +1,10 @@
 """Daily programme sound and presentation settings, shared by the CLI and editor."""
 
 import hashlib
+import json
 import math
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -10,7 +12,62 @@ from scipy.signal import resample_poly
 
 from narration import read_pcm
 
-TURN_FILE = Path(__file__).resolve().parent / "assets/page-turn.wav"
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+TURN_FILE = ASSETS_DIR / "page-turn.wav"
+CUSTOM_BGM_FILE = ASSETS_DIR / "bgm.wav"
+
+
+def _synthesize_studio_bgm(total_samples: int, rate: int) -> np.ndarray:
+    """Generate a subtle, seamless warm ambient pad for news briefings."""
+    loop_sec = 16.0
+    loop_len = max(rate, round(loop_sec * rate))
+    t = np.arange(loop_len, dtype=np.float32) / rate
+    # Four gentle 4-second chords in C major9 / Am9 / Fmaj7 / G6 — warm & unobtrusive.
+    chords = (
+        (130.81, 196.00, 246.94, 293.66),
+        (110.00, 164.81, 220.00, 246.94),
+        (174.61, 220.00, 261.63, 329.63),
+        (196.00, 246.94, 293.66, 329.63),
+    )
+    pad = np.zeros(loop_len, dtype=np.float32)
+    seg = loop_len // len(chords)
+    fade = min(seg // 4, int(rate * 0.6))
+    for idx, freqs in enumerate(chords):
+        start = idx * seg
+        end = loop_len if idx == len(chords) - 1 else (idx + 1) * seg
+        tt = t[start:end]
+        chord = np.zeros(len(tt), dtype=np.float32)
+        for j, f in enumerate(freqs):
+            weight = 0.36 if j == 0 else 0.20
+            chord += weight * np.sin(2 * np.pi * f * tt)
+            chord += (weight * 0.14) * np.sin(2 * np.pi * (f * 2.0) * tt)
+        # Gentle slow breathing modulation
+        chord *= 0.85 + 0.15 * np.sin(2 * np.pi * 0.25 * tt)
+        env = np.ones(len(tt), dtype=np.float32)
+        if fade > 0 and len(tt) > 2 * fade:
+            env[:fade] = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            env[-fade:] = np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        pad[start:end] = chord * env
+
+    peak = float(np.max(np.abs(pad))) or 1.0
+    pad = (pad / peak) * 0.25
+    repeats = (total_samples // loop_len) + 1
+    return np.tile(pad, repeats)[:total_samples].astype(np.float32, copy=False)
+
+
+def _load_bgm_loop(total_samples: int, rate: int) -> np.ndarray:
+    if CUSTOM_BGM_FILE.is_file():
+        source_rate, pcm = read_pcm(CUSTOM_BGM_FILE)
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+        if source_rate != rate:
+            factor = math.gcd(source_rate, rate)
+            samples = resample_poly(samples, rate // factor, source_rate // factor).astype(np.float32)
+        if len(samples) > 0:
+            peak = float(np.max(np.abs(samples))) or 1.0
+            samples = (samples / peak) * 0.30
+            repeats = (total_samples // len(samples)) + 1
+            return np.tile(samples, repeats)[:total_samples].astype(np.float32, copy=False)
+    return _synthesize_studio_bgm(total_samples, rate)
 
 
 class ProgramSettings(BaseModel):
@@ -19,6 +76,9 @@ class ProgramSettings(BaseModel):
     closing: str = Field(default="谢谢大家收听，我们明天见。", max_length=92)
     page_turn: bool = True
     volume: int = Field(default=50, ge=0, le=100)
+    aspect: Literal["16:9", "9:16"] = "16:9"
+    bgm: bool = False
+    bgm_volume: int = Field(default=12, ge=0, le=50)
 
     @field_validator("opening", "closing")
     @classmethod
@@ -32,14 +92,29 @@ class ProgramSettings(BaseModel):
             + ([self.closing] if self.closing else [])
         )
 
-    def render_key(self, script):
+    def render_key(self, script, extra_key: str = ""):
+        # Keep the exact v1 hash for default 16:9 / no-BGM settings so existing renders stay valid.
+        base_settings = self.model_dump_json(
+            include={"opening", "closing", "page_turn", "volume"}
+        )
         content = (
             b"daily-bookends-v1\0"
             + script.model_dump_json().encode()
-            + self.model_dump_json().encode()
+            + base_settings.encode()
         )
         if self.page_turn and self.volume:
             content += hashlib.sha256(TURN_FILE.read_bytes()).digest()
+        if self.aspect != "16:9" or (self.bgm and self.bgm_volume > 0):
+            extra = {
+                "aspect": self.aspect,
+                "bgm": bool(self.bgm and self.bgm_volume > 0),
+                "bgm_volume": self.bgm_volume if self.bgm else 0,
+            }
+            content += b"\0" + json.dumps(extra, sort_keys=True).encode()
+            if self.bgm and self.bgm_volume > 0 and CUSTOM_BGM_FILE.is_file():
+                content += hashlib.sha256(CUSTOM_BGM_FILE.read_bytes()).digest()
+        if extra_key:
+            content += b"\0plan\0" + extra_key.encode()
         return hashlib.sha256(content).hexdigest()[:24]
 
     def turn_samples(self, rate):
@@ -52,6 +127,34 @@ class ProgramSettings(BaseModel):
             samples = resample_poly(samples, rate // factor, source_rate // factor)
         # The bundled WAV is mastered for the loudest slider setting.
         return samples * (self.volume / 100)
+
+    def bgm_samples(self, total_samples: int, rate: int, voice: np.ndarray | None = None) -> np.ndarray:
+        """Return subtle background music with smooth automatic voice ducking."""
+        if not self.bgm or not self.bgm_volume or total_samples <= 0:
+            return np.empty(0, dtype=np.float32)
+        bed = _load_bgm_loop(total_samples, rate).copy()
+        if voice is not None and len(voice) == total_samples:
+            # Compute coarse 50ms RMS envelope for smooth ducking during speech.
+            hop = max(1, int(rate * 0.05))
+            n_blocks = max(1, (total_samples + hop - 1) // hop)
+            padded = np.zeros(n_blocks * hop, dtype=np.float32)
+            padded[:total_samples] = voice
+            rms = np.sqrt(np.mean(padded.reshape(n_blocks, hop) ** 2, axis=1))
+            active = np.clip((rms - 0.008) / 0.04, 0.0, 1.0)
+            # Smooth attack/release over ~350ms
+            kernel = np.ones(7, dtype=np.float32) / 7.0
+            smooth = np.convolve(active, kernel, mode="same")
+            duck_blocks = 1.0 - 0.65 * smooth  # 0.35x under speech, 1.0x in pauses
+            block_centers = np.linspace(0, total_samples - 1, n_blocks)
+            duck = np.interp(np.arange(total_samples), block_centers, duck_blocks).astype(np.float32)
+            bed *= duck
+        fade_in = min(int(rate * 0.8), total_samples // 4)
+        fade_out = min(int(rate * 1.2), total_samples // 4)
+        if fade_in > 0:
+            bed[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
+        if fade_out > 0:
+            bed[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
+        return bed * ((self.bgm_volume / 100.0) * 0.45)
 
 
 def load_program(root):

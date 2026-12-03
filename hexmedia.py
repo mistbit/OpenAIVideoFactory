@@ -23,6 +23,58 @@ REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
 REF_TEXT = (
     "最近在看机票吗？你可以让谷歌的助手帮你盯着价格。等票价降到预算以内，它就会提醒你。"
 )
+DEFAULT_CAPTURE_SKIP_HOSTS = ("weixin.sogou.com",)
+_TTS_ENGINE = None
+
+
+def playwright_env(project_root=ROOT):
+    """Build subprocess env confining Playwright CLI caches & daemon state under project_root/.cache."""
+    env = os.environ.copy()
+    cache = Path(project_root).resolve() / ".cache"
+    pw_home = Path(env.get("FACTORY_PW_HOME") or (cache / "pw-home"))
+    ms_pw = Path(env.get("PLAYWRIGHT_BROWSERS_PATH") or (cache / "ms-playwright"))
+    daemon = Path(env.get("PWTEST_DAEMON_SESSION_DIR") or (ms_pw / "daemon"))
+    profiles = Path(env.get("PWMCP_PROFILES_DIR_FOR_TEST") or (ms_pw / "profiles"))
+    tmp = Path(env.get("TMPDIR") or (cache / "tmp"))
+    for d in (pw_home / "Library" / "Caches", ms_pw, daemon, profiles, tmp):
+        d.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(pw_home)
+    env["TMPDIR"] = str(tmp)
+    env["PLAYWRIGHT_BROWSERS_PATH"] = str(ms_pw)
+    env["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"] = "1"
+    env["PWTEST_DAEMON_SESSION_DIR"] = str(daemon)
+    env["PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST"] = str(ms_pw)
+    env["PWMCP_PROFILES_DIR_FOR_TEST"] = str(profiles)
+    return env
+
+
+def _load_anchor_engine():
+    global _TTS_ENGINE
+    if _TTS_ENGINE is None:
+        from huggingface_hub import snapshot_download
+        from mlx_audio.tts.utils import load_model
+
+        try:
+            weights = snapshot_download(
+                MODEL, revision=REVISION, local_files_only=True
+            )
+        except FileNotFoundError:
+            weights = snapshot_download(MODEL, revision=REVISION)
+        _TTS_ENGINE = load_model(weights)
+    return _TTS_ENGINE
+
+
+def release_anchor_model():
+    """Release the cached Qwen3-TTS model from unified memory if loaded."""
+    global _TTS_ENGINE
+    if _TTS_ENGINE is not None:
+        _TTS_ENGINE = None
+        try:
+            import mlx.core as mx
+
+            mx.clear_cache()
+        except Exception:
+            pass
 
 
 def voice_cache_name(text):
@@ -34,8 +86,6 @@ def voice_cache_name(text):
 @stage("voice")
 def anchor_audio(lines, cache, *, force=False):
     import mlx.core as mx
-    from huggingface_hub import snapshot_download
-    from mlx_audio.tts.utils import load_model
     from open_vivid_dub.providers.dubbers import write_pcm16_wav
 
     ref = ROOT / "assets/serena-reference.wav"
@@ -48,13 +98,7 @@ def anchor_audio(lines, cache, *, force=False):
         dest = cache / voice_cache_name(text)
         if force or not dest.exists():
             if engine is None:
-                try:
-                    weights = snapshot_download(
-                        MODEL, revision=REVISION, local_files_only=True
-                    )
-                except FileNotFoundError:
-                    weights = snapshot_download(MODEL, revision=REVISION)
-                engine = load_model(weights)
+                engine = _load_anchor_engine()
             mx.random.seed(31)
             pieces = []
             for item in engine.generate(
@@ -132,9 +176,21 @@ def screenshots(brief, folder):
                 report("evidence",done=len(rows),total=len(rows),reused=len(rows))
                 return rows
     report("evidence",done=0,total=len(brief.stories))
+    extra_skip = [
+        h.strip().lower()
+        for h in os.getenv("FACTORY_CAPTURE_SKIP_HOSTS", "").split(",")
+        if h.strip()
+    ]
+    skip_hosts = list(dict.fromkeys([*DEFAULT_CAPTURE_SKIP_HOSTS, *extra_skip]))
+    try:
+        timeout_ms = max(3000, int(os.getenv("FACTORY_CAPTURE_TIMEOUT_MS", "12000")))
+    except ValueError:
+        timeout_ms = 12000
     spec = {
         "snapshot": (folder / "issue.html").as_uri(),
         "issue": str(brief.digest_url),
+        "skipHosts": skip_hosts,
+        "timeoutMs": timeout_ms,
         "items": [
             {
                 "id": s.id,
@@ -152,12 +208,14 @@ def screenshots(brief, folder):
         else ["npx", "--yes", "--package", "@playwright/cli", "playwright-cli"]
     )
     cli.append("--session=hx" + str(os.getpid()))
+    pw_env = playwright_env()
 
     def run(*args, timeout=240):
         cmd = subprocess.run(
             [*cli, *args],
             check=False,
             cwd=folder,
+            env=pw_env,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -188,6 +246,7 @@ def screenshots(brief, folder):
                     [*cli, "close"],
                     check=False,
                     cwd=folder,
+                    env=pw_env,
                     capture_output=True,
                     timeout=20,
                 )

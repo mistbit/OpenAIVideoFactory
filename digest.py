@@ -12,43 +12,47 @@ INK = "#181a21"
 SECOND = "#525b6b"
 HAIR = "#dce1ea"
 COLORS = ("#4056cd", "#007b71", "#583bc2", "#a24225", "#3756be")
+PW, PH = 1080, 1920
 
 
-@lru_cache(maxsize=8)
-def haze(color):
+@lru_cache(maxsize=16)
+def haze(color, size=(W, H)):
     from PIL.ImageColor import getrgb
 
+    tw, th = size
     y, x = np.mgrid[:135, :240]
     k = 0.10 * np.exp(-(((x - 177) / 58) ** 2) - ((y - 70) / 47) ** 2)
     c = 255 + (np.array(getrgb(color)) - 255) * k[..., None]
-    return Image.fromarray(np.uint8(c)).resize((W, H), Image.Resampling.BILINEAR)
+    return Image.fromarray(np.uint8(c)).resize((tw, th), Image.Resampling.BILINEAR)
 
 
 @lru_cache(maxsize=1)
 def globe_geometry():
     # Natural Earth 1:110m public-domain land polygons, rasterized to lon/lat.
     land = np.asarray(Image.open(Path(__file__).parent / "assets/earth-land.png"))
-    y, x = np.mgrid[-1:1:360j, -1:1:360j]
+    y, x = np.mgrid[-1:1:300j, -1:1:300j]
     z = np.sqrt(np.maximum(0, 1 - x * x - y * y))
     lat = np.arcsin(np.clip(-y * 0.91 + z * 0.415, -1, 1))
     lon = np.arctan2(x, z * 0.91 + y * 0.415)
     lit = np.clip(0.47 - 0.29 * x - 0.30 * y + 0.30 * z, 0, 1)
-    return land, lat, lon, lit, np.uint8((x * x + y * y <= 1) * 255)
+    lat_idx = np.clip(np.int32((0.5 - lat / np.pi) * 360), 0, 359)
+    lat_grid = np.cos(12 * lat) > 0.996
+    base_mix = (0.10 + 0.34 * (1 - lit)).astype(np.float32)
+    ocean = np.array([248.0, 250.0, 255.0], dtype=np.float32)
+    delta = np.array([61.0 - 248.0, 88.0 - 250.0, 214.0 - 255.0], dtype=np.float32)
+    return land, lat_idx, lat_grid, lon.astype(np.float32), base_mix, ocean, delta, np.uint8((x * x + y * y <= 1) * 255)
 
 
-def globe(t):
-    land, lat, lon, lit, alpha = globe_geometry()
-    lon = lon + 1.65 + t * 0.085
-    i = np.int32((lon % (2 * np.pi) / (2 * np.pi) * 720 + 360) % 720)
-    j = np.clip(np.int32((0.5 - lat / np.pi) * 360), 0, 359)
-    continent = land[j, i] / 255
-    grid = (np.cos(12 * lon) > 0.996) | (np.cos(12 * lat) > 0.996)
-    mix = np.clip(0.10 + 0.62 * continent + 0.09 * grid + 0.34 * (1 - lit), 0, 1)
-    ocean = np.array([248, 250, 255])
-    deep = np.array([61, 88, 214])
-    rgb = np.uint8(ocean + (deep - ocean) * mix[..., None])
+def globe(t, size=600):
+    land, lat_idx, lat_grid, lon, base_mix, ocean, delta, alpha = globe_geometry()
+    lon_t = lon + np.float32(1.65 + t * 0.085)
+    i = np.int32((lon_t % (2 * np.pi) / (2 * np.pi) * 720 + 360) % 720)
+    continent = land[lat_idx, i] * np.float32(1.0 / 255.0)
+    grid = (np.cos(12 * lon_t) > 0.996) | lat_grid
+    mix = np.clip(base_mix + 0.62 * continent + 0.09 * grid, 0.0, 1.0)
+    rgb = np.uint8(ocean + delta * mix[..., None])
     im = Image.fromarray(np.dstack((rgb, alpha)))
-    return im.resize((600, 600), Image.Resampling.BICUBIC)
+    return im.resize((size, size), Image.Resampling.BILINEAR)
 
 
 @lru_cache(maxsize=4)
@@ -200,6 +204,12 @@ class DigestShot:
                                         readable_crop=bool(brief.digest_url))
             self.supporting = None
             self.settled = {}
+            self._fast_key = None
+            self._fast_buf = None
+            self._color_rgb = np.array(
+                tuple(int(self.color[i : i + 2], 16) for i in (1, 3, 5)),
+                dtype=np.uint8,
+            )
             if source.supporting_image and source.related_urls:
                 self.supporting = evidence_plate(root / source.supporting_image, "日报转述" if brief.digest_url else source.source,
                                                  source.related_urls[0].host, self.color)
@@ -340,3 +350,242 @@ class DigestShot:
             (105, 884, 105 + round(1710 * progress), 888), 2, fill=self.color
         )
         return page
+
+    def frame_bytes(self, t, caption):
+        """Fast RGB byte path avoiding full-frame copies during static evidence segments."""
+        if self.kind == "evidence":
+            e = 1 - (1 - min(1, t / 0.68)) ** 3
+            dy = round(28 * (1 - e))
+            if not dy:
+                secondary = self.supporting is not None and t >= self.secs * 0.54
+                key = (secondary, id(caption) if caption is not None else 0)
+                if self._fast_key != key:
+                    if secondary not in self.settled:
+                        page = self.base.copy()
+                        sh = shadow(1520, 494)
+                        page.paste(sh, (206, 371), sh)
+                        plate = self.supporting if secondary else self.plate
+                        page.paste(plate, (225, 376), plate)
+                        self.settled[secondary] = page
+                    composed = self.settled[secondary].copy()
+                    if caption:
+                        composed.paste(caption, (0, 898), caption)
+                    self._fast_buf = np.array(composed, dtype=np.uint8)
+                    self._fast_key = key
+                progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
+                bar_end = min(1815, 105 + max(1, round(1710 * progress)))
+                self._fast_buf[884:889, 105:bar_end] = self._color_rgb
+                return memoryview(self._fast_buf).cast("B")
+        return self.frame(t, caption).tobytes()
+
+
+def portrait_subtitle(text):
+    """Render crisp bottom subtitles for 1080x1920 vertical video."""
+    from artwork import wrap
+
+    layer = Image.new("RGBA", (PW, 260), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    face = font(46, True)
+    rows = wrap(d, text, face, 930)
+    if len(rows) > 3:
+        face = font(39, True)
+        rows = wrap(d, text, face, 940)
+    pitch = round(face.size * 1.38)
+    start_y = max(14, (260 - len(rows) * pitch) // 2)
+    for j, row in enumerate(rows[:4]):
+        d.text((PW / 2, start_y + j * pitch), row, font=face, fill=INK, anchor="mt")
+    return layer
+
+
+def portrait_evidence_plate(path, publisher, host, color, marked=False):
+    plate = Image.new("RGBA", (956, 650), (0, 0, 0, 0))
+    g = ImageDraw.Draw(plate)
+    g.rounded_rectangle((2, 2, 953, 647), 26, fill="white", outline=HAIR, width=3)
+    label(g, (36, 28), publisher, 30, color, True)
+    label(g, (920, 30), host[:28], 25, SECOND, anchor="rt")
+    g.line((30, 80, 926, 80), fill=HAIR, width=2)
+    with Image.open(path) as f:
+        excerpt = f.convert("RGB")
+        if excerpt.height > excerpt.width * 1.35:
+            height = round(excerpt.width * 1.15)
+            ink = (np.asarray(excerpt.convert("L")) < 145).sum(axis=1)
+            nonempty = np.flatnonzero(ink > 2)
+            if len(nonempty):
+                first, last = int(nonempty[0]), int(nonempty[-1]) + 1
+                if publisher == "论文摘要":
+                    edge = max(first, last - height)
+                    excerpt = excerpt.crop((0, max(0, edge), excerpt.width, min(last + 3, excerpt.height)))
+                else:
+                    edge = min(last, first + height)
+                    excerpt = excerpt.crop((0, max(0, first - 3), excerpt.width, edge))
+        detail = ImageOps.contain(excerpt, (886, 515), Image.Resampling.LANCZOS)
+    plate.paste(detail, ((956 - detail.width) // 2, 102 + (515 - detail.height) // 2))
+    return plate
+
+
+class PortraitBookendShot:
+    def __init__(self, brief, kind):
+        self.base = haze(COLORS[0], (PW, PH)).copy()
+        d = ImageDraw.Draw(self.base)
+        label(d, (72, 110), "AI 快讯", 44, INK, True)
+        display(
+            d, (PW - 72, 116), str(brief.date).replace("-", "."), 34, SECOND, anchor="rt"
+        )
+        d.line((72, 186, PW - 72, 186), fill=HAIR, width=2)
+        label(d, (PW / 2, 290), "每日播报", 40, COLORS[0], True, anchor="mt")
+        label(
+            d,
+            (PW / 2, 370),
+            "AI 新闻速报" if kind == "opening" else "本期播报完毕",
+            96,
+            INK,
+            True,
+            anchor="mt",
+        )
+        label(
+            d,
+            (PW / 2, 515),
+            f"{brief.date.month} 月 {brief.date.day} 日   /   {len(brief.stories)} 条资讯",
+            38,
+            SECOND,
+            anchor="mt",
+        )
+        d.line((72, 1520, PW - 72, 1520), fill=HAIR, width=2)
+
+    def frame(self, t, caption):
+        page = self.base.copy()
+        planet = globe(t, size=560)
+        page.paste(planet, ((PW - 560) // 2, 740), planet)
+        if caption is not None:
+            page.paste(caption, (0, 1548), caption)
+        return page
+
+
+class PortraitDigestShot:
+    caption_bitmap = staticmethod(portrait_subtitle)
+
+    def __init__(
+        self,
+        brief,
+        source,
+        story,
+        beat,
+        index,
+        root,
+        samples,
+        rate,
+        takes,
+        current,
+        count,
+    ):
+        self.brief, self.source, self.beat = brief, source, beat
+        self.index, self.current, self.count = index, current, count
+        self.secs = len(samples) / rate
+        self.color = COLORS[index % len(COLORS)]
+        self.base = haze(self.color, (PW, PH)).copy()
+        d = ImageDraw.Draw(self.base)
+        for j, height in enumerate([16, 35, 24, 41]):
+            x = 72 + j * 9
+            d.rounded_rectangle(
+                (x, 128 - height // 2, x + 5, 128 + height // 2), 3, fill=self.color
+            )
+        label(d, (124, 108), "AI 快讯", 40, INK, True)
+        display(
+            d, (PW - 72, 114), f"{index + 1:02}  /  {len(brief.stories):02}", 34, SECOND, anchor="rt"
+        )
+        d.line((72, 184, PW - 72, 184), fill=HAIR, width=2)
+        label(
+            d,
+            (72, 232),
+            f"{source.section}   /   {source.source}",
+            32,
+            self.color,
+            True,
+        )
+        paragraph(
+            d,
+            72,
+            306,
+            beat.supertitle or story.headline,
+            PW - 144,
+            320,
+            74,
+            INK,
+            True,
+            balance=True,
+        )
+        d.line((72, 1520, PW - 72, 1520), fill=HAIR, width=2)
+        self.plate = None
+        self.supporting = None
+        if source.evidence_image:
+            self.plate = portrait_evidence_plate(
+                root / source.evidence_image,
+                source.image_credit or source.source,
+                (source.evidence_page or source.url).host,
+                self.color,
+                bool(source.evidence_terms),
+            )
+        if source.supporting_image and source.related_urls:
+            self.supporting = portrait_evidence_plate(
+                root / source.supporting_image,
+                "日报转述" if brief.digest_url else source.source,
+                source.related_urls[0].host,
+                self.color,
+            )
+        self.settled = {}
+        self._fast_key = None
+        self._fast_buf = None
+        self._color_rgb = np.array(
+            tuple(int(self.color[i : i + 2], 16) for i in (1, 3, 5)),
+            dtype=np.uint8,
+        )
+
+    def frame(self, t, caption):
+        page = self.base.copy()
+        d = ImageDraw.Draw(page)
+        e = 1 - (1 - min(1, t / 0.68)) ** 3
+        dy = round(28 * (1 - e))
+        if self.plate is not None:
+            secondary = self.supporting is not None and t >= self.secs * 0.54
+            if not dy and secondary in self.settled:
+                page = self.settled[secondary].copy()
+                d = ImageDraw.Draw(page)
+            else:
+                sh = shadow(1006, 694)
+                page.paste(sh, (37, 685 + dy), sh)
+                plate = self.supporting if secondary else self.plate
+                page.paste(plate, (62, 692 + dy), plate)
+                if not dy:
+                    self.settled[secondary] = page.copy()
+        if caption:
+            page.paste(caption, (0, 1548), caption)
+        progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
+        d.rounded_rectangle(
+            (72, 1518, 72 + round((PW - 144) * progress), 1524), 3, fill=self.color
+        )
+        return page
+
+    def frame_bytes(self, t, caption):
+        e = 1 - (1 - min(1, t / 0.68)) ** 3
+        dy = round(28 * (1 - e))
+        if self.plate is not None and not dy:
+            secondary = self.supporting is not None and t >= self.secs * 0.54
+            key = (secondary, id(caption) if caption is not None else 0)
+            if self._fast_key != key:
+                if secondary not in self.settled:
+                    page = self.base.copy()
+                    sh = shadow(1006, 694)
+                    page.paste(sh, (37, 685), sh)
+                    plate = self.supporting if secondary else self.plate
+                    page.paste(plate, (62, 692), plate)
+                    self.settled[secondary] = page
+                composed = self.settled[secondary].copy()
+                if caption:
+                    composed.paste(caption, (0, 1548), caption)
+                self._fast_buf = np.array(composed, dtype=np.uint8)
+                self._fast_key = key
+            progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
+            bar_end = min(PW - 72, 72 + max(1, round((PW - 144) * progress)))
+            self._fast_buf[1518:1525, 72:bar_end] = self._color_rgb
+            return memoryview(self._fast_buf).cast("B")
+        return self.frame(t, caption).tobytes()

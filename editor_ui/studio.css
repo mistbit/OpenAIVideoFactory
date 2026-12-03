@@ -1239,6 +1239,145 @@ input[type="date"] {
 .env-item .task-sub {
   margin: 6px 0 0;
 }
+.plan-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  margin-right: 8px;
+}
+.btn.mini {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.btn.danger {
+  color: #a04234;
+  border-color: #efc8c0;
+  background: #fff7f5;
+}
+.btn.danger:not(:disabled):hover {
+  background: #ffece8;
+}
+.topic.excluded {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+.skip-badge {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f0f1f4;
+  color: #657080;
+  text-decoration: none;
+}
+.title-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -6px 0 18px;
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: #fafbfe;
+}
+.title-edit-row label {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.title-edit-row input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 560;
+}
+.title-edit-row input:focus {
+  outline: none;
+}
+.inline-counter {
+  position: static;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.select-input,
+.env-section input[type="text"] {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #d5d9e2;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 14px;
+}
+.env-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--edge);
+}
+.env-section h3 {
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+.field-row {
+  margin-bottom: 12px;
+}
+.field-row label {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.inline-field {
+  display: flex;
+  gap: 8px;
+}
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.task-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.task-error-detail {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f8fb;
+  border: 1px solid var(--edge);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: #4b5263;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow: auto;
+}
+#logs-dialog {
+  width: min(860px, calc(100vw - 32px));
+}
+.log-viewer {
+  margin: 12px 0 0;
+  padding: 14px;
+  border-radius: 10px;
+  background: #171923;
+  color: #e4e7f2;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  max-height: 62vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 @media (max-width: 760px) {
   #tasks-panel {
     grid-template-columns: 1fr;

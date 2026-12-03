@@ -7,7 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -135,6 +135,18 @@ class Script(BaseModel):
         return self
 
 
+def strip_json_fence(raw: str) -> str:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    return text
+
+
 def save_json(path: Path, value: dict):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
@@ -161,14 +173,31 @@ highlights（三条短语，每条不超过 16 字，写具体变化或条件）
 资料足够时，每条新闻写四至五句。三条新闻总时长目标约 90 秒，资料少时宁可说短。
 避免用一句空泛的总结凑长度。开头直接讲事实，每句话独立可朗读。数字按自然汉语读法书写。
 品牌名可以保留，勿用标题党、Markdown、冒号串联要点或反复自我介绍。"""
+    try:
+        max_tokens = max(5000, int(os.getenv("MAGPIE_MAX_TOKENS", "6000")))
+    except ValueError:
+        max_tokens = 6000
+    effort = os.getenv("MAGPIE_REASONING_EFFORT", "low").strip().lower()
+    extra_kwargs = (
+        {"reasoning_effort": effort}
+        if effort and effort not in ("off", "none", "default")
+        else {}
+    )
     with OpenAI(api_key=key, base_url=os.environ.get("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
                 timeout=100, max_retries=1) as client:
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": brief.model_dump_json(exclude={"stories": {"__all__": {"image"}}})}]
         for attempt in range(2):
-            reply = client.chat.completions.create(model=model, messages=messages,
-                response_format={"type": "json_object"}, max_tokens=5000)
-            content = reply.choices[0].message.content or ""
+            try:
+                reply = client.chat.completions.create(model=model, messages=messages,
+                    response_format={"type": "json_object"}, max_tokens=max_tokens, **extra_kwargs)
+            except BadRequestError:
+                if not extra_kwargs:
+                    raise
+                extra_kwargs = {}
+                reply = client.chat.completions.create(model=model, messages=messages,
+                    response_format={"type": "json_object"}, max_tokens=max_tokens)
+            content = strip_json_fence(reply.choices[0].message.content or "")
             try:
                 script = Script.model_validate_json(content).check_sources(brief)
                 return {"date": brief.date.isoformat(), "writer": model, **script.model_dump()}

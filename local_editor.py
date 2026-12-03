@@ -12,8 +12,10 @@ import wave
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
+import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -24,10 +26,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from editorial import Brief, Script, save_json
 from hexmedia import MODEL, REVISION, ROOT, anchor_audio, verify_film, voice_cache_name
 from job_progress import report
-from pipeline_tasks import TaskStore
+from maintenance import cleanup_storage, disk_summary
+from pipeline_tasks import TaskStore, read_worker_logs, sanitize_text
 from program_audio import ProgramSettings, TURN_FILE, load_program
 
 WEB = ROOT / "editor_ui"
+ENV_FILE = ROOT / ".env"
 
 
 def read(path):
@@ -48,6 +52,84 @@ def editions(root):
     )
 
 
+def load_plan(folder, default_order):
+    plan_path = folder / ".editor" / "plan.json"
+    raw = read(plan_path) if plan_path.is_file() else {}
+    valid = set(default_order)
+    titles = {
+        k: v.strip()
+        for k, v in (raw.get("titles") or {}).items()
+        if k in valid and isinstance(v, str) and v.strip()
+    }
+    excluded = [sid for sid in (raw.get("excluded") or []) if sid in valid]
+    seen = set()
+    order = []
+    for sid in raw.get("order") or []:
+        if sid in valid and sid not in seen:
+            order.append(sid)
+            seen.add(sid)
+    for sid in default_order:
+        if sid not in seen:
+            order.append(sid)
+            seen.add(sid)
+    return {"titles": titles, "excluded": list(dict.fromkeys(excluded)), "order": order}
+
+
+def save_plan(folder, plan, default_order):
+    plan_path = folder / ".editor" / "plan.json"
+    cleaned = {
+        "titles": plan.get("titles") or {},
+        "excluded": plan.get("excluded") or [],
+        "order": plan.get("order") or list(default_order),
+    }
+    is_default = (
+        not cleaned["titles"]
+        and not cleaned["excluded"]
+        and cleaned["order"] == list(default_order)
+    )
+    if is_default:
+        plan_path.unlink(missing_ok=True)
+    else:
+        save_json(plan_path, cleaned)
+
+
+def apply_plan(brief, script, plan, *, drop_excluded=False):
+    brief_map = {s.id: s for s in brief.stories}
+    script_map = {s.id: s for s in script.stories}
+    excluded = set(plan.get("excluded") or [])
+    titles = plan.get("titles") or {}
+    order = plan.get("order") or [s.id for s in brief.stories]
+    ordered_ids = [
+        sid for sid in order if sid in brief_map and sid in script_map and (not drop_excluded or sid not in excluded)
+    ]
+    if drop_excluded and not ordered_ids:
+        raise ValueError("至少需要保留一条播报选题")
+    new_brief = brief.model_copy(update={"stories": [brief_map[sid] for sid in ordered_ids]})
+    new_stories = []
+    for sid in ordered_ids:
+        copy = script_map[sid].model_copy(deep=True)
+        if sid in titles:
+            copy.headline = titles[sid]
+            copy.deck = titles[sid]
+            if copy.highlights:
+                copy.highlights = [titles[sid], *copy.highlights[1:]]
+            for b in copy.beats:
+                b.supertitle = titles[sid]
+        new_stories.append(copy)
+    new_script = script.model_copy(update={"stories": new_stories})
+    return new_brief, new_script
+
+
+def plan_extra_key(plan, default_order):
+    excluded = sorted(plan.get("excluded") or [])
+    order = plan.get("order") or list(default_order)
+    if not excluded and order == list(default_order):
+        return ""
+    return hashlib.sha256(
+        json.dumps({"excluded": excluded, "order": order}, sort_keys=True).encode()
+    ).hexdigest()[:16]
+
+
 def load_copy(folder):
     script = Script.model_validate_json((folder / "script.json").read_bytes())
     draft_path = folder / ".editor" / "draft.json"
@@ -58,8 +140,13 @@ def load_copy(folder):
     return script, edits
 
 
-def revision(script):
-    return hashlib.sha256(script.model_dump_json().encode()).hexdigest()[:24]
+def revision(script, plan=None, default_order=None):
+    payload = script.model_dump_json().encode()
+    if plan and default_order is not None:
+        extra = plan_extra_key(plan, default_order)
+        if extra:
+            payload += b"\0" + extra.encode()
+    return hashlib.sha256(payload).hexdigest()[:24]
 
 
 def original_render_key(folder):
@@ -100,9 +187,36 @@ def waveform(path, modified):
     return {"seconds": seconds, "peaks": peaks.round(3).tolist()}
 
 
+def _update_env_file(env_path: Path, updates: dict[str, str]):
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.is_file() else []
+    remaining = dict(updates)
+    out = []
+    for line in lines:
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+        if m and m.group(1) in remaining:
+            key = m.group(1)
+            out.append(f"{key}={remaining.pop(key)}")
+        else:
+            out.append(line)
+    for key, value in remaining.items():
+        out.append(f"{key}={value}")
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=env_path.parent, delete=False
+    ) as f:
+        f.write("\n".join(out) + "\n")
+    Path(f.name).replace(env_path)
+
+
 class Edit(BaseModel):
     text: str = Field(min_length=1, max_length=92)
     previous: str
+    title: str | None = Field(default=None, min_length=1, max_length=38)
+
+
+class PlanUpdate(BaseModel):
+    excluded: list[str] | None = None
+    order: list[str] | None = None
 
 
 class Task(BaseModel):
@@ -111,6 +225,18 @@ class Task(BaseModel):
     story: str = ""
     day: date | None = None
     version: str = ""
+
+
+class RuntimeSettingsUpdate(BaseModel):
+    magpie_model: str | None = Field(default=None, min_length=1, max_length=160)
+    magpie_reasoning_effort: Literal["low", "medium", "high", "off"] | None = None
+    video_encoder: Literal["auto", "videotoolbox", "libx264"] | None = None
+    capture_skip_hosts: str | None = Field(default=None, max_length=400)
+
+
+class CleanupRequest(BaseModel):
+    keep_renders: int = Field(default=2, ge=1, le=20)
+    prune_audio: bool = True
 
 
 def create_app(root):
@@ -157,9 +283,13 @@ def create_app(root):
     @app.get("/api/edition/{eid}")
     def edition(eid: str):
         folder = folder_for(eid)
-        brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        script, edits = load_copy(folder)
-        script.check_sources(brief)
+        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        raw_script, edits = load_copy(folder)
+        raw_script.check_sources(raw_brief)
+        default_order = [s.id for s in raw_brief.stories]
+        plan = load_plan(folder, default_order)
+        excluded_set = set(plan["excluded"])
+        brief, script = apply_plan(raw_brief, raw_script, plan, drop_excluded=False)
         base = f"/media/{eid}"
         rows = []
         for s, c in zip(brief.stories, script.stories, strict=True):
@@ -192,15 +322,21 @@ def create_app(root):
                     "topic": s.topic,
                     "section": s.section,
                     "text": text,
-                    "edited": s.id in edits,
+                    "edited": s.id in edits or s.id in plan["titles"],
+                    "excluded": s.id in excluded_set,
                     "source": s.source,
                     "source_url": str(s.url),
                     "audio": f"{base}/audio/{name}" if ready else None,
                     "evidence": items,
                 }
             )
-        key = revision(script)
-        render_key = load_program(root).render_key(script)
+        key = revision(script, plan, default_order)
+        active_brief, active_script = apply_plan(
+            raw_brief, raw_script, plan, drop_excluded=True
+        )
+        render_key = load_program(root).render_key(
+            active_script, extra_key=plan_extra_key(plan, default_order)
+        )
         version = film_version(folder, render_key)
         film = None
         if version:
@@ -223,6 +359,36 @@ def create_app(root):
             "film": film,
         }
 
+    @app.put("/api/edition/{eid}/plan")
+    def update_plan(eid: str, body: PlanUpdate):
+        folder = folder_for(eid)
+        state_dir = folder / ".editor"
+        state_dir.mkdir(exist_ok=True)
+        with lock, (state_dir / "draft.lock").open("a") as disk_lock:
+            fcntl.flock(disk_lock, fcntl.LOCK_EX)
+            raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+            default_order = [s.id for s in raw_brief.stories]
+            valid = set(default_order)
+            plan = load_plan(folder, default_order)
+            if body.excluded is not None:
+                excluded = [sid for sid in dict.fromkeys(body.excluded) if sid in valid]
+                if len(excluded) >= len(default_order):
+                    raise HTTPException(422, "至少需要保留一条播报选题")
+                plan["excluded"] = excluded
+            if body.order is not None:
+                seen = set()
+                ordered = []
+                for sid in body.order:
+                    if sid in valid and sid not in seen:
+                        ordered.append(sid)
+                        seen.add(sid)
+                for sid in default_order:
+                    if sid not in seen:
+                        ordered.append(sid)
+                plan["order"] = ordered
+            save_plan(folder, plan, default_order)
+        return {"ok": True}
+
     @app.put("/api/edition/{eid}/{sid}")
     def edit(eid: str, sid: str, body: Edit):
         folder = folder_for(eid)
@@ -233,6 +399,8 @@ def create_app(root):
         state_dir.mkdir(exist_ok=True)
         with lock, (state_dir / "draft.lock").open("a") as disk_lock:
             fcntl.flock(disk_lock, fcntl.LOCK_EX)
+            raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+            default_order = [s.id for s in raw_brief.stories]
             script, edits = load_copy(folder)
             story = next((s for s in script.stories if s.id == sid), None)
             if not story:
@@ -247,6 +415,16 @@ def create_app(root):
             else:
                 edits[sid] = text
             save_json(folder / ".editor" / "draft.json", edits)
+            if body.title is not None:
+                title = body.title.strip()
+                if not title:
+                    raise HTTPException(422, "标题不能为空")
+                plan = load_plan(folder, default_order)
+                if title == original["headline"]:
+                    plan["titles"].pop(sid, None)
+                else:
+                    plan["titles"][sid] = title
+                save_plan(folder, plan, default_order)
         return {"ok": True}
 
     @app.get("/media/{eid}/evidence/{sid}/{kind}")
@@ -304,17 +482,25 @@ def create_app(root):
         if body.kind in ("daily", "prepare"):
             day = body.day or datetime.now(ZoneInfo("Asia/Shanghai")).date()
             return submit({"kind": body.kind, "day": str(day)})
-        if body.kind not in ("voice", "render"):
+        if body.kind not in ("voice", "voice_all", "render"):
             raise HTTPException(422, "请选择有效操作")
         folder = folder_for(body.edition)
-        script, _ = load_copy(folder)
-        if body.version != revision(script):
+        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        raw_script, _ = load_copy(folder)
+        default_order = [s.id for s in raw_brief.stories]
+        plan = load_plan(folder, default_order)
+        _, script = apply_plan(raw_brief, raw_script, plan, drop_excluded=False)
+        if body.version != revision(script, plan, default_order):
             raise HTTPException(409, "稿件已更新，请重新载入后操作")
         if body.kind == "voice" and not any(s.id == body.story for s in script.stories):
             raise HTTPException(404, "找不到选题")
         save_json(
             folder / ".editor" / "scripts" / (body.version + ".json"),
             script.model_dump(mode="json"),
+        )
+        save_json(
+            folder / ".editor" / "scripts" / (body.version + ".plan.json"),
+            plan,
         )
         return submit(
             {
@@ -334,6 +520,10 @@ def create_app(root):
     def history():
         return store.history()
 
+    @app.get("/api/tasks/logs")
+    def task_logs(lines: int = 80):
+        return {"logs": read_worker_logs(root, lines=lines)}
+
     @app.post("/api/tasks/{tid}/{action}")
     def change(tid: str, action: str):
         try:
@@ -344,7 +534,7 @@ def create_app(root):
                 raise ValueError("当前任务无法执行此操作")
             payload = {
                 k: old[k]
-                for k in ("kind", "day", "edition", "version", "story","program")
+                for k in ("kind", "day", "edition", "version", "story", "program")
                 if k in old
             }
             return submit(payload, tid)
@@ -364,7 +554,7 @@ def create_app(root):
 
     @app.get("/media/page-turn.wav")
     def page_turn_audio():
-        return FileResponse(TURN_FILE,media_type="audio/wav")
+        return FileResponse(TURN_FILE, media_type="audio/wav")
 
     @app.get("/api/environment")
     def environment():
@@ -388,7 +578,7 @@ def create_app(root):
             {
                 "label": "Magpie 写稿",
                 "ready": bool(os.getenv("MAGPIE_API_KEY")),
-                "hint": "在项目 .env 填写 MAGPIE_API_KEY 后重启编辑室。状态仅检查是否已配置。",
+                "hint": "在项目 .env 填写 MAGPIE_API_KEY 后可直接使用，支持在此面板热切换模型。",
             },
             {
                 "label": "Serena 本地配音",
@@ -403,12 +593,12 @@ def create_app(root):
                     Path("/Applications/Google Chrome.app").is_dir()
                     or bool(shutil.which("google-chrome"))
                 ),
-                "hint": "截图使用 Chrome 和 Node.js 的 npx，或已安装的 Playwright CLI。",
+                "hint": "截图使用 Chrome 和隔离在项目目录内的 Playwright CLI。",
             },
             {
                 "label": "视频合成与校验",
                 "ready": media,
-                "hint": "需要可用的 FFmpeg 和 ffprobe。",
+                "hint": "需要可用的 FFmpeg 和 ffprobe（支持 Apple Silicon VideoToolbox 硬编）。",
             },
             {
                 "label": "字幕精确对齐",
@@ -418,6 +608,86 @@ def create_app(root):
             },
         ]
 
+    @app.get("/api/settings/runtime")
+    def runtime_settings():
+        from broadcast import _supports_videotoolbox
+        from open_vivid_dub.media_tools import resolve_ffmpeg
+
+        try:
+            vt_ok = _supports_videotoolbox(resolve_ffmpeg())
+        except Exception:
+            vt_ok = False
+        return {
+            "magpie_base_url": os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
+            "magpie_model": os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017"),
+            "magpie_key_configured": bool(os.getenv("MAGPIE_API_KEY")),
+            "magpie_reasoning_effort": os.getenv("MAGPIE_REASONING_EFFORT", "low"),
+            "video_encoder": os.getenv("FACTORY_VIDEO_ENCODER", "auto"),
+            "videotoolbox_available": vt_ok,
+            "capture_skip_hosts": os.getenv("FACTORY_CAPTURE_SKIP_HOSTS", ""),
+            "worker_idle_seconds": int(float(os.getenv("FACTORY_WORKER_IDLE_SECONDS", "240"))),
+        }
+
+    @app.get("/api/settings/magpie/models")
+    def magpie_models():
+        key = os.getenv("MAGPIE_API_KEY", "").strip()
+        base = os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1").rstrip("/")
+        current = os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017")
+        if not key:
+            return {"ok": False, "error": "尚未配置 MAGPIE_API_KEY", "models": [], "current": current}
+        try:
+            with httpx.Client(timeout=10) as client:
+                res = client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
+                res.raise_for_status()
+                data = res.json().get("data") or []
+                models = [
+                    {
+                        "id": item.get("id", ""),
+                        "label": item.get("magpie_label") or item.get("display_name") or item.get("id", ""),
+                    }
+                    for item in data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+            return {"ok": True, "models": models, "current": current}
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": sanitize_text(f"{type(exc).__name__}: {exc}", max_len=240),
+                "models": [],
+                "current": current,
+            }
+
+    @app.put("/api/settings/runtime")
+    def update_runtime_settings(body: RuntimeSettingsUpdate):
+        updates = {}
+        if body.magpie_model is not None:
+            updates["MAGPIE_MODEL"] = body.magpie_model.strip()
+        if body.magpie_reasoning_effort is not None:
+            updates["MAGPIE_REASONING_EFFORT"] = body.magpie_reasoning_effort
+        if body.video_encoder is not None:
+            updates["FACTORY_VIDEO_ENCODER"] = body.video_encoder
+        if body.capture_skip_hosts is not None:
+            updates["FACTORY_CAPTURE_SKIP_HOSTS"] = body.capture_skip_hosts.strip()
+        if updates:
+            with lock:
+                for k, v in updates.items():
+                    os.environ[k] = v
+                _update_env_file(ENV_FILE, updates)
+        return runtime_settings()
+
+    @app.get("/api/maintenance/disk")
+    def maintenance_disk():
+        return disk_summary(root, ROOT)
+
+    @app.post("/api/maintenance/cleanup")
+    def maintenance_cleanup(body: CleanupRequest | None = None):
+        if any(t["state"] in ("running", "queued") for t in store.history()):
+            raise HTTPException(409, "有任务正在执行或排队中，请等待完成后再清理缓存")
+        req = body or CleanupRequest()
+        return cleanup_storage(
+            root, ROOT, keep_renders=req.keep_renders, prune_audio=req.prune_audio
+        )
+
     app.mount("/", StaticFiles(directory=WEB, html=True), name="editor")
     return app
 
@@ -426,32 +696,52 @@ def worker(kind, folder, snapshot, sid, *, program=None):
     from broadcast import export_broadcast
 
     script = Script.model_validate_json(snapshot.read_bytes())
-    brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+    raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+    default_order = [s.id for s in raw_brief.stories]
+    plan_file = snapshot.with_suffix(".plan.json")
+    plan = read(plan_file) if plan_file.is_file() else load_plan(folder, default_order)
+    brief, script = apply_plan(raw_brief, script, plan, drop_excluded=False)
     script.check_sources(brief)
     cache = folder.parents[1] / ".audio"
     if kind == "voice":
         story = next(s for s in script.stories if s.id == sid)
         return anchor_audio(story.narration, cache, force=True)[0]
+    active_brief, active_script = apply_plan(raw_brief, script, plan, drop_excluded=True)
+    if kind == "voice_all":
+        lines = [line for s in active_script.stories for line in s.narration]
+        paths = anchor_audio(lines, cache, force=False)
+        return len(paths)
     program = program or load_program(folder.parents[1])
-    key = program.render_key(script)
+    key = program.render_key(
+        active_script, extra_key=plan_extra_key(plan, default_order)
+    )
     renders = folder / ".editor" / "renders"
     renders.mkdir(parents=True, exist_ok=True)
     destination = renders / key
     if not (destination / "quality.json").is_file():
-        paths = anchor_audio(program.narration(line for s in script.stories for line in s.narration), cache)
+        paths = anchor_audio(
+            program.narration(line for s in active_script.stories for line in s.narration),
+            cache,
+        )
         with tempfile.TemporaryDirectory(dir=renders) as tmp:
             out = Path(tmp) / "edition"
             out.mkdir()
-            duration = export_broadcast(brief, script, paths, out, folder, program=program)
+            duration = export_broadcast(
+                active_brief, active_script, paths, out, folder, program=program
+            )
             save_json(
                 out / "quality.json",
                 verify_film(out, read(out / "chapters.json"), duration),
             )
-            save_json(out / "script.json", script.model_dump(mode="json"))
+            save_json(out / "script.json", active_script.model_dump(mode="json"))
             if not destination.exists():
                 out.rename(destination)
     else:
-        count = sum(len(s.narration) for s in script.stories) + bool(program.opening) + bool(program.closing)
+        count = (
+            sum(len(s.narration) for s in active_script.stories)
+            + bool(program.opening)
+            + bool(program.closing)
+        )
         report("voice", "done", done=count, total=count, reused=count)
         report("render", "done", done=count, total=count, reused=count)
         chapters = read(destination / "chapters.json")

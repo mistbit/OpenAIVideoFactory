@@ -28,6 +28,9 @@ async page => {
     result[i]={id:story.id, type:'日报转述',url:spec.issue,file:story.fallback,excerpt:matches[i]};
   }
   let next=0;
+  const skipHosts = Array.isArray(spec.skipHosts) ? spec.skipHosts : ['weixin.sogou.com'];
+  const navTimeout = Number(spec.timeoutMs) > 0 ? Number(spec.timeoutMs) : 12000;
+  const isSkippedHost = (host) => skipHosts.some((h) => host === h || host.endsWith('.' + h));
   const worker=async()=>{
     const source=await page.context().newPage();
     try {
@@ -35,11 +38,11 @@ async page => {
       while(next<matches.length) {
         const i=next++, story=spec.items[i], parsed=new URL(story.url);
         const post=parsed.hostname==='x.com' && parsed.pathname.match(/\/status\/(\d+)/);
-        if(story.url===spec.issue || parsed.hostname==='weixin.sogou.com') continue;
+        if(story.url===spec.issue || isSkippedHost(parsed.hostname)) continue;
         const paper=parsed.hostname==='arxiv.org';
         const target=post?'https://platform.twitter.com/embed/Tweet.html?id='+post[1]:story.url;
         try {
-          const resp=await source.goto(target,{waitUntil:'domcontentloaded',timeout:12000});
+          const resp=await source.goto(target,{waitUntil:'domcontentloaded',timeout:navTimeout});
           if(!resp || !resp.ok()) throw Error('来源 HTTP '+resp?.status());
           let el=post?source.locator('[data-testid="tweetText"]:visible').first()
             :paper?source.locator('blockquote.abstract:visible').first()

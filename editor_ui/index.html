@@ -59,7 +59,10 @@
         <div class="task-history">
           <div class="block-head">
             <h2>任务列表</h2>
-            <span id="total-tasks" class="saved"></span>
+            <div class="task-head-tools">
+              <span id="total-tasks" class="saved"></span>
+              <button id="open-logs" class="text-button" type="button">查看日志</button>
+            </div>
           </div>
           <div class="task-filters" aria-label="筛选任务">
             <button data-filter="all" class="active">全部</button
@@ -98,6 +101,11 @@
           <div class="story-meta">
             <span class="section-tag"><i></i><span id="section"></span></span
             ><span id="sequence"></span>
+            <div class="plan-tools">
+              <button id="move-up" class="btn compact mini" type="button" title="上移此条">↑</button>
+              <button id="move-down" class="btn compact mini" type="button" title="下移此条">↓</button>
+              <button id="toggle-exclude" class="btn compact mini" type="button">跳过此条</button>
+            </div>
             <div class="steppers">
               <button id="previous" class="icon-btn" aria-label="上一条选题">
                 <span data-icon="chevron-left"></span></button
@@ -107,6 +115,11 @@
             </div>
           </div>
           <h2 class="headline" id="headline"></h2>
+          <div class="title-edit-row">
+            <label for="headline-input">画面标题</label>
+            <input id="headline-input" type="text" maxlength="38" spellcheck="false" autocomplete="off" />
+            <span class="counter inline-counter" id="headline-count"></span>
+          </div>
           <div class="voice-card">
             <div class="voice-top">
               <div class="voice-label">
@@ -166,6 +179,9 @@
               <button id="save" class="btn compact">保存修改</button
               ><button id="voice" class="btn compact">
                 <span data-icon="refresh"></span>重新配音
+              </button
+              ><button id="voice-all" class="btn compact" type="button">
+                <span data-icon="wave"></span>批量补齐配音
               </button>
             </div>
           </div>
@@ -242,6 +258,21 @@
             <button id="program-listen" class="btn compact" type="button">试听翻书声</button>
           </div>
         </div>
+        <div class="program-sound">
+          <label for="program-aspect">成片画幅</label>
+          <select id="program-aspect" class="select-input">
+            <option value="16:9">16:9 横屏（1920 × 1080）</option>
+            <option value="9:16">9:16 竖屏（1080 × 1920，适合短视频/视频号）</option>
+          </select>
+        </div>
+        <div class="program-sound">
+          <label><input id="program-bgm" type="checkbox" />启用轻背景音铺底（说话时自动闪避）</label>
+          <div class="program-volume">
+            <label for="program-bgm-volume">背景音量</label>
+            <input id="program-bgm-volume" type="range" min="0" max="50" />
+            <output id="program-bgm-percent" for="program-bgm-volume"></output>
+          </div>
+        </div>
         <div class="program-footer">
           <small>保存后用于新提交的整期任务。</small>
           <button class="btn primary" type="submit">保存设置</button>
@@ -250,12 +281,70 @@
     </dialog>
     <dialog id="env-dialog">
       <form method="dialog" class="dialog-top">
-        <h2>制作环境</h2>
+        <h2>制作环境与维护</h2>
         <button class="icon-btn" aria-label="关闭">
           <span data-icon="close"></span>
         </button>
       </form>
       <div id="environment-list"></div>
+      <form id="runtime-form" class="env-section">
+        <h3>运行参数（保存即热生效）</h3>
+        <div class="field-row">
+          <label for="rt-model">Magpie 模型</label>
+          <div class="inline-field">
+            <input id="rt-model" list="rt-model-list" type="text" autocomplete="off" />
+            <datalist id="rt-model-list"></datalist>
+            <button id="rt-test-magpie" class="btn compact" type="button">测试连通</button>
+          </div>
+          <small id="rt-magpie-status" class="task-sub"></small>
+        </div>
+        <div class="field-grid">
+          <div class="field-row">
+            <label for="rt-effort">写稿思考强度</label>
+            <select id="rt-effort" class="select-input">
+              <option value="low">low（快速，推荐）</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="off">off（关闭参数）</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label for="rt-encoder">视频编码器</label>
+            <select id="rt-encoder" class="select-input">
+              <option value="auto">auto（Apple Silicon 硬件优先）</option>
+              <option value="videotoolbox">h264_videotoolbox（硬件编码）</option>
+              <option value="libx264">libx264（软件编码）</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <label for="rt-skip-hosts">截图跳过域名（逗号分隔，可选）</label>
+          <input id="rt-skip-hosts" type="text" placeholder="例如: example.com, paywall.site" autocomplete="off" />
+        </div>
+        <div class="program-footer">
+          <small id="rt-hint">写入项目 .env 并立即生效。</small>
+          <button class="btn primary compact" type="submit">保存参数</button>
+        </div>
+      </form>
+      <section class="env-section">
+        <div class="task-row-head">
+          <h3>磁盘空间与缓存清理</h3>
+          <button id="cleanup-btn" class="btn compact" type="button">清理旧缓存</button>
+        </div>
+        <p id="disk-summary" class="task-sub">正在统计磁盘占用…</p>
+      </section>
+    </dialog>
+    <dialog id="logs-dialog">
+      <form method="dialog" class="dialog-top">
+        <h2>后台工作日志</h2>
+        <div class="task-head-tools">
+          <button id="refresh-logs" class="btn compact" type="button">刷新</button>
+          <button class="icon-btn" aria-label="关闭">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+      </form>
+      <pre id="worker-logs" class="log-viewer">暂无日志</pre>
     </dialog>
     <dialog id="image-dialog">
       <form method="dialog" class="dialog-top">

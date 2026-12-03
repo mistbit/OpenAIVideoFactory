@@ -14,9 +14,9 @@ from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
-from editorial import Beat, Brief, Copy, Script, Source, save_json
+from editorial import Beat, Brief, Copy, Script, Source, save_json, strip_json_fence
 from job_progress import report, stage
 from xnews import permalink, post_time
 
@@ -209,6 +209,16 @@ def write_script(brief, folder):
             {"role": "system", "content": prompt},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
+        try:
+            max_tokens = max(1800, int(os.getenv("MAGPIE_MAX_TOKENS", "4096")))
+        except ValueError:
+            max_tokens = 4096
+        effort = os.getenv("MAGPIE_REASONING_EFFORT", "low").strip().lower()
+        extra_kwargs = (
+            {"reasoning_effort": effort}
+            if effort and effort not in ("off", "none", "default")
+            else {}
+        )
         with OpenAI(
             api_key=os.environ["MAGPIE_API_KEY"],
             base_url=os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
@@ -216,13 +226,25 @@ def write_script(brief, folder):
             max_retries=2,
         ) as client:
             for attempt in range(2):
-                response = client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    response_format={"type": "json_object"},
-                    max_tokens=1800,
-                )
-                raw = response.choices[0].message.content or ""
+                try:
+                    response = client.chat.completions.create(
+                        model=model,
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                        max_tokens=max_tokens,
+                        **extra_kwargs,
+                    )
+                except BadRequestError:
+                    if not extra_kwargs:
+                        raise
+                    extra_kwargs = {}
+                    response = client.chat.completions.create(
+                        model=model,
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                        max_tokens=max_tokens,
+                    )
+                raw = strip_json_fence(response.choices[0].message.content or "")
                 try:
                     rows = json.loads(raw)["items"]
                     copies = [

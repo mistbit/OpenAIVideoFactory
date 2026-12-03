@@ -7,4 +7,66 @@ if [ ! -x "$python_bin" ]; then
     echo "找不到 OpenVividDub Python 环境。可用 OPENVIVIDDUB_DIR 或 FACTORY_PYTHON 指定。" >&2
     exit 1
 fi
+
+# Confine all caches, model weights, temp files, Playwright CLI, and portable FFmpeg inside the project & OpenVividDub directories.
+export PATH="$root/.tools/playwright-cli/node_modules/.bin:$ovd/.tools/bin:$ovd/.venv/bin:$PATH"
+if [ -x "$ovd/.tools/bin/ffmpeg" ]; then
+    export OVD_FFMPEG_BIN="${OVD_FFMPEG_BIN:-$ovd/.tools/bin/ffmpeg}"
+fi
+if [ -x "$ovd/.tools/bin/ffprobe" ]; then
+    export OVD_FFPROBE_BIN="${OVD_FFPROBE_BIN:-$ovd/.tools/bin/ffprobe}"
+fi
+
+export TMPDIR="$root/.cache/tmp"
+export XDG_CACHE_HOME="$root/.cache/xdg"
+export XDG_DATA_HOME="$root/.cache/xdg_data"
+export XDG_CONFIG_HOME="$root/.cache/xdg_config"
+export npm_config_cache="$root/.cache/npm"
+export npm_config_logs_dir="$root/.cache/npm/_logs"
+export npm_config_update_notifier=false
+export PLAYWRIGHT_BROWSERS_PATH="$root/.cache/ms-playwright"
+export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+export PWTEST_DAEMON_SESSION_DIR="$root/.cache/ms-playwright/daemon"
+export PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST="$root/.cache/ms-playwright"
+export PWMCP_PROFILES_DIR_FOR_TEST="$root/.cache/ms-playwright/profiles"
+export FACTORY_PW_HOME="$root/.cache/pw-home"
+
+export HF_HOME="$ovd/.cache/huggingface"
+export HF_HUB_CACHE="$ovd/.cache/huggingface/hub"
+export HUGGINGFACE_HUB_CACHE="$ovd/.cache/huggingface/hub"
+export HF_DATASETS_CACHE="$ovd/.cache/huggingface/datasets"
+export HF_XET_CACHE="$ovd/.cache/huggingface/xet"
+export UV_CACHE_DIR="$ovd/.cache/uv"
+export UV_PYTHON_INSTALL_DIR="$ovd/.cache/uv_python"
+export UV_TOOL_DIR="$ovd/.cache/uv_tools"
+export PIP_CACHE_DIR="$ovd/.cache/pip"
+export TORCH_HOME="$ovd/.cache/torch"
+export MPLCONFIGDIR="$ovd/.cache/matplotlib"
+export NUMBA_CACHE_DIR="$ovd/.cache/numba"
+
+# Pass through optional proxy settings from .env if not already set in the shell.
+if [ -f "$root/.env" ]; then
+    for proxy_key in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+        eval "cur=\${$proxy_key:-}"
+        if [ -z "$cur" ]; then
+            val=$(grep -E "^${proxy_key}=" "$root/.env" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)
+            if [ -n "$val" ]; then
+                export "$proxy_key=$val"
+            fi
+        fi
+    done
+fi
+
+cert_file="$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
+if [ -f "$cert_file" ]; then
+    export SSL_CERT_FILE="$cert_file"
+fi
+
+mkdir -p \
+    "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" \
+    "$npm_config_cache" "$npm_config_logs_dir" "$PLAYWRIGHT_BROWSERS_PATH" \
+    "$PWTEST_DAEMON_SESSION_DIR" "$PWMCP_PROFILES_DIR_FOR_TEST" \
+    "$FACTORY_PW_HOME/Library/Caches" \
+    "$HF_HUB_CACHE" "$HF_DATASETS_CACHE" "$HF_XET_CACHE"
+
 exec "$python_bin" "$root/factory.py" "$@"
