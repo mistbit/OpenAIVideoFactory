@@ -29,7 +29,7 @@ DEFAULT_CAPTURE_SKIP_HOSTS = ("weixin.sogou.com",)
 _TTS_ENGINE = None
 
 
-def playwright_env(project_root=ROOT):
+def playwright_env(project_root=ROOT, *, cwd=None):
     """Build subprocess env confining Playwright CLI caches & daemon state under project_root/.cache."""
     env = os.environ.copy()
     cache = Path(project_root).resolve() / ".cache"
@@ -47,6 +47,10 @@ def playwright_env(project_root=ROOT):
     env["PWTEST_DAEMON_SESSION_DIR"] = str(daemon)
     env["PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST"] = str(ms_pw)
     env["PWMCP_PROFILES_DIR_FOR_TEST"] = str(profiles)
+    # Playwright includes the directory in the Unix socket's 103-byte path limit.
+    env.setdefault(
+        "PWTEST_SOCKETS_DIR", os.path.relpath(cache / "pw-sockets", Path(cwd or project_root).resolve())
+    )
     return env
 
 
@@ -241,7 +245,7 @@ def screenshots(brief, folder):
         else ["npx", "--yes", "--package", "@playwright/cli", "playwright-cli"]
     )
     cli.append("--session=hx" + str(os.getpid()))
-    pw_env = playwright_env()
+    pw_env = playwright_env(cwd=folder)
 
     def run(*args, timeout=240):
         cmd = subprocess.run(

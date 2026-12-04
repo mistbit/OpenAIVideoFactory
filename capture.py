@@ -97,7 +97,7 @@ def capture(brief_path, output, work):
     cli.append("--session=news-" + uuid.uuid4().hex[:9])
     from hexmedia import playwright_env
 
-    pw_env = playwright_env()
+    pw_env = playwright_env(cwd=work)
 
     def run(*args):
         done = subprocess.run(

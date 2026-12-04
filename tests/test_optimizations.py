@@ -32,7 +32,9 @@ class OptimizationTests(unittest.TestCase):
     def test_playwright_env_confines_all_caches_under_project(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            env = playwright_env(root)
+            cwd = root / "output" / "2026-12-04" / "edition"
+            with patch.dict(os.environ, clear=True):
+                env = playwright_env(root, cwd=cwd)
             for key in (
                 "HOME",
                 "PLAYWRIGHT_BROWSERS_PATH",
@@ -45,6 +47,9 @@ class OptimizationTests(unittest.TestCase):
                     f"{key}={env[key]} not under {root}",
                 )
             self.assertEqual(env["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"], "1")
+            sockets = Path(env["PWTEST_SOCKETS_DIR"])
+            self.assertFalse(sockets.is_absolute())
+            self.assertEqual((cwd / sockets).resolve(), (root / ".cache/pw-sockets").resolve())
 
     def test_strip_json_fence_and_sanitize_secrets(self):
         fenced = '```json\n{"items": []}\n```'
