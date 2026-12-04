@@ -74,6 +74,14 @@ class ProgramSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
     opening: str = Field(default="每天5分钟，了解最新的AI资讯。", max_length=92)
     closing: str = Field(default="谢谢大家收听，我们明天见。", max_length=92)
+    opening_en: str = Field(
+        default="Five minutes a day to catch up on the biggest AI news.", max_length=220
+    )
+    closing_en: str = Field(
+        default="Thanks for watching. Subscribe for tomorrow's AI briefing.", max_length=220
+    )
+    language: Literal["zh", "en"] = "zh"
+    en_voice: Literal["Ryan", "Aiden", "Serena", "Vivian"] = "Ryan"
     page_turn: bool = True
     volume: int = Field(default=50, ge=0, le=100)
     aspect: Literal["16:9", "9:16"] = "16:9"
@@ -83,13 +91,34 @@ class ProgramSettings(BaseModel):
     dynamic_opening: bool = False
     section_cards: bool = False
 
-    @field_validator("opening", "closing")
+    @field_validator("opening", "closing", "opening_en", "closing_en")
     @classmethod
     def single_paragraph(cls, value):
         return " ".join(value.split())
 
-    def opening_text(self, script=None) -> str:
+    def opening_text(self, script=None, lang: str | None = None) -> str:
         """Return either a dynamic headline hook from the current edition or the static opening."""
+        target = lang or self.language
+        if target == "en":
+            if not self.opening_en:
+                return ""
+            if self.dynamic_opening and script is not None and getattr(script, "stories", None):
+                titles = [s.headline.strip(".!? ") for s in script.stories[:2] if s.headline.strip()]
+                total = len(script.stories)
+                if len(titles) >= 2 and total > 2:
+                    candidate = f"Today in AI: {titles[0]}, {titles[1]}, and {total - 2} more stories."
+                    if len(candidate) <= 210:
+                        return candidate
+                if len(titles) >= 2:
+                    candidate = f"Today in AI: {titles[0]} and {titles[1]}."
+                    if len(candidate) <= 210:
+                        return candidate
+                if titles:
+                    more = f", plus {total - 1} more stories" if total > 1 else ""
+                    candidate = f"Today in AI: {titles[0]}{more}."
+                    if len(candidate) <= 210:
+                        return candidate
+            return self.opening_en
         if not self.opening:
             return ""
         if self.dynamic_opening and script is not None and getattr(script, "stories", None):
@@ -105,16 +134,22 @@ class ProgramSettings(BaseModel):
                     return candidate
         return self.opening
 
-    def narration(self, lines, script=None):
-        opening = self.opening_text(script)
+    def closing_text(self, lang: str | None = None) -> str:
+        target = lang or self.language
+        return self.closing_en if target == "en" else self.closing
+
+    def narration(self, lines, script=None, lang: str | None = None):
+        opening = self.opening_text(script, lang=lang)
+        closing = self.closing_text(lang=lang)
         return (
             ([opening] if opening else [])
             + list(lines)
-            + ([self.closing] if self.closing else [])
+            + ([closing] if closing else [])
         )
 
-    def render_key(self, script, extra_key: str = ""):
-        # Keep the exact v1 hash for default settings so existing renders stay valid.
+    def render_key(self, script, extra_key: str = "", lang: str | None = None):
+        target = lang or self.language
+        # Keep the exact v1 hash for default Chinese settings so existing renders stay valid.
         base_settings = self.model_dump_json(
             include={"opening", "closing", "page_turn", "volume"}
         )
@@ -126,7 +161,8 @@ class ProgramSettings(BaseModel):
         if self.page_turn and self.volume:
             content += hashlib.sha256(TURN_FILE.read_bytes()).digest()
         has_new = (
-            self.aspect != "16:9"
+            target != "zh"
+            or self.aspect != "16:9"
             or (self.bgm and self.bgm_volume > 0)
             or abs(self.speech_rate - 1.0) > 1e-4
             or self.dynamic_opening
@@ -141,6 +177,15 @@ class ProgramSettings(BaseModel):
                 "dynamic_opening": self.dynamic_opening,
                 "section_cards": self.section_cards,
             }
+            if target != "zh":
+                extra.update(
+                    {
+                        "language": target,
+                        "en_voice": self.en_voice,
+                        "opening_en": self.opening_en,
+                        "closing_en": self.closing_en,
+                    }
+                )
             content += b"\0" + json.dumps(extra, sort_keys=True).encode()
             if self.bgm and self.bgm_volume > 0 and CUSTOM_BGM_FILE.is_file():
                 content += hashlib.sha256(CUSTOM_BGM_FILE.read_bytes()).digest()

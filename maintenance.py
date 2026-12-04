@@ -64,39 +64,79 @@ def format_bytes(num: int) -> str:
 def _referenced_audio_names(output_root: Path) -> set[str]:
     referenced: set[str] = set()
     program = load_program(output_root)
+    en_voices = ("Ryan", "Aiden", "Serena", "Vivian")
     for text in (program.opening, program.closing):
         if text:
-            referenced.add(voice_cache_name(text))
+            referenced.add(voice_cache_name(text, lang="zh"))
+    for text in (program.opening_en, program.closing_en):
+        if text:
+            for v in en_voices:
+                referenced.add(voice_cache_name(text, lang="en", voice=v))
 
     for brief_path in output_root.glob("????-??-??/*/brief.json"):
         folder = brief_path.parent
-        script_path = folder / "script.json"
-        if script_path.is_file():
-            try:
-                script = Script.model_validate_json(script_path.read_bytes())
-                for story in script.stories:
-                    for line in story.narration:
-                        referenced.add(voice_cache_name(line))
-            except Exception:
-                pass
-        draft_path = folder / ".editor" / "draft.json"
-        if draft_path.is_file():
-            try:
-                edits = json.loads(draft_path.read_bytes())
-                if isinstance(edits, dict):
-                    for line in edits.values():
-                        if isinstance(line, str) and line.strip():
-                            referenced.add(voice_cache_name(line))
-            except Exception:
-                pass
+        for lang, script_name, draft_name in (
+            ("zh", "script.json", "draft.json"),
+            ("en", "script.en.json", "draft.en.json"),
+        ):
+            script_path = folder / script_name
+            if script_path.is_file():
+                try:
+                    script = Script.model_validate_json(script_path.read_bytes())
+                    for story in script.stories:
+                        for line in story.narration:
+                            if lang == "en":
+                                for v in en_voices:
+                                    referenced.add(voice_cache_name(line, lang="en", voice=v))
+                            else:
+                                referenced.add(voice_cache_name(line, lang="zh"))
+                except Exception:
+                    pass
+            draft_path = folder / ".editor" / draft_name
+            if draft_path.is_file():
+                try:
+                    edits = json.loads(draft_path.read_bytes())
+                    if isinstance(edits, dict):
+                        for line in edits.values():
+                            if isinstance(line, str) and line.strip():
+                                if lang == "en":
+                                    for v in en_voices:
+                                        referenced.add(voice_cache_name(line, lang="en", voice=v))
+                                else:
+                                    referenced.add(voice_cache_name(line, lang="zh"))
+                except Exception:
+                    pass
         scripts_dir = folder / ".editor" / "scripts"
         if scripts_dir.is_dir():
             for snap in scripts_dir.glob("*.json"):
+                if snap.name.endswith(".plan.json"):
+                    continue
                 try:
                     script = Script.model_validate_json(snap.read_bytes())
                     for story in script.stories:
                         for line in story.narration:
-                            referenced.add(voice_cache_name(line))
+                            referenced.add(voice_cache_name(line, lang="zh"))
+                            for v in en_voices:
+                                referenced.add(voice_cache_name(line, lang="en", voice=v))
+                except Exception:
+                    pass
+        clips_dir = folder / ".editor" / "clips"
+        if clips_dir.is_dir():
+            for clip_file in clips_dir.glob("*/clip.json"):
+                try:
+                    doc = json.loads(clip_file.read_bytes())
+                    c_lang = "en" if doc.get("lang") == "en" else "zh"
+                    for beat in doc.get("beats") or []:
+                        line = (beat.get("narration") or "").strip()
+                        if not line:
+                            continue
+                        if c_lang == "en":
+                            for v in en_voices:
+                                referenced.add(
+                                    voice_cache_name(line, lang="en", voice=v, style="clip")
+                                )
+                        else:
+                            referenced.add(voice_cache_name(line, lang="zh", style="clip"))
                 except Exception:
                     pass
     return referenced
@@ -107,12 +147,13 @@ def disk_summary(output_root: Path, project_root: Path) -> dict:
     project_root = Path(project_root).resolve()
     renders_bytes = 0
     render_versions = 0
-    for renders_dir in output_root.glob("????-??-??/*/.editor/renders"):
-        if renders_dir.is_dir():
-            for child in renders_dir.iterdir():
-                if child.is_dir():
-                    render_versions += 1
-                    renders_bytes += dir_size_bytes(child)
+    for pattern in ("????-??-??/*/.editor/renders", "????-??-??/*/.editor/clips/*/renders"):
+        for renders_dir in output_root.glob(pattern):
+            if renders_dir.is_dir():
+                for child in renders_dir.iterdir():
+                    if child.is_dir():
+                        render_versions += 1
+                        renders_bytes += dir_size_bytes(child)
     audio_dir = output_root / ".audio"
     audio_bytes = dir_size_bytes(audio_dir)
     audio_files = len(list(audio_dir.glob("*.wav"))) if audio_dir.is_dir() else 0
@@ -155,30 +196,31 @@ def cleanup_storage(
 
     removed_renders = 0
     freed_render_bytes = 0
-    for renders_dir in output_root.glob("????-??-??/*/.editor/renders"):
-        if not renders_dir.is_dir():
-            continue
-        latest_version = None
-        latest_file = renders_dir / "latest.json"
-        if latest_file.is_file():
-            try:
-                latest_version = json.loads(latest_file.read_bytes()).get("version")
-            except Exception:
-                latest_version = None
-        candidates = [d for d in renders_dir.iterdir() if d.is_dir()]
-        candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
-        kept: set[Path] = set()
-        if latest_version and (renders_dir / latest_version).is_dir():
-            kept.add(renders_dir / latest_version)
-        for cand in candidates:
-            if len(kept) < keep_renders:
-                kept.add(cand)
-        for cand in candidates:
-            if cand not in kept:
-                size = dir_size_bytes(cand)
-                shutil.rmtree(cand, ignore_errors=True)
-                removed_renders += 1
-                freed_render_bytes += size
+    for pattern in ("????-??-??/*/.editor/renders", "????-??-??/*/.editor/clips/*/renders"):
+        for renders_dir in output_root.glob(pattern):
+            if not renders_dir.is_dir():
+                continue
+            kept: set[Path] = set()
+            for latest_name in ("latest.json", "latest.en.json"):
+                latest_file = renders_dir / latest_name
+                if latest_file.is_file():
+                    try:
+                        latest_version = json.loads(latest_file.read_bytes()).get("version")
+                        if latest_version and (renders_dir / latest_version).is_dir():
+                            kept.add(renders_dir / latest_version)
+                    except Exception:
+                        pass
+            candidates = [d for d in renders_dir.iterdir() if d.is_dir()]
+            candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
+            for cand in candidates:
+                if len(kept) < keep_renders:
+                    kept.add(cand)
+            for cand in candidates:
+                if cand not in kept:
+                    size = dir_size_bytes(cand)
+                    shutil.rmtree(cand, ignore_errors=True)
+                    removed_renders += 1
+                    freed_render_bytes += size
 
     removed_audio = 0
     freed_audio_bytes = 0

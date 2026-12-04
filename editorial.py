@@ -85,11 +85,13 @@ class Brief(BaseModel):
 
 class Copy(BaseModel):
     id: Text
-    headline: Annotated[Text, Field(max_length=38)]
-    deck: Annotated[Text, Field(max_length=75)]
-    highlights: list[Annotated[Text, Field(max_length=38)]] = Field(min_length=1, max_length=3)
-    narration: list[Annotated[Text, Field(max_length=92)]] = Field(min_length=1, max_length=16)
+    headline: Annotated[Text, Field(max_length=120)]
+    deck: Annotated[Text, Field(max_length=220)]
+    highlights: list[Annotated[Text, Field(max_length=120)]] = Field(min_length=1, max_length=3)
+    narration: list[Annotated[Text, Field(max_length=420)]] = Field(min_length=1, max_length=16)
     beats: list[Beat] = Field(default_factory=list)
+    section: str = ""
+    source_label: str = ""
 
     @model_validator(mode="after")
     def matching_beats(self):
@@ -136,17 +138,17 @@ class Script(BaseModel):
 
 
 class TitleOption(BaseModel):
-    style: Annotated[Text, Field(max_length=16)]
-    title: Annotated[Text, Field(max_length=48)]
-    reason: str = Field(default="", max_length=60)
+    style: Annotated[Text, Field(max_length=28)]
+    title: Annotated[Text, Field(max_length=110)]
+    reason: str = Field(default="", max_length=120)
 
 
 class TitlePack(BaseModel):
     titles: list[TitleOption] = Field(min_length=3, max_length=6)
-    tags: list[Annotated[Text, Field(max_length=24)]] = Field(default_factory=list, max_length=8)
-    description_long: str = Field(default="", max_length=900)
-    description_short: str = Field(default="", max_length=320)
-    summary: str = Field(default="", max_length=320)
+    tags: list[Annotated[Text, Field(max_length=36)]] = Field(default_factory=list, max_length=12)
+    description_long: str = Field(default="", max_length=2400)
+    description_short: str = Field(default="", max_length=600)
+    summary: str = Field(default="", max_length=600)
 
 
 def strip_json_fence(raw: str) -> str:
@@ -231,8 +233,9 @@ def generate_edition_titles(
     *,
     previous: list[str] | None = None,
     style_hint: str = "",
+    lang: Literal["zh", "en"] = "zh",
 ) -> dict:
-    """Generate 5 distinct high-CTR Chinese video titles + detailed/short descriptions + tags."""
+    """Generate 5 distinct high-CTR video titles + detailed/short descriptions + tags (zh or en)."""
     key = os.environ.get("MAGPIE_API_KEY")
     if not key:
         raise ValueError("请在 .env 中设置 MAGPIE_API_KEY")
@@ -244,10 +247,34 @@ def generate_edition_titles(
         else {}
     )
     digest_lines = [
-        f"{i}. [{src.section}] {copy.headline}：{copy.narration[0] if copy.narration else ''}"
+        f"{i}. [{copy.section or src.section}] {copy.headline}: {copy.narration[0] if copy.narration else ''}"
         for i, (src, copy) in enumerate(zip(brief.stories, script.stories, strict=True), 1)
     ]
-    prompt = """你是顶级中文科技视频频道（B站、视频号、YouTube、抖音、小红书）的资深标题与简介策划。
+    if lang == "en":
+        prompt = """You are a top YouTube tech & AI channel strategist crafting high-CTR English metadata.
+Return strictly valid JSON:
+{
+  "titles": [
+    {"style": "Style Name", "title": "YouTube Video Title", "reason": "Why it hooks viewers (<= 14 words)"}
+  ],
+  "description_long": "YouTube description (130-240 words): 1 punchy hook line + blank line + 4-5 bullet highlights starting with '• ' covering the biggest stories with real numbers/impact + 1 natural closing CTA asking a specific question for the comments.",
+  "description_short": "Concise YouTube Shorts / X / LinkedIn blurb (35-65 words): punchy hook + 2-3 key stories + quick comment prompt.",
+  "tags": ["AI News", "OpenAI", "..."]
+}
+Rules:
+1. Generate exactly 5 distinct English titles with styles in order: "Numbers", "Roundup", "Curiosity", "Builder", "Short".
+2. First 4 titles: 44-68 characters (never truncated awkwardly on YouTube). "Short" title: 26-48 characters.
+3. Strictly factual — preserve attributions ("reportedly", "according to...", "under review") and never fabricate claims or use cheap ALL-CAPS clickbait ("INSANE!", "SHOCKING!").
+4. Leverage real numbers, major AI lab contrasts, and clear developer/user impact.
+5. tags: 6-10 high-intent English YouTube SEO tags (without #)."""
+        user_lines = [f"Edition Date: {brief.date} ({len(digest_lines)} stories)", *digest_lines]
+        if previous:
+            user_lines.append("Avoid repeating these earlier titles: " + " / ".join(previous[:8]))
+        if style_hint.strip():
+            user_lines.append("Additional style preference: " + style_hint.strip()[:100])
+        retry_msg = "Return strictly valid JSON with titles (5 items), description_long, description_short, and tags."
+    else:
+        prompt = """你是顶级中文科技视频频道（B站、视频号、YouTube、抖音、小红书）的资深标题与简介策划。
 严格返回 JSON 对象：
 {
   "titles": [
@@ -263,11 +290,12 @@ def generate_edition_titles(
 3. 严禁虚构事实或夸大未证实结论（未证实/预测保留「据称/预计/审查」），严禁低俗震惊体（不用「震惊！」「炸裂！」）。
 4. 善用真实数字、大厂同框反差和清晰看点；中英文与数字之间留空格。
 5. tags 提供 5-7 个精准标签（不带 # 号）。"""
-    user_lines = [f"期号：{brief.date}（共 {len(digest_lines)} 条资讯）", *digest_lines]
-    if previous:
-        user_lines.append("请避开与以下旧标题雷同的表达：" + " / ".join(previous[:8]))
-    if style_hint.strip():
-        user_lines.append("额外风格偏好：" + style_hint.strip()[:100])
+        user_lines = [f"期号：{brief.date}（共 {len(digest_lines)} 条资讯）", *digest_lines]
+        if previous:
+            user_lines.append("请避开与以下旧标题雷同的表达：" + " / ".join(previous[:8]))
+        if style_hint.strip():
+            user_lines.append("额外风格偏好：" + style_hint.strip()[:100])
+        retry_msg = "请严格按 JSON 结构返回 titles（5条）、description_long、description_short 和 tags。"
 
     messages = [
         {"role": "system", "content": prompt},
@@ -308,6 +336,7 @@ def generate_edition_titles(
                     data["description_long"] = data["description_short"]
                 if not data["summary"]:
                     data["summary"] = data["description_short"] or data["description_long"][:160]
+                data["lang"] = lang
                 data["model"] = model
                 data["selected"] = data["titles"][0]["title"]
                 return data
@@ -317,9 +346,6 @@ def generate_edition_titles(
                 messages.extend(
                     [
                         {"role": "assistant", "content": content},
-                        {
-                            "role": "user",
-                            "content": "请严格按 JSON 结构返回 titles（5条）、description_long、description_short 和 tags。",
-                        },
+                        {"role": "user", "content": retry_msg},
                     ]
                 )

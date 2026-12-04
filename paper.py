@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from artwork import H, W, font, paragraph, spaced_text, wrap
+from artwork import H, W, font, has_cjk, paragraph, spaced_text, wrap
 
 INK, SECOND, LINE = "#191a1e", "#555c67", "#dce0e5"
 ACCENTS = ("#3859c9", "#25705d", "#a34c35")
@@ -20,22 +20,29 @@ def latin(size):
     return ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", size)
 
 
-def label(d, xy, value, size=32, fill=INK, bold=False, anchor="lt"):
-    d.text(xy, value, font=font(size, bold), fill=fill, anchor=anchor)
+def label(d, xy, value, size=32, fill=INK, bold=False, anchor="lt", lang="zh"):
+    eff = "zh" if (lang == "en" and has_cjk(value)) else lang
+    d.text(xy, value, font=font(size, bold, eff), fill=fill, anchor=anchor)
 
 
 def display(d, xy, value, size, fill=INK, anchor="lt"):
     d.text(xy, value, font=latin(size), fill=fill, anchor=anchor, stroke_width=0)
 
 
-def subtitle(value):
+def subtitle(value, lang="zh"):
     layer = Image.new("RGBA", (W, 155))
     d = ImageDraw.Draw(layer)
-    face = font(47, False)
-    rows = wrap(d, spaced_text(value), face, 1640)
-    y = (155 - 62 * len(rows)) / 2
-    for i, row in enumerate(rows):
-        d.text((W / 2, y + 62 * i), row, font=face, fill=INK, anchor="mt")
+    clean = value.strip() if lang == "en" else spaced_text(value)
+    eff = "zh" if (lang == "en" and has_cjk(clean)) else lang
+    face = font(46 if eff == "en" else 47, eff == "en", eff)
+    rows = wrap(d, clean, face, 1640)
+    if len(rows) > 2:
+        face = font(40, eff == "en", eff)
+        rows = wrap(d, clean, face, 1660)
+    pitch = round(face.size * 1.32)
+    y = max(8, (155 - pitch * len(rows)) / 2)
+    for i, row in enumerate(rows[:3]):
+        d.text((W / 2, y + pitch * i), row, font=face, fill=INK, anchor="mt")
     return layer
 
 

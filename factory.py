@@ -98,11 +98,22 @@ def main():
     clean.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
     titler = sub.add_parser("titles", help="为指定期号（默认最新一期）生成 5 个高点击率发布标题与标签")
     titler.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
-    titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、偏短视频口语")
+    titler.add_argument("--lang", choices=["zh", "en"], default="zh", help="发布文案语言：zh（中文）或 en（英文 YouTube）")
+    titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、YouTube tech deep-dive")
     titler.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    clipper = sub.add_parser("clip", help="单条爆点短视频切分（抖音/视频号/小红书/YouTube Shorts）")
+    clipper.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
+    clipper.add_argument("--story", action="append", help="指定单条选题 ID（如 news-001），可重复")
+    clipper.add_argument("--pick", type=int, default=1, help="未指定 --story 时，AI 自动挑选的爆点条数（默认 1）")
+    clipper.add_argument("--lang", choices=["zh", "en", "both"], default="zh", help="输出语言：zh / en / both")
+    clipper.add_argument("--aspect", choices=["9:16", "16:9"], default="9:16", help="画面比例，默认 9:16 竖屏")
+    clipper.add_argument("--style", default="", help="额外脚本风格偏好")
+    clipper.add_argument("--prepare", action="store_true", help="仅生成并保存爆点脚本，暂不渲染 MP4")
+    clipper.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
     hexi = sub.add_parser("hex", help="何夕2077 全量日报，从选题、截图到配音和 MP4")
     hexi.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
     hexi.add_argument("--html", type=Path, help="回放已保存的原始日报网页")
+    hexi.add_argument("--lang", choices=["zh", "en", "both"], default="zh", help="成片语言：zh（中文）、en（英文 YouTube）或 both（中英双版）")
     stage = hexi.add_mutually_exclusive_group()
     stage.add_argument("--topics-only", action="store_true", help="只导出完整选题单和全部来源链接")
     stage.add_argument("--prepare", action="store_true", help="准备编辑所需的稿件和证据截图")
@@ -166,7 +177,8 @@ def main():
         return
     if args.command == "titles":
         from editorial import generate_edition_titles
-        from local_editor import apply_plan, editions, load_copy, load_plan
+        from hexnews import write_script
+        from local_editor import apply_plan, editions, load_copy, load_plan, script_path_for, titles_path_for
 
         folder = args.edition.resolve() if args.edition else None
         if folder is None:
@@ -175,22 +187,76 @@ def main():
                 raise ValueError("尚未找到已生成的期号，请先运行 ./factory hex --prepare")
             folder = found[0]
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        raw_script, _ = load_copy(folder)
-        plan = load_plan(folder, [s.id for s in raw_brief.stories])
+        if not script_path_for(folder, args.lang).is_file():
+            write_script(raw_brief, folder, lang=args.lang)
+        raw_script, _ = load_copy(folder, lang=args.lang)
+        plan = load_plan(folder, [s.id for s in raw_brief.stories], lang=args.lang)
         active_brief, active_script = apply_plan(raw_brief, raw_script, plan, drop_excluded=True)
-        pack = generate_edition_titles(active_brief, active_script, style_hint=args.style)
-        save_json(folder / ".editor" / "titles.json", pack)
-        print(f"=== {raw_brief.date} 推荐发布标题 ===")
+        pack = generate_edition_titles(
+            active_brief, active_script, style_hint=args.style, lang=args.lang
+        )
+        save_json(titles_path_for(folder, args.lang), pack)
+        lang_tag = "EN · YouTube" if args.lang == "en" else "ZH"
+        print(f"=== {raw_brief.date} [{lang_tag}] 推荐发布标题 ===")
         for i, opt in enumerate(pack["titles"], 1):
             print(f"{i}. [{opt['style']}] {opt['title']}")
             if opt.get("reason"):
                 print(f"   抓手: {opt['reason']}")
         if pack.get("description_long"):
-            print("\n=== 详细版简介（B站 / YouTube）===\n" + pack["description_long"])
+            print("\n=== 详细版简介（YouTube / B站）===\n" + pack["description_long"])
         if pack.get("description_short"):
-            print("\n=== 精简版简介（视频号 / 抖音 / 小红书）===\n" + pack["description_short"])
+            print("\n=== 精简版简介（Shorts / 抖音 / 视频号 / 小红书）===\n" + pack["description_short"])
         if pack.get("tags"):
             print("\n标签: " + " ".join(f"#{t}" for t in pack["tags"]))
+        return
+    if args.command == "clip":
+        from clips import generate_clip_draft, recommend_hot_stories, render_clip, save_clip
+        from local_editor import editions, load_copy, script_path_for
+        from program_audio import load_program
+
+        out_root = args.output_dir.resolve()
+        folder = args.edition.resolve() if args.edition else None
+        if folder is None:
+            found = editions(out_root)
+            if not found:
+                raise ValueError("尚未找到已生成的期号，请先运行 ./factory hex --prepare")
+            folder = found[0]
+        brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        langs = ["zh", "en"] if args.lang == "both" else [args.lang]
+        program = load_program(folder.parents[1])
+        story_ids = list(dict.fromkeys(args.story or []))
+        if not story_ids:
+            pick_lang = "en" if langs == ["en"] else "zh"
+            base_script = (
+                load_copy(folder, lang=pick_lang)[0]
+                if script_path_for(folder, pick_lang).is_file()
+                else None
+            )
+            hot = recommend_hot_stories(brief, base_script, lang=pick_lang, top_k=max(1, args.pick))
+            save_json(folder / ".editor" / f"hot_picks.{pick_lang}.json", hot)
+            story_ids = [p["story_id"] for p in hot["picks"][: max(1, args.pick)]]
+            print(f"AI 推荐爆点选题：{', '.join(story_ids)}", flush=True)
+            for p in hot["picks"][: max(1, args.pick)]:
+                print(f"  - [{p['score']}分] {p['story_id']}: {p['angle']}", flush=True)
+        for sid in story_ids:
+            for target_lang in langs:
+                clip = generate_clip_draft(
+                    brief, sid, lang=target_lang, aspect=args.aspect, style_hint=args.style
+                )
+                save_clip(folder, clip)
+                print(f"\n=== 爆点短视频脚本 [{sid} · {target_lang.upper()} · {args.aspect}] ===", flush=True)
+                print(f"主标题: {clip.headline}", flush=True)
+                for idx, beat in enumerate(clip.beats, 1):
+                    print(f"  {idx}. [{beat.label}] {beat.headline}\n     {beat.narration}", flush=True)
+                if not args.prepare:
+                    _, dest, duration = render_clip(
+                        folder, brief, clip, program, audio_cache=folder.parents[1] / ".audio"
+                    )
+                    print(f"成片完成（{duration:.1f} 秒）：{dest / 'video.mp4'}", flush=True)
+                    if clip.publish:
+                        print(f"推荐标题: {clip.publish.selected or clip.publish.titles[0].title}")
+                        if clip.publish.tags:
+                            print("标签: " + " ".join(f"#{t}" for t in clip.publish.tags))
         return
     if args.command == "hex":
         from hexnews import run_edition

@@ -70,21 +70,80 @@ def video_encoder_args(ff: str, *, crf: str = "18") -> list[str]:
     ]
 
 
-def display_caption(text: str) -> str:
-    """Strip trailing non-expressive punctuation and add clean CJK/Latin optical spacing."""
+def display_caption(text: str, lang: str = "zh") -> str:
+    """Strip trailing non-expressive punctuation and add clean optical spacing."""
     s = (text or "").strip()
     if not s:
         return s
+    if lang == "en":
+        s = re.sub(r"[,;:\s]+$", "", s)
+        return re.sub(r"\s{2,}", " ", s).strip()
     # Keep ？ and !, strip trailing commas, periods, semicolons, colons, enumeration commas.
     s = re.sub(r"[，。；：、]+$", "", s)
     s = re.sub(r"[，。；：、]+([”’」』])$", r"\1", s)
     return spaced_text(s)
 
 
-def phrases(line):
-    """Segment Chinese narration cleanly on clause boundaries (never splitting on '、' or '：')."""
-    matches = re.findall(r".+?(?:[。！？；，]+[”’」』]?|$)", line)
-    parts = [m.strip() for m in matches if m.strip()] or [line.strip()]
+def _split_long_en_clause(clause: str, limit: int = 56) -> list[str]:
+    words = clause.split()
+    if len(clause) <= limit or len(words) <= 2:
+        return [clause]
+    chunks, cur = [], ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if cur and len(cand) > limit:
+            chunks.append(cur)
+            cur = w
+        else:
+            cur = cand
+    if cur:
+        chunks.append(cur)
+    # Rebalance last tiny fragment if possible
+    if len(chunks) >= 2 and len(chunks[-1]) < 16:
+        prev_words = chunks[-2].split()
+        if len(prev_words) >= 4:
+            moved = prev_words.pop()
+            chunks[-2] = " ".join(prev_words)
+            chunks[-1] = f"{moved} {chunks[-1]}"
+    return chunks
+
+
+def phrases(line, lang: str = "zh"):
+    """Segment narration cleanly on clause boundaries."""
+    text = (line or "").strip()
+    if not text:
+        return [text]
+    if lang == "en":
+        raw_clauses = [
+            c.strip()
+            for c in re.split(r"(?<=[.!?;])\s+|(?<=,)\s+|(?<=—)\s*", text)
+            if c.strip()
+        ] or [text]
+        parts = []
+        for clause in raw_clauses:
+            parts.extend(_split_long_en_clause(clause, limit=56))
+        merged = []
+        for part in parts:
+            if (
+                merged
+                and len(merged[-1]) + 1 + len(part) <= 56
+                and not merged[-1].endswith((".", "!", "?", '."', '!"', '?"'))
+            ):
+                merged[-1] = f"{merged[-1]} {part}"
+            else:
+                merged.append(part)
+        result = []
+        for part in merged:
+            if result and len(part) < 18 and len(result[-1]) + 1 + len(part) <= 66:
+                result[-1] = f"{result[-1]} {part}"
+            else:
+                result.append(part)
+        if len(result) > 1 and len(result[0]) < 18 and len(result[0]) + 1 + len(result[1]) <= 66:
+            result[1] = f"{result[0]} {result[1]}"
+            result.pop(0)
+        return result
+    matches = re.findall(r".+?(?:[。！？；，]+[”’」』]?|$)", text)
+    parts = [m.strip() for m in matches if m.strip()] or [text]
     merged = []
     for part in parts:
         if (
@@ -133,25 +192,29 @@ def normalized(text):
     return "".join(ch.lower() for ch in text if ch.isalnum())
 
 
-def caption_offsets(line, path, sec, aligner):
-    parts = phrases(line)
+def caption_offsets(line, path, sec, aligner, lang: str = "zh"):
+    parts = phrases(line, lang=lang)
     if len(parts) == 1:
         return [(0.0, line)]
     # Match character offsets to model tokens. A supplied spoken override can differ.
     chars = normalized(line)
     offsets = {}
     if aligner:
-        items = aligner.generate(str(path), text=line, language="Chinese").items
-        cursor = 0
-        for item in items:
-            token = normalized(item.text)
-            if not token:
-                continue
-            pos = chars.find(token, cursor)
-            if pos < 0:
-                continue
-            offsets[pos] = item.start_time
-            cursor = pos + len(token)
+        try:
+            align_lang = "English" if lang == "en" else "Chinese"
+            items = aligner.generate(str(path), text=line, language=align_lang).items
+            cursor = 0
+            for item in items:
+                token = normalized(item.text)
+                if not token:
+                    continue
+                pos = chars.find(token, cursor)
+                if pos < 0:
+                    continue
+                offsets[pos] = item.start_time
+                cursor = pos + len(token)
+        except Exception:
+            offsets = {}
     cursor = 0
     times = []
     for i, part in enumerate(parts):
@@ -241,45 +304,70 @@ def master_filter(ff, wav):
     return chain
 
 
-def chapter_groups(brief, script, program):
-    opening = program.opening_text(script) if program else ""
-    if opening:
-        yield (
-            "opening",
-            None,
-            "开场白",
-            None,
-            [(opening, Beat(shot="title", hold=0.32))],
-        )
+def chapter_groups(brief, script, program, *, lang: str | None = None, clip_mode: bool = False):
+    effective_lang = lang or (program.language if program else "zh")
+    is_en = effective_lang == "en"
+    if not clip_mode:
+        opening = program.opening_text(script, lang=effective_lang) if program else ""
+        if opening:
+            yield (
+                "opening",
+                None,
+                "Intro" if is_en else "开场白",
+                None,
+                [(opening, Beat(shot="title", hold=0.32))],
+            )
     for index, (source, story) in enumerate(
         zip(brief.stories, script.stories, strict=True)
     ):
-        yield (
-            "story",
-            index,
-            story.headline,
-            source,
-            list(zip(story.narration, story.production_beats(source), strict=True)),
-        )
-    if program and program.closing:
+        pairs = list(zip(story.narration, story.production_beats(source), strict=True))
+        if clip_mode and len(pairs) > 1:
+            for beat_idx, (line, beat) in enumerate(pairs):
+                label = beat.reveal or beat.supertitle or f"{story.headline} ({beat_idx + 1})"
+                yield ("story", index, label, source, [(line, beat)])
+        else:
+            yield ("story", index, story.headline, source, pairs)
+    if not clip_mode and program and program.closing_text(lang=effective_lang):
         yield (
             "closing",
             None,
-            "结束语",
+            "Outro" if is_en else "结束语",
             None,
-            [(program.closing, Beat(shot="ending", hold=0.42))],
+            [(program.closing_text(lang=effective_lang), Beat(shot="ending", hold=0.42))],
         )
 
 
 @stage("render")
-def export_broadcast(brief, script, paths, folder, materials, *, program=None):
+def export_broadcast(
+    brief,
+    script,
+    paths,
+    folder,
+    materials,
+    *,
+    program=None,
+    lang: str | None = None,
+    clip_mode: bool = False,
+):
+    from digest import localize_section
+
     folder = folder.resolve()
     ff = resolve_ffmpeg()
-    report("render",done=0,total=len(paths),note="正在对齐字幕和配音")
+    effective_lang = lang or (program.language if program else "zh")
+    is_en = effective_lang == "en"
+    report("render", done=0, total=len(paths), note="正在对齐字幕和配音")
     aligner = None
     weights = try_to_load_from_cache(
         "mlx-community/Qwen3-ForcedAligner-0.6B-8bit", "model.safetensors"
     )
+    if not isinstance(weights, str):
+        home_hub = Path.home() / ".cache" / "huggingface" / "hub"
+        if home_hub.is_dir():
+            weights = try_to_load_from_cache(
+                "mlx-community/Qwen3-ForcedAligner-0.6B-8bit",
+                "model.safetensors",
+                cache_dir=str(home_hub),
+            )
     if isinstance(weights, str):
         from mlx_audio.stt import load
 
@@ -292,35 +380,53 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     section_chimes = []
     turn = (
         program.turn_samples(rate)
-        if program and len(brief.stories) > 1
+        if program and not clip_mode and len(brief.stories) > 1
         else np.empty(0, np.float32)
     )
     speech_rate = float(program.speech_rate) if program else 1.0
     use_tempo = abs(speech_rate - 1.0) > 1e-3
-    unique_sections = list(dict.fromkeys(s.section for s in brief.stories if s.section))
+
+    # Build localized section names aligned with story order.
+    story_sections = [
+        (
+            (getattr(st, "section", "") or localize_section(src.section, effective_lang))
+            if is_en
+            else (src.section or "要闻")
+        )
+        for src, st in zip(brief.stories, script.stories, strict=True)
+    ]
+    unique_sections = list(dict.fromkeys(sec for sec in story_sections if sec))
     section_counts = {
-        sec: sum(1 for s in brief.stories if s.section == sec) for sec in unique_sections
+        sec: sum(1 for s in story_sections if s == sec) for sec in unique_sections
     }
     want_section_cards = bool(
-        program and program.section_cards and brief.digest_url and len(unique_sections) >= 2
+        not clip_mode
+        and program
+        and program.section_cards
+        and brief.digest_url
+        and len(unique_sections) >= 2
     )
     seen_section = None
     audio_idx = 0
 
     with tempfile.TemporaryDirectory(dir=folder) as tempo_tmp:
         tempo_dir = Path(tempo_tmp)
-        for kind, si, headline, source, lines in chapter_groups(brief, script, program):
+        for kind, si, headline, source, lines in chapter_groups(
+            brief, script, program, lang=effective_lang, clip_mode=clip_mode
+        ):
+            cur_section = story_sections[si] if si is not None else ""
             if (
                 want_section_cards
                 and kind == "story"
                 and source is not None
-                and source.section
-                and source.section != seen_section
+                and cur_section
+                and cur_section != seen_section
             ):
-                seen_section = source.section
-                sec_num = unique_sections.index(source.section) + 1
+                seen_section = cur_section
+                sec_num = unique_sections.index(cur_section) + 1
                 sec_samples = round(rate * 1.15)
-                chapters.append((cursor / rate, f"板块 · {source.section}", None, "section"))
+                sec_prefix = "Section" if is_en else "板块"
+                chapters.append((cursor / rate, f"{sec_prefix} · {cur_section}", None, "section"))
                 section_chimes.append(cursor + round(rate * 0.12))
                 clips.append(
                     Clip(
@@ -334,10 +440,10 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                         cursor + sec_samples,
                         [],
                         section_meta=(
-                            source.section,
+                            cur_section,
                             sec_num,
                             len(unique_sections),
-                            section_counts[source.section],
+                            section_counts[cur_section],
                         ),
                     )
                 )
@@ -356,14 +462,17 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                 samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
                 sec = len(samples) / rate
                 last_line = j + 1 == len(lines)
-                hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
+                if clip_mode:
+                    hold = beat.hold
+                else:
+                    hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
                 gap = round(rate * hold)
                 next_same_section = (
                     kind == "story"
                     and si + 1 < len(brief.stories)
                     and (
                         not want_section_cards
-                        or brief.stories[si + 1].section == source.section
+                        or story_sections[si + 1] == cur_section
                     )
                 )
                 if len(turn) and kind == "story" and last_line and next_same_section:
@@ -372,11 +481,11 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                     gap = max(gap, lead + len(turn) + tail)
                 stop = cursor + len(samples) + gap
                 timings = caption_offsets(
-                    line, path, sec, aligner if not beat.spoken else None
+                    line, path, sec, aligner if not beat.spoken else None, lang=effective_lang
                 )
                 caps = []
                 for k, (time, part) in enumerate(timings):
-                    shown = display_caption(part)
+                    shown = display_caption(part, lang=effective_lang)
                     first = frame_at(cursor + round(time * rate))
                     caps.append((first, shown))
                     last = frame_at(
@@ -463,16 +572,23 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
     directed_comparison = any(c.beat.shot in {"listen", "compare"} for c in clips)
     light = brief.edition_style == "paper" or (brief.edition_style is None and not directed_comparison)
     shot_class = PaperShot if light else Shot
-    make_caption = PaperShot.caption_bitmap if light else text_bitmap
-    portrait = bool(program and program.aspect == "9:16" and brief.edition_style == "briefing")
+    make_caption = (
+        (lambda txt: PaperShot.caption_bitmap(txt, lang=effective_lang))
+        if light
+        else text_bitmap
+    )
+    is_briefing = brief.edition_style == "briefing" or clip_mode
+    portrait = bool(program and program.aspect == "9:16" and is_briefing)
     frame_w, frame_h = (1080, 1920) if portrait else (W, H)
-    if brief.edition_style == "briefing":
+    if is_briefing:
         from digest import DigestShot, PortraitDigestShot
 
         if portrait:
-            shot_class, make_caption = PortraitDigestShot, PortraitDigestShot.caption_bitmap
+            shot_class = PortraitDigestShot
+            make_caption = lambda txt: PortraitDigestShot.caption_bitmap(txt, lang=effective_lang)
         else:
-            shot_class, make_caption = DigestShot, DigestShot.caption_bitmap
+            shot_class = DigestShot
+            make_caption = lambda txt: DigestShot.caption_bitmap(txt, lang=effective_lang)
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         scratch = Path(scratch)
         write_audio(scratch / "mix.wav", rate, mixed)
@@ -512,7 +628,7 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
             "+faststart",
             str(video),
         ]
-        if brief.digest_url:
+        if brief.digest_url or clip_mode:
             metadata = [";FFMETADATA1"]
             index = []
             ends = [entry[0] for entry in chapters[1:]] + [cursor / rate]
@@ -529,8 +645,21 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                         "title=" + title,
                     ]
                 )
-                index.append(dict(id=source.id if source else kind, kind=kind, title=headline, section=source.section if source else "节目",
-                                  start=round(start, 3), end=round(end, 3)))
+                sec_name = (
+                    (localize_section(source.section, effective_lang) if is_en else source.section)
+                    if source
+                    else ("Program" if is_en else "节目")
+                )
+                index.append(
+                    dict(
+                        id=source.id if source else kind,
+                        kind=kind,
+                        title=headline,
+                        section=sec_name,
+                        start=round(start, 3),
+                        end=round(end, 3),
+                    )
+                )
             chapter_file = scratch / "chapters.ffmeta"
             chapter_file.write_text("\n".join(metadata) + "\n", encoding="utf-8")
             pos = cmd.index("-map")
@@ -542,14 +671,25 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                         from digest import PortraitSectionCardShot, SectionCardShot
 
                         sec_cls = PortraitSectionCardShot if portrait else SectionCardShot
-                        shot = sec_cls(brief, *c.section_meta)
+                        shot = sec_cls(brief, *c.section_meta, lang=effective_lang)
                     elif c.kind != "story":
                         from digest import BookendShot, PortraitBookendShot
 
-                        shot = (PortraitBookendShot if portrait else BookendShot)(brief, c.kind)
+                        shot = (PortraitBookendShot if portrait else BookendShot)(
+                            brief, c.kind, lang=effective_lang
+                        )
                     else:
                         source = brief.stories[c.story_index]
                         story = script.stories[c.story_index]
+                        shot_kwargs = (
+                            {
+                                "lang": effective_lang,
+                                "clip_mode": clip_mode,
+                                "sections_override": unique_sections,
+                            }
+                            if is_briefing
+                            else {}
+                        )
                         shot = shot_class(
                             brief,
                             source,
@@ -562,6 +702,7 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                             takes,
                             idx,
                             len(clips),
+                            **shot_kwargs,
                         )
                     start, stop = frame_at(c.start), frame_at(c.stop)
                     times = [x[0] for x in c.captions]
@@ -581,22 +722,23 @@ def export_broadcast(brief, script, paths, folder, materials, *, program=None):
                             proc.stdin.write(fast_render(t, layer))
                         else:
                             proc.stdin.write(shot.frame(t, layer).tobytes())
-                    report("render",done=idx+1,total=len(clips),note="渲染镜头")
+                    report("render", done=idx + 1, total=len(clips), note="渲染镜头")
                     print(f"  动态镜头 {idx + 1}/{len(clips)}", flush=True)
             finally:
                 proc.stdin.close()
             if proc.wait() != 0:
                 raise RuntimeError("动态画面编码失败")
         video.replace(folder / "video.mp4")
-        if brief.digest_url:
+        if brief.digest_url or clip_mode:
             from editorial import save_json
             save_json(folder / "chapters.json", index)
-            if program is not None:
+            if program is not None and not clip_mode:
                 save_json(
                     folder / "program.json",
                     {
                         "settings": program.model_dump(),
-                        "render_key": program.render_key(script),
+                        "render_key": program.render_key(script, lang=effective_lang),
+                        "lang": effective_lang,
                         "page_turns": [
                             {"start": start / rate, "end": (start + len(turn)) / rate}
                             for start in turns

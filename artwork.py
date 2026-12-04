@@ -11,6 +11,10 @@ PAPER, INK, TEXT = "#f5f3e9", "#142724", "#40554d"
 PALETTES = [("#143f39", "#d7fa72"), ("#30283e", "#d9c2fa"), ("#442e26", "#ffc59d")]
 
 
+def has_cjk(text: str) -> bool:
+    return bool(text and re.search(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]", text))
+
+
 def spaced_text(text: str) -> str:
     """Insert clean optical spacing between CJK characters and ASCII alphanumerics."""
     if not text:
@@ -20,14 +24,16 @@ def spaced_text(text: str) -> str:
     return s
 
 
-@lru_cache(maxsize=100)
-def font(size, bold=False):
+@lru_cache(maxsize=160)
+def font(size, bold=False, lang="zh"):
+    if lang == "en":
+        return ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", size, index=1 if bold else 0)
     return ImageFont.truetype("/System/Library/Fonts/Hiragino Sans GB.ttc", size, index=2 if bold else 0)
 
 
 def wrap(pen, text, face, width):
     rows, line = [], ""
-    for token in re.findall(r"[A-Za-z0-9]+(?:[.\-'][A-Za-z0-9]+)*|.", text):
+    for token in re.findall(r"[A-Za-z0-9$]+(?:[.\-',:/%][A-Za-z0-9]+)*[%.,!?;:)'\"”’]*|.", text):
         if line and pen.textlength(line + token, font=face) > width:
             rows.append(line.rstrip())
             line = ""
@@ -41,7 +47,7 @@ def balanced_title(pen, text, face, width, rows):
     candidates = []
     for pos in range(1, len(text)):
         left, right = text[:pos].rstrip(), text[pos:].lstrip()
-        if not left or not right or right[0] in "，。、！？：）":
+        if not left or not right or right[0] in "，。、！？：）,.;:!?)]":
             continue
         if text[pos-1].isascii() and text[pos-1].isalnum() and text[pos].isascii() and text[pos].isalnum():
             continue
@@ -52,9 +58,10 @@ def balanced_title(pen, text, face, width, rows):
     return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else rows
 
 
-def paragraph(pen, x, y, text, width, height, size, color, bold=False, center=False, balance=False):
+def paragraph(pen, x, y, text, width, height, size, color, bold=False, center=False, balance=False, lang="zh"):
+    effective_lang = "zh" if (lang == "en" and has_cjk(text)) else lang
     for px in range(size, 15, -2):
-        face = font(px, bold)
+        face = font(px, bold, effective_lang)
         rows = wrap(pen, text, face, width)
         pitch = round(px * 1.28)
         if len(rows) * pitch <= height and all(pen.textlength(r, font=face) <= width for r in rows):
