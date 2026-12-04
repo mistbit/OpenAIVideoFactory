@@ -428,6 +428,6 @@ def run_edition(args):
                 brief,
                 folder,
                 prepare_only=args.prepare,
-                lang=getattr(args, "lang", "zh"),
+                lang=getattr(args, "lang", "all"),
             )
     return folder

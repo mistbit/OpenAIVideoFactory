@@ -24,8 +24,6 @@ STAGES = {
     "voice": ("voice",),
     "voice_all": ("voice",),
     "render": ("voice", "render", "verify"),
-    "clip": ("voice", "render", "verify"),
-    "clip_auto": ("write", "voice", "render", "verify"),
 }
 
 _SECRET_PATTERNS = (
@@ -308,13 +306,14 @@ def execute(root, task):
     from datetime import date
     from types import SimpleNamespace
 
-    from clips import clip_slug, generate_clip_draft, load_clip, render_clip, save_clip
     from editorial import Brief, save_json
     from hexnews import run_edition, write_script
-    from local_editor import load_copy, revision, worker
-    from program_audio import ProgramSettings, load_program
+    from local_editor import apply_plan, load_copy, load_plan, revision, worker
+    from program_audio import ProgramSettings, edition_variants
 
     kind = task["kind"]
+    if kind not in STAGES:
+        raise ValueError("此制作任务已下线")
     lang = task.get("lang", "zh")
     if kind in ("daily", "prepare"):
         folder = run_edition(
@@ -330,19 +329,31 @@ def execute(root, task):
         eid = f"{folder.parent.name}_{folder.name}"
         if kind == "prepare":
             return {"edition": eid, "lang": lang}
-        target_lang = "en" if lang == "en" else "zh"
-        script, _ = load_copy(folder, lang=target_lang)
-        version = revision(script, lang=target_lang)
-        snapshot = folder / ".editor" / "scripts" / (version + ".json")
-        save_json(snapshot, script.model_dump(mode="json"))
+        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        default_order = [s.id for s in raw_brief.stories]
         program = ProgramSettings.model_validate(task.get("program", {}))
-        rendered = worker("render", folder, snapshot, "", program=program, lang=target_lang)
-        return {
-            "edition": eid,
-            "lang": target_lang,
-            "film": f"/media/{eid}/film/{rendered}/video.mp4",
-            "version": rendered,
-        }
+        snapshots = {}
+        films = {}
+        for variant in edition_variants(lang):
+            target_lang = "en" if variant == "en" else "zh"
+            if target_lang not in snapshots:
+                raw_script, _ = load_copy(folder, lang=target_lang)
+                plan = load_plan(folder, default_order, lang=target_lang)
+                _, script = apply_plan(raw_brief, raw_script, plan)
+                version = revision(script, plan, default_order, lang=target_lang)
+                snapshot = folder / ".editor" / "scripts" / (version + ".json")
+                save_json(snapshot.with_suffix(".plan.json"), plan)
+                save_json(snapshot, script.model_dump(mode="json"))
+                snapshots[target_lang] = snapshot
+            rendered = worker(
+                "render", folder, snapshots[target_lang], "", program=program, lang=variant
+            )
+            films[variant] = {
+                "film": f"/media/{eid}/film/{rendered}/video.mp4",
+                "version": rendered,
+            }
+        primary = next(iter(films))
+        return {"edition": eid, "lang": primary, **films[primary], "films": films}
 
     eid = task["edition"]
     day, key = eid.split("_")
@@ -353,38 +364,6 @@ def execute(root, task):
         target_lang = "en" if lang == "en" else "zh"
         write_script(brief, folder, lang=target_lang)
         return {"edition": eid, "lang": target_lang}
-
-    if kind in ("clip", "clip_auto"):
-        brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        sid = task["story"]
-        target_lang = "en" if lang == "en" else "zh"
-        aspect = task.get("aspect") or "9:16"
-        clip = None if kind == "clip_auto" else load_clip(folder, sid, target_lang)
-        if clip is None:
-            clip = generate_clip_draft(
-                brief,
-                sid,
-                lang=target_lang,
-                aspect=aspect,
-                style_hint=task.get("style_hint", ""),
-            )
-            save_clip(folder, clip)
-        program = (
-            ProgramSettings.model_validate(task["program"])
-            if "program" in task
-            else load_program(root)
-        )
-        ver, _, _ = render_clip(
-            folder, brief, clip, program, audio_cache=root / ".audio"
-        )
-        slug = clip_slug(sid, target_lang)
-        return {
-            "edition": eid,
-            "story": sid,
-            "lang": target_lang,
-            "clip": f"/media/{eid}/clip/{slug}/{ver}/video.mp4",
-            "version": ver,
-        }
 
     version = task["version"]
     snapshot = folder / ".editor" / "scripts" / (version + ".json")
@@ -405,10 +384,10 @@ def execute(root, task):
             "voiced": count,
         }
     program = ProgramSettings.model_validate(task.get("program", {}))
-    rendered = worker("render", folder, snapshot, "", program=program, lang=target_lang)
+    rendered = worker("render", folder, snapshot, "", program=program, lang=lang)
     return {
         "edition": eid,
-        "lang": target_lang,
+        "lang": lang,
         "film": f"/media/{eid}/film/{rendered}/video.mp4",
         "version": rendered,
     }

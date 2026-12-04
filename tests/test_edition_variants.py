@@ -10,13 +10,12 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 from broadcast import display_caption, export_broadcast, phrases
-from clips import ClipBeat, ClipDraft, ClipPublish, clip_to_brief_and_script, render_clip, save_clip
 from digest import extract_metric_callout, localize_credit, localize_section
-from editorial import Brief, Script, TitleOption, save_json
-from hexmedia import tts_spoken_text, verify_film, voice_cache_name
+from editorial import Brief, Script, save_json
+from hexmedia import latest_render_path_for, produce, tts_spoken_text, verify_film, voice_cache_name
 from local_editor import create_app
 from maintenance import cleanup_storage
-from pipeline_tasks import TaskStore
+from pipeline_tasks import TaskStore, execute
 from program_audio import ProgramSettings
 
 
@@ -71,7 +70,7 @@ def _sample_brief(root: Path) -> Brief:
     )
 
 
-class BilingualAndClipsTests(unittest.TestCase):
+class EditionVariantTests(unittest.TestCase):
     def test_english_captions_metrics_localization_and_tts_cache(self):
         line = (
             "OpenAI just rolled out its personal agent Dots to ChatGPT Plus users across "
@@ -210,125 +209,105 @@ class BilingualAndClipsTests(unittest.TestCase):
             srt = (out_dir / "captions.srt").read_text(encoding="utf-8")
             self.assertIn("OpenAI", srt)
 
-    def test_single_story_short_clip_zh_and_en_9x16_e2e_render(self):
+    def test_cli_and_daily_worker_produce_three_verified_editions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            edition_dir = root / "2026-12-04" / "012345abcdef"
-            edition_dir.mkdir(parents=True)
-            brief = _sample_brief(edition_dir)
-            program = ProgramSettings(bgm=True, bgm_volume=10)
+            folder = root / "2026-12-04" / "012345abcdef"
+            folder.mkdir(parents=True)
+            eid = "2026-12-04_012345abcdef"
+            brief = _sample_brief(folder)
+            evidence = [
+                {"file": s.evidence_image, "url": str(s.url), "type": "日报转述", "excerpt": ""}
+                for s in brief.stories
+            ]
 
-            for lang, labels, headline, beats_text in (
-                (
-                    "zh",
-                    ("开场钩子", "核心事实", "深度影响", "互动讨论"),
-                    "OpenAI 个人智能体 Dots 正式向 Plus 开放",
-                    [
-                        "你的 ChatGPT 现在能直接替你操作上万款软件了。",
-                        "OpenAI 正式向欧洲、英国和瑞士的 Plus 用户推送个人智能体 Dots，内置虚拟电脑并接入一万多款插件。",
-                        "这意味着 AI 不再只回答问题，而是能跨工具自主干活，并支持随时监控和中止任务。",
-                        "你会放心把日常办公交给 AI 智能体吗？评论区聊聊。",
-                    ],
-                ),
-                (
-                    "en",
-                    ("HOOK", "WHAT HAPPENED", "WHY IT MATTERS", "YOUR TAKE"),
-                    "OpenAI's Personal Agent Dots Hits ChatGPT Plus",
-                    [
-                        "ChatGPT can now run tasks across ten thousand apps on its own.",
-                        "OpenAI just rolled out its personal agent Dots to Plus subscribers in Europe, the UK, and Switzerland, complete with a virtual computer.",
-                        "Instead of just answering prompts, AI can now execute multi-step workflows while letting you monitor or pause anytime.",
-                        "Would you trust an AI agent with your daily work apps? Drop your thoughts below.",
-                    ],
-                ),
+            def write_script(brief, folder, *, lang):
+                title = "AI Daily Update" if lang == "en" else "每日 AI 快讯"
+                narration = "This is today's AI news." if lang == "en" else "来看今天的 AI 新闻。"
+                script = Script.model_validate({"lang": lang, "stories": [
+                    {"id": s.id, "headline": title, "deck": title,
+                     "highlights": [title], "narration": [narration]}
+                    for s in brief.stories
+                ]})
+                save_json(folder / ("script.en.json" if lang == "en" else "script.json"),
+                          script.model_dump(mode="json"))
+                return script
+
+            def audio(lines, cache, *, lang, voice):
+                return [tone] * len(lines)
+
+            tone = root / "voice.wav"
+            _write_tone(tone, seconds=0.5)
+            settings = ProgramSettings(opening="", closing="", opening_en="", closing_en="", aspect="9:16")
+            save_json(root / ".program-settings.json", settings.model_dump())
+            with (
+                patch("hexmedia.write_script", side_effect=write_script) as writer,
+                patch("hexmedia.screenshots", return_value=evidence),
+                patch("hexmedia.anchor_audio", side_effect=audio) as cli_audio,
+                patch("broadcast.try_to_load_from_cache", return_value=None),
             ):
-                with self.subTest(lang=lang):
-                    clip = ClipDraft(
-                        story_id="news-001",
-                        lang=lang,
-                        aspect="9:16",
-                        headline=headline,
-                        section="Product Updates" if lang == "en" else "产品更新",
-                        source_label="OpenAI Blog" if lang == "en" else "OpenAI",
-                        angle="AI agents go mainstream",
-                        takeaways=["10,000+ plugins", "Built-in virtual computer", "Live pause & control"],
-                        beats=[
-                            ClipBeat(
-                                role="hook",
-                                label=labels[0],
-                                headline=headline,
-                                narration=beats_text[0],
-                                visual="evidence",
-                                metric="10,000+ apps" if lang == "en" else "1 万+ 插件",
-                            ),
-                            ClipBeat(
-                                role="facts",
-                                label=labels[1],
-                                headline=headline,
-                                narration=beats_text[1],
-                                visual="evidence",
-                            ),
-                            ClipBeat(
-                                role="impact",
-                                label=labels[2],
-                                headline=headline,
-                                narration=beats_text[2],
-                                visual="takeaways",
-                            ),
-                            ClipBeat(
-                                role="cta",
-                                label=labels[3],
-                                headline=headline,
-                                narration=beats_text[3],
-                                visual="evidence",
-                            ),
-                        ],
-                        publish=ClipPublish(
-                            titles=[
-                                TitleOption(style="Hook", title=headline, reason="Direct hook"),
-                                TitleOption(style="Short", title=headline[:30], reason="Compact"),
-                            ],
-                            description="Short clip description",
-                            tags=["AI", "Shorts"],
-                            selected=headline,
-                        ),
-                    )
-                    save_clip(edition_dir, clip)
-                    c_brief, c_script = clip_to_brief_and_script(brief, clip)
-                    self.assertEqual(len(c_brief.stories), 1)
-                    self.assertEqual(len(c_script.stories[0].narration), 4)
+                produce(brief, folder)
+            self.assertEqual([c.kwargs["lang"] for c in writer.call_args_list], ["zh", "en"])
+            self.assertEqual([c.kwargs["lang"] for c in cli_audio.call_args_list], ["zh", "en"])
+            expected = {"zh": [1920, 1080], "en": [1920, 1080], "short": [1080, 1920]}
+            for variant, dimensions in expected.items():
+                out = folder
+                if variant != "zh":
+                    version = json.loads(latest_render_path_for(folder, variant).read_bytes())["version"]
+                    out = folder / ".editor" / "renders" / version
+                quality = json.loads((out / "quality.json").read_bytes())
+                self.assertEqual(quality["dimensions"], dimensions, variant)
+                self.assertTrue(quality["decoded_to_end"])
+                self.assertEqual(quality["chapters"], len(brief.stories))
 
-                    def fake_audio(lines, cache, **kwargs):
-                        cache.mkdir(parents=True, exist_ok=True)
-                        paths = []
-                        for i, text in enumerate(lines):
-                            p = cache / voice_cache_name(
-                                text,
-                                lang=kwargs.get("lang", "zh"),
-                                voice=kwargs.get("voice"),
-                                style=kwargs.get("style", "daily"),
-                            )
-                            _write_tone(p, seconds=1.1, freq=300 + i * 40)
-                            paths.append(p)
-                        return paths
+            with patch.object(TaskStore, "wake"):
+                client = TestClient(create_app(root))
+                job = client.post("/api/jobs", json={"kind": "daily", "day": "2026-12-04"},
+                                  headers={"X-Editor": "studio"}).json()
+            self.assertEqual(job["lang"], "all")
+            with (
+                patch("hexnews.run_edition", return_value=folder) as collect,
+                patch("local_editor.anchor_audio", side_effect=audio),
+                patch("broadcast.try_to_load_from_cache", return_value=None),
+            ):
+                result = execute(root, job)
+            self.assertEqual(collect.call_args.args[0].lang, "all")
+            self.assertEqual(set(result["films"]), set(expected))
+            self.assertEqual(len({film["version"] for film in result["films"].values()}), 3)
+            cleanup_storage(root, root, keep_renders=1, prune_audio=False)
+            for variant, dimensions in expected.items():
+                film = result["films"][variant]
+                edition = client.get(f"/api/edition/{eid}?lang={variant}").json()
+                self.assertEqual(edition["film"]["url"], film["film"])
+                self.assertTrue(edition["film"]["current"])
+                out = folder / ".editor" / "renders" / film["version"]
+                self.assertEqual(json.loads((out / "quality.json").read_bytes())["dimensions"], dimensions)
+                self.assertEqual(client.get(film["film"].replace("video.mp4", "captions.srt")).status_code, 200)
 
-                    with (
-                        patch("clips.anchor_audio", side_effect=fake_audio),
-                        patch("broadcast.try_to_load_from_cache", return_value=None),
-                    ):
-                        ver, dest, dur = render_clip(
-                            edition_dir, brief, clip, program, audio_cache=root / ".audio"
-                        )
-                    self.assertTrue((dest / "video.mp4").is_file())
-                    self.assertTrue((dest / "captions.srt").is_file())
-                    chapters = json.loads((dest / "chapters.json").read_bytes())
-                    self.assertEqual([c["title"] for c in chapters], list(labels))
-                    quality = json.loads((dest / "quality.json").read_bytes())
-                    self.assertEqual(quality["dimensions"], [1080, 1920])
-                    self.assertTrue(quality["decoded_to_end"])
-                    self.assertGreater(dur, 4.0)
+            url = f"/api/edition/{eid}"
+            edition = client.get(url).json()
+            self.assertEqual(
+                {variant: info["aspect"] for variant, info in edition["films"].items()},
+                {"zh": "16:9", "en": "16:9", "short": "9:16"},
+            )
+            self.assertTrue(all(info["film"]["current"] for info in edition["films"].values()))
+            old_film_urls = {variant: info["film"]["url"] for variant, info in edition["films"].items()}
+            self.assertTrue(all(client.get(info["film"]["cover"]).status_code == 200 for info in edition["films"].values()))
+            story = edition["stories"][0]
+            saved = client.put(
+                url + "/" + story["id"],
+                json={"lang": "zh", "previous": story["text"], "text": "今天有一条新的人工智能资讯。"},
+                headers={"X-Editor": "studio"},
+            )
+            self.assertEqual(saved.status_code, 200)
+            films = client.get(url + "?lang=short").json()["films"]
+            self.assertEqual(
+                {variant: info["film"]["current"] for variant, info in films.items()},
+                {"zh": False, "en": True, "short": False},
+            )
+            self.assertEqual({variant: info["film"]["url"] for variant, info in films.items()}, old_film_urls)
 
-    def test_editor_api_bilingual_and_clips_and_cleanup_preservation(self):
+    def test_editor_api_for_bilingual_edits_and_short_render(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             eid = "2026-12-04_012345abcdef"
@@ -364,6 +343,8 @@ class BilingualAndClipsTests(unittest.TestCase):
                 en_missing = client.get(f"/api/edition/{eid}?lang=en").json()
                 self.assertFalse(en_missing["has_script"])
                 self.assertEqual(en_missing["available_langs"], ["zh"])
+                self.assertFalse(en_missing["films"]["en"]["has_script"])
+                self.assertTrue(en_missing["films"]["short"]["has_script"])
 
                 # Submit translate job
                 tjob = client.post(
@@ -424,83 +405,28 @@ class BilingualAndClipsTests(unittest.TestCase):
                 )
                 self.assertEqual(put_en.status_code, 200)
 
-                # Hot picks & clip draft + save + clip job
-                fake_picks = {
-                    "lang": "en",
-                    "model": "test",
-                    "generated_at": "2026-12-04T16:00:00+08:00",
-                    "picks": [
-                        {
-                            "story_id": "news-001",
-                            "score": 96,
-                            "angle": "AI agent with 10,000+ apps",
-                            "hook_preview": "ChatGPT can now control 10,000 apps.",
-                            "reason": "Massive utility shift for Plus users",
-                        }
-                    ],
-                }
-                fake_clip = ClipDraft(
-                    story_id="news-001",
-                    lang="en",
-                    aspect="9:16",
-                    headline="OpenAI Dots Agent Hits Plus",
-                    section="Product Updates",
-                    source_label="OpenAI Blog",
-                    angle="AI agents go mainstream",
-                    takeaways=["10,000+ plugins", "Virtual computer", "Pause anytime"],
-                    beats=[
-                        ClipBeat(role="hook", label="HOOK", headline="10,000+ Apps on Autopilot", narration="ChatGPT can now run 10,000 apps."),
-                        ClipBeat(role="facts", label="WHAT HAPPENED", headline="Dots Rolls Out in Europe", narration="OpenAI shipped Dots to Plus users in Europe."),
-                        ClipBeat(role="impact", label="WHY IT MATTERS", headline="From Chat to Action", narration="AI moves from answers to real multi-step execution.", visual="takeaways"),
-                        ClipBeat(role="cta", label="YOUR TAKE", headline="Would You Use It?", narration="Would you hand your apps to an AI agent?"),
-                    ],
+                zh = client.get(f"/api/edition/{eid}").json()
+                short = client.get(f"/api/edition/{eid}?lang=short").json()
+                self.assertEqual(short["stories"], zh["stories"])
+                self.assertEqual(short["version"], zh["version"])
+                job = client.post(
+                    "/api/jobs",
+                    json={"kind": "render", "edition": eid, "lang": "short", "version": short["version"]},
+                    headers=headers,
                 )
-                with (
-                    patch("local_editor.recommend_hot_stories", return_value=fake_picks),
-                    patch("local_editor.generate_clip_draft", return_value=fake_clip),
-                ):
-                    hp = client.post(
-                        f"/api/edition/{eid}/hot-picks",
-                        json={"lang": "en"},
-                        headers=headers,
-                    )
-                    self.assertEqual(hp.status_code, 200)
-                    self.assertEqual(hp.json()["picks"][0]["story_id"], "news-001")
+                self.assertEqual(job.status_code, 200)
+                self.assertEqual(job.json()["lang"], "short")
+                self.assertEqual(client.get(f"/api/edition/{eid}/hot-picks").status_code, 404)
+                self.assertEqual(client.get(f"/api/edition/{eid}/clips").status_code, 404)
+                self.assertEqual(client.post("/api/jobs", json={"kind": "clip"}, headers=headers).status_code, 422)
 
-                    dr = client.post(
-                        f"/api/edition/{eid}/clips/news-001/draft",
-                        json={"lang": "en", "aspect": "9:16"},
-                        headers=headers,
-                    )
-                    self.assertEqual(dr.status_code, 200)
-                    self.assertEqual(dr.json()["clip"]["lang"], "en")
-
-                    cjob = client.post(
-                        "/api/jobs",
-                        json={
-                            "kind": "clip",
-                            "edition": eid,
-                            "story": "news-001",
-                            "lang": "en",
-                            "aspect": "9:16",
-                        },
-                        headers=headers,
-                    )
-                    self.assertEqual(cjob.status_code, 200)
-                    self.assertEqual(cjob.json()["kind"], "clip")
-
-                # Verify maintenance cleanup preserves EN + Clip audio and removes orphan
                 audio_dir = root / ".audio"
                 audio_dir.mkdir(parents=True)
                 keep_en = audio_dir / voice_cache_name(new_en_text, lang="en", voice="Ryan")
-                keep_clip = audio_dir / voice_cache_name(
-                    "ChatGPT can now run 10,000 apps.", lang="en", voice="Ryan", style="clip"
-                )
                 orphan = audio_dir / ("a" * 64 + ".wav")
-                for p in (keep_en, keep_clip, orphan):
+                for p in (keep_en, orphan):
                     p.write_bytes(b"1" * 256)
                 res = cleanup_storage(root, root, keep_renders=2, prune_audio=True)
                 self.assertEqual(res["removed_audio"], 1)
                 self.assertTrue(keep_en.is_file())
-                self.assertTrue(keep_clip.is_file())
                 self.assertFalse(orphan.exists())

@@ -16,6 +16,16 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 TURN_FILE = ASSETS_DIR / "page-turn.wav"
 CUSTOM_BGM_FILE = ASSETS_DIR / "bgm.wav"
 
+VARIANT_ASPECTS = {"zh": "16:9", "en": "16:9", "short": "9:16"}
+
+
+def edition_variants(selection: str) -> tuple[str, ...]:
+    if selection == "all":
+        return tuple(VARIANT_ASPECTS)
+    if selection == "both":
+        return ("zh", "en")
+    return (selection,)
+
 
 def _synthesize_studio_bgm(total_samples: int, rate: int) -> np.ndarray:
     """Generate a subtle, seamless warm ambient pad for news briefings."""
@@ -90,6 +100,9 @@ class ProgramSettings(BaseModel):
     speech_rate: float = Field(default=1.0, ge=0.85, le=1.25)
     dynamic_opening: bool = False
     section_cards: bool = False
+
+    def for_variant(self, variant: str):
+        return self.model_copy(update={"aspect": VARIANT_ASPECTS[variant]})
 
     @field_validator("opening", "closing", "opening_en", "closing_en")
     @classmethod

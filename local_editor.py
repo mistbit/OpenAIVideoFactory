@@ -23,15 +23,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from clips import (
-    ClipDraft,
-    clip_film_info,
-    generate_clip_draft,
-    list_clips,
-    load_clip,
-    recommend_hot_stories,
-    save_clip,
-)
 from digest import localize_section
 from editorial import Brief, Script, generate_edition_titles, save_json
 from hexmedia import (
@@ -41,13 +32,14 @@ from hexmedia import (
     REVISION,
     ROOT,
     anchor_audio,
+    latest_render_path_for,
     verify_film,
     voice_cache_name,
 )
 from job_progress import report
 from maintenance import cleanup_storage, disk_summary
-from pipeline_tasks import TaskStore, read_worker_logs, sanitize_text
-from program_audio import ProgramSettings, TURN_FILE, load_program
+from pipeline_tasks import STAGES, TaskStore, read_worker_logs, sanitize_text
+from program_audio import ProgramSettings, TURN_FILE, VARIANT_ASPECTS, load_program
 
 WEB = ROOT / "editor_ui"
 ENV_FILE = ROOT / ".env"
@@ -71,10 +63,6 @@ def plan_path_for(folder: Path, lang: str = "zh") -> Path:
 
 def titles_path_for(folder: Path, lang: str = "zh") -> Path:
     return folder / ".editor" / ("titles.en.json" if norm_lang(lang) == "en" else "titles.json")
-
-
-def latest_render_path_for(folder: Path, lang: str = "zh") -> Path:
-    return folder / ".editor" / "renders" / ("latest.en.json" if norm_lang(lang) == "en" else "latest.json")
 
 
 def read(path):
@@ -199,20 +187,27 @@ def original_render_key(folder):
     return read(receipt)["render_key"] if receipt.is_file() else None
 
 
-def film_version(folder, key, lang: str = "zh"):
+def film_version(folder, key, variant: str = "zh"):
     renders = folder / ".editor" / "renders"
     if (renders / key / "quality.json").is_file():
         return key
-    if norm_lang(lang) == "zh" and (folder / "quality.json").is_file() and original_render_key(folder) == key:
-        return "original"
-    latest = latest_render_path_for(folder, lang)
+    original = folder / "quality.json"
+    has_original = False
+    if variant != "en" and original.is_file():
+        width, height = read(original).get("dimensions", (1920, 1080))
+        has_original = (height > width) == (variant == "short")
+        if has_original and original_render_key(folder) == key:
+            return "original"
+    latest = latest_render_path_for(folder, variant)
     if latest.is_file():
         ver = read(latest).get("version")
-        if ver and (renders / ver / "quality.json").is_file():
-            return ver
-    if norm_lang(lang) == "zh":
-        return "original" if (folder / "quality.json").is_file() else None
-    return None
+        quality = renders / ver / "quality.json" if ver else None
+        if quality and quality.is_file():
+            default = (1080, 1920) if variant == "short" else (1920, 1080)
+            width, height = read(quality).get("dimensions", default)
+            if (height > width) == (variant == "short"):
+                return ver
+    return "original" if has_original else None
 
 
 def render_dir(folder, version):
@@ -221,6 +216,25 @@ def render_dir(folder, version):
     if not re.fullmatch(r"[a-f0-9]{24}", version):
         raise HTTPException(404, "找不到成片")
     return folder / ".editor" / "renders" / version
+
+
+
+def edition_film(folder, media_base, render_key, variant, *, include_chapters):
+    version = film_version(folder, render_key, variant=variant)
+    if not version:
+        return None
+    place = render_dir(folder, version)
+    quality = read(place / "quality.json")
+    base = f"{media_base}/film/{version}"
+    film = {
+        "url": f"{base}/video.mp4",
+        "cover": f"{base}/cover.jpg" if (place / "cover.jpg").is_file() else None,
+        "current": (original_render_key(folder) if version == "original" else version) == render_key,
+        "seconds": quality["duration_seconds"],
+    }
+    if include_chapters:
+        film["chapters"] = read(place / "chapters.json")
+    return film
 
 
 @lru_cache(maxsize=128)
@@ -277,9 +291,7 @@ class Task(BaseModel):
     story: str = ""
     day: date | None = None
     version: str = ""
-    lang: Literal["zh", "en", "both"] = "zh"
-    aspect: Literal["9:16", "16:9"] | None = None
-    style_hint: str = Field(default="", max_length=120)
+    lang: Literal["all", "zh", "en", "short", "both"] = "all"
 
 
 class RuntimeSettingsUpdate(BaseModel):
@@ -305,19 +317,6 @@ class TitleSelectRequest(BaseModel):
     description_long: str | None = Field(default=None, max_length=2600)
     description_short: str | None = Field(default=None, max_length=700)
     lang: Literal["zh", "en"] = "zh"
-
-
-class HotPicksRequest(BaseModel):
-    lang: Literal["zh", "en"] = "zh"
-    top_k: int = Field(default=5, ge=1, le=8)
-    refresh: bool = False
-
-
-class ClipDraftRequest(BaseModel):
-    lang: Literal["zh", "en"] = "zh"
-    aspect: Literal["9:16", "16:9"] = "9:16"
-    style_hint: str = Field(default="", max_length=120)
-    refresh: bool = False
 
 
 def create_app(root):
@@ -363,6 +362,7 @@ def create_app(root):
 
     @app.get("/api/edition/{eid}")
     def edition(eid: str, lang: str = "zh"):
+        variant = "short" if lang == "short" else norm_lang(lang)
         target_lang = norm_lang(lang)
         folder = folder_for(eid)
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
@@ -372,8 +372,27 @@ def create_app(root):
             if script_path_for(folder, code).is_file()
         ]
         program = load_program(root)
-        clips = list_clips(folder, program, eid)
         base = f"/media/{eid}"
+        default_order = [story.id for story in raw_brief.stories]
+        copies = {
+            code: (*load_copy(folder, lang=code), load_plan(folder, default_order, lang=code))
+            for code in available_langs
+        }
+        films = {
+            code: {"aspect": aspect, "has_script": norm_lang(code) in copies, "film": None}
+            for code, aspect in VARIANT_ASPECTS.items()
+        }
+        for code, (raw_script, _, plan) in copies.items():
+            raw_script.check_sources(raw_brief)
+            _, active_script = apply_plan(raw_brief, raw_script, plan, drop_excluded=True)
+            extra_key = plan_extra_key(plan, default_order)
+            for output in ("en",) if code == "en" else ("zh", "short"):
+                render_key = program.for_variant(output).render_key(
+                    active_script, extra_key=extra_key, lang=code
+                )
+                films[output]["film"] = edition_film(
+                    folder, base, render_key, output, include_chapters=output == variant
+                )
 
         def evidence_items(s):
             items = (
@@ -397,7 +416,7 @@ def create_app(root):
                 )
             return items
 
-        if not script_path_for(folder, target_lang).is_file():
+        if target_lang not in copies:
             preview_rows = [
                 {
                     "id": s.id,
@@ -425,14 +444,11 @@ def create_app(root):
                 "stories": preview_rows,
                 "version": "",
                 "film": None,
+                "films": films,
                 "publish": None,
-                "clips": clips,
             }
 
-        raw_script, edits = load_copy(folder, lang=target_lang)
-        raw_script.check_sources(raw_brief)
-        default_order = [s.id for s in raw_brief.stories]
-        plan = load_plan(folder, default_order, lang=target_lang)
+        raw_script, edits, plan = copies[target_lang]
         excluded_set = set(plan["excluded"])
         brief, script = apply_plan(raw_brief, raw_script, plan, drop_excluded=False)
         rows = []
@@ -464,25 +480,6 @@ def create_app(root):
                 }
             )
         key = revision(script, plan, default_order, lang=target_lang)
-        active_brief, active_script = apply_plan(
-            raw_brief, raw_script, plan, drop_excluded=True
-        )
-        render_key = program.render_key(
-            active_script, extra_key=plan_extra_key(plan, default_order), lang=target_lang
-        )
-        version = film_version(folder, render_key, lang=target_lang)
-        film = None
-        if version:
-            place = render_dir(folder, version)
-            film = {
-                "url": f"{base}/film/{version}/video.mp4",
-                "current": (
-                    original_render_key(folder) if version == "original" else version
-                )
-                == render_key,
-                "seconds": read(place / "quality.json")["duration_seconds"],
-                "chapters": read(place / "chapters.json"),
-            }
         titles_path = titles_path_for(folder, target_lang)
         publish = read(titles_path) if titles_path.is_file() else None
         return {
@@ -495,9 +492,9 @@ def create_app(root):
             "source": str(brief.digest_url),
             "stories": rows,
             "version": key,
-            "film": film,
+            "film": films[variant]["film"],
+            "films": films,
             "publish": publish,
-            "clips": clips,
         }
 
     @app.post("/api/edition/{eid}/titles")
@@ -559,107 +556,6 @@ def create_app(root):
             data["summary"] = data["description_short"]
         save_json(titles_path, data)
         return data
-
-    @app.get("/api/edition/{eid}/hot-picks")
-    def get_hot_picks(eid: str, lang: str = "zh"):
-        folder = folder_for(eid)
-        target_lang = norm_lang(lang)
-        path = folder / ".editor" / f"hot_picks.{target_lang}.json"
-        return read(path) if path.is_file() else None
-
-    @app.post("/api/edition/{eid}/hot-picks")
-    def create_hot_picks(eid: str, body: HotPicksRequest | None = None):
-        folder = folder_for(eid)
-        req = body or HotPicksRequest()
-        target_lang = norm_lang(req.lang)
-        path = folder / ".editor" / f"hot_picks.{target_lang}.json"
-        if path.is_file() and not req.refresh:
-            cached = read(path)
-            if cached.get("picks"):
-                return cached
-        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        script = (
-            load_copy(folder, lang=target_lang)[0]
-            if script_path_for(folder, target_lang).is_file()
-            else (load_copy(folder, lang="zh")[0] if script_path_for(folder, "zh").is_file() else None)
-        )
-        try:
-            result = recommend_hot_stories(
-                raw_brief, script, lang=target_lang, top_k=req.top_k
-            )
-        except Exception as exc:
-            raise HTTPException(
-                502, "爆点选题分析失败：" + sanitize_text(str(exc), max_len=160)
-            ) from exc
-        save_json(path, result)
-        return result
-
-    @app.get("/api/edition/{eid}/clips")
-    def edition_clips(eid: str):
-        folder = folder_for(eid)
-        return {"clips": list_clips(folder, load_program(root), eid)}
-
-    @app.get("/api/edition/{eid}/clips/{sid}")
-    def get_clip(eid: str, sid: str, lang: str = "zh"):
-        folder = folder_for(eid)
-        target_lang = norm_lang(lang)
-        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        src = next((s for s in raw_brief.stories if s.id == sid), None)
-        if src is None:
-            raise HTTPException(404, "找不到选题")
-        clip = load_clip(folder, sid, target_lang)
-        program = load_program(root)
-        return {
-            "clip": clip.model_dump(mode="json") if clip else None,
-            "film": clip_film_info(folder, clip, program, eid) if clip else None,
-        }
-
-    @app.post("/api/edition/{eid}/clips/{sid}/draft")
-    def draft_clip(eid: str, sid: str, body: ClipDraftRequest | None = None):
-        folder = folder_for(eid)
-        req = body or ClipDraftRequest()
-        target_lang = norm_lang(req.lang)
-        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        if not any(s.id == sid for s in raw_brief.stories):
-            raise HTTPException(404, "找不到选题")
-        existing = load_clip(folder, sid, target_lang)
-        if existing and not req.refresh and not req.style_hint.strip():
-            return {
-                "clip": existing.model_dump(mode="json"),
-                "film": clip_film_info(folder, existing, load_program(root), eid),
-            }
-        try:
-            clip = generate_clip_draft(
-                raw_brief,
-                sid,
-                lang=target_lang,
-                aspect=req.aspect,
-                style_hint=req.style_hint,
-            )
-        except Exception as exc:
-            raise HTTPException(
-                502, "爆点短视频脚本生成失败：" + sanitize_text(str(exc), max_len=160)
-            ) from exc
-        save_clip(folder, clip)
-        return {
-            "clip": clip.model_dump(mode="json"),
-            "film": clip_film_info(folder, clip, load_program(root), eid),
-        }
-
-    @app.put("/api/edition/{eid}/clips/{sid}")
-    def update_clip(eid: str, sid: str, body: ClipDraft):
-        folder = folder_for(eid)
-        if body.story_id != sid:
-            raise HTTPException(422, "story_id 与路径不匹配")
-        raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        if not any(s.id == sid for s in raw_brief.stories):
-            raise HTTPException(404, "找不到选题")
-        save_clip(folder, body)
-        saved = load_clip(folder, sid, body.lang)
-        return {
-            "clip": saved.model_dump(mode="json"),
-            "film": clip_film_info(folder, saved, load_program(root), eid),
-        }
 
     @app.put("/api/edition/{eid}/plan")
     def update_plan(eid: str, body: PlanUpdate):
@@ -776,18 +672,6 @@ def create_app(root):
             raise HTTPException(404, "成片尚未生成")
         return FileResponse(place / asset)
 
-    @app.get("/media/{eid}/clip/{slug}/{version}/{asset}")
-    def clip_media(eid: str, slug: str, version: str, asset: str):
-        if asset not in ("video.mp4", "captions.srt", "cover.jpg"):
-            raise HTTPException(404)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+_(zh|en)", slug) or not re.fullmatch(r"[a-f0-9]{24}", version):
-            raise HTTPException(404, "找不到爆点短视频")
-        folder = folder_for(eid)
-        place = (folder / ".editor" / "clips" / slug / "renders" / version).resolve()
-        if not place.is_relative_to(folder.resolve()) or not (place / asset).is_file():
-            raise HTTPException(404, "短视频尚未生成")
-        return FileResponse(place / asset)
-
     def current_job():
         tasks = store.history()
         return next(
@@ -795,7 +679,7 @@ def create_app(root):
         )
 
     def submit(payload, retry_of=None):
-        if payload["kind"] in ("daily", "render", "clip", "clip_auto") and "program" not in payload:
+        if payload["kind"] in ("daily", "render") and "program" not in payload:
             payload = {**payload, "program": load_program(root).model_dump()}
         task = store.enqueue(payload, retry_of)
         store.wake()
@@ -815,25 +699,6 @@ def create_app(root):
                     "day": folder.parent.name,
                     "edition": body.edition,
                     "lang": target_lang,
-                }
-            )
-        if body.kind in ("clip", "clip_auto"):
-            folder = folder_for(body.edition)
-            target_lang = norm_lang(body.lang)
-            raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-            if not any(s.id == body.story for s in raw_brief.stories):
-                raise HTTPException(404, "找不到选题")
-            if body.kind == "clip" and load_clip(folder, body.story, target_lang) is None:
-                raise HTTPException(409, "请先生成该选题的爆点脚本")
-            return submit(
-                {
-                    "kind": body.kind,
-                    "day": folder.parent.name,
-                    "edition": body.edition,
-                    "story": body.story,
-                    "lang": target_lang,
-                    "aspect": body.aspect or "9:16",
-                    "style_hint": body.style_hint.strip(),
                 }
             )
         if body.kind not in ("voice", "voice_all", "render"):
@@ -866,7 +731,7 @@ def create_app(root):
                 "edition": body.edition,
                 "version": body.version,
                 "story": body.story if body.kind == "voice" else "",
-                "lang": target_lang,
+                "lang": body.lang if body.kind == "render" and body.lang == "short" else target_lang,
             }
         )
 
@@ -888,11 +753,11 @@ def create_app(root):
             if action == "cancel":
                 return store.cancel(tid)
             old = store.get(tid)
-            if action != "retry" or old["state"] not in ("failed", "cancelled"):
+            if action != "retry" or old["state"] not in ("failed", "cancelled") or old["kind"] not in STAGES:
                 raise ValueError("当前任务无法执行此操作")
             payload = {
                 k: old[k]
-                for k in ("kind", "day", "edition", "version", "story", "program", "lang", "aspect", "style_hint")
+                for k in ("kind", "day", "edition", "version", "story", "program", "lang")
                 if k in old
             }
             return submit(payload, tid)
@@ -1071,7 +936,8 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh"):
     brief, script = apply_plan(raw_brief, script, plan, drop_excluded=False)
     script.check_sources(brief)
     cache = folder.parents[1] / ".audio"
-    program = program or load_program(folder.parents[1])
+    variant = "short" if lang == "short" else target_lang
+    program = (program or load_program(folder.parents[1])).for_variant(variant)
     en_voice = program.en_voice if target_lang == "en" else None
     if kind == "voice":
         story = next(s for s in script.stories if s.id == sid)
@@ -1130,7 +996,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh"):
         report("render", "done", done=count, total=count, reused=count)
         chapters = read(destination / "chapters.json")
         verify_film(destination, chapters, chapters[-1]["end"])
-    save_json(latest_render_path_for(folder, target_lang), {"version": key})
+    save_json(latest_render_path_for(folder, variant), {"version": key})
     return key
 
 

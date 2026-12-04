@@ -304,30 +304,24 @@ def master_filter(ff, wav):
     return chain
 
 
-def chapter_groups(brief, script, program, *, lang: str | None = None, clip_mode: bool = False):
+def chapter_groups(brief, script, program, *, lang: str | None = None):
     effective_lang = lang or (program.language if program else "zh")
     is_en = effective_lang == "en"
-    if not clip_mode:
-        opening = program.opening_text(script, lang=effective_lang) if program else ""
-        if opening:
-            yield (
-                "opening",
-                None,
-                "Intro" if is_en else "开场白",
-                None,
-                [(opening, Beat(shot="title", hold=0.32))],
-            )
+    opening = program.opening_text(script, lang=effective_lang) if program else ""
+    if opening:
+        yield (
+            "opening",
+            None,
+            "Intro" if is_en else "开场白",
+            None,
+            [(opening, Beat(shot="title", hold=0.32))],
+        )
     for index, (source, story) in enumerate(
         zip(brief.stories, script.stories, strict=True)
     ):
         pairs = list(zip(story.narration, story.production_beats(source), strict=True))
-        if clip_mode and len(pairs) > 1:
-            for beat_idx, (line, beat) in enumerate(pairs):
-                label = beat.reveal or beat.supertitle or f"{story.headline} ({beat_idx + 1})"
-                yield ("story", index, label, source, [(line, beat)])
-        else:
-            yield ("story", index, story.headline, source, pairs)
-    if not clip_mode and program and program.closing_text(lang=effective_lang):
+        yield ("story", index, story.headline, source, pairs)
+    if program and program.closing_text(lang=effective_lang):
         yield (
             "closing",
             None,
@@ -347,7 +341,6 @@ def export_broadcast(
     *,
     program=None,
     lang: str | None = None,
-    clip_mode: bool = False,
 ):
     from digest import localize_section
 
@@ -380,7 +373,7 @@ def export_broadcast(
     section_chimes = []
     turn = (
         program.turn_samples(rate)
-        if program and not clip_mode and len(brief.stories) > 1
+        if program and len(brief.stories) > 1
         else np.empty(0, np.float32)
     )
     speech_rate = float(program.speech_rate) if program else 1.0
@@ -400,8 +393,7 @@ def export_broadcast(
         sec: sum(1 for s in story_sections if s == sec) for sec in unique_sections
     }
     want_section_cards = bool(
-        not clip_mode
-        and program
+        program
         and program.section_cards
         and brief.digest_url
         and len(unique_sections) >= 2
@@ -412,7 +404,7 @@ def export_broadcast(
     with tempfile.TemporaryDirectory(dir=folder) as tempo_tmp:
         tempo_dir = Path(tempo_tmp)
         for kind, si, headline, source, lines in chapter_groups(
-            brief, script, program, lang=effective_lang, clip_mode=clip_mode
+            brief, script, program, lang=effective_lang
         ):
             cur_section = story_sections[si] if si is not None else ""
             if (
@@ -462,10 +454,7 @@ def export_broadcast(
                 samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
                 sec = len(samples) / rate
                 last_line = j + 1 == len(lines)
-                if clip_mode:
-                    hold = beat.hold
-                else:
-                    hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
+                hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
                 gap = round(rate * hold)
                 next_same_section = (
                     kind == "story"
@@ -577,7 +566,7 @@ def export_broadcast(
         if light
         else text_bitmap
     )
-    is_briefing = brief.edition_style == "briefing" or clip_mode
+    is_briefing = brief.edition_style == "briefing"
     portrait = bool(program and program.aspect == "9:16" and is_briefing)
     frame_w, frame_h = (1080, 1920) if portrait else (W, H)
     if is_briefing:
@@ -628,7 +617,7 @@ def export_broadcast(
             "+faststart",
             str(video),
         ]
-        if brief.digest_url or clip_mode:
+        if brief.digest_url:
             metadata = [";FFMETADATA1"]
             index = []
             ends = [entry[0] for entry in chapters[1:]] + [cursor / rate]
@@ -684,7 +673,6 @@ def export_broadcast(
                         shot_kwargs = (
                             {
                                 "lang": effective_lang,
-                                "clip_mode": clip_mode,
                                 "sections_override": unique_sections,
                             }
                             if is_briefing
@@ -729,10 +717,10 @@ def export_broadcast(
             if proc.wait() != 0:
                 raise RuntimeError("动态画面编码失败")
         video.replace(folder / "video.mp4")
-        if brief.digest_url or clip_mode:
+        if brief.digest_url:
             from editorial import save_json
             save_json(folder / "chapters.json", index)
-            if program is not None and not clip_mode:
+            if program is not None:
                 save_json(
                     folder / "program.json",
                     {

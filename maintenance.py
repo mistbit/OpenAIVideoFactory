@@ -201,7 +201,7 @@ def cleanup_storage(
             if not renders_dir.is_dir():
                 continue
             kept: set[Path] = set()
-            for latest_name in ("latest.json", "latest.en.json"):
+            for latest_name in ("latest.json", "latest.en.json", "latest.short.json"):
                 latest_file = renders_dir / latest_name
                 if latest_file.is_file():
                     try:

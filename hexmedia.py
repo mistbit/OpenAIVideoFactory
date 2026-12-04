@@ -17,7 +17,7 @@ from PIL import Image
 
 from editorial import save_json
 from hexnews import ROOT, write_script
-from program_audio import load_program
+from program_audio import edition_variants, load_program
 from job_progress import report, stage
 
 MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
@@ -192,14 +192,12 @@ def anchor_audio(
     force: bool = False,
     lang: str = "zh",
     voice: str | None = None,
-    style: str = "daily",
 ):
     import mlx.core as mx
     from open_vivid_dub.providers.dubbers import write_pcm16_wav
 
     is_en = lang == "en"
     speaker = (voice or "Ryan").strip() or "Ryan"
-    instruct = EN_CLIP_INSTRUCT if style == "clip" else EN_DAILY_INSTRUCT
     ref = ROOT / "assets/serena-reference.wav"
     cache.mkdir(parents=True, exist_ok=True)
     engine = None
@@ -209,7 +207,7 @@ def anchor_audio(
     report("voice", done=0, total=len(lines))
     for n, text in enumerate(lines, 1):
         spoken = tts_spoken_text(text, lang=lang)
-        dest = cache / voice_cache_name(text, lang=lang, voice=speaker, style=style)
+        dest = cache / voice_cache_name(text, lang=lang, voice=speaker)
         if force or not dest.exists():
             if engine is None:
                 engine = _load_anchor_engine(lang)
@@ -221,7 +219,7 @@ def anchor_audio(
                 gen = engine.generate(
                     text=spoken,
                     voice=speaker,
-                    instruct=instruct,
+                    instruct=EN_DAILY_INSTRUCT,
                     lang_code="english",
                     temperature=0.68,
                     top_p=0.9,
@@ -531,16 +529,21 @@ def verify_film(folder, chapters, duration):
     }
 
 
-def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
+def latest_render_path_for(folder: Path, variant: str) -> Path:
+    suffix = "" if variant == "zh" else f".{variant}"
+    return folder / ".editor" / "renders" / f"latest{suffix}.json"
+
+
+def produce(brief, folder, *, prepare_only=False, lang: str = "all"):
     from concurrent.futures import ThreadPoolExecutor
 
     from pydantic import HttpUrl
 
     from broadcast import export_broadcast
 
-    langs = ["zh", "en"] if lang == "both" else [lang if lang in ("zh", "en") else "zh"]
+    variants = edition_variants(lang)
+    langs = tuple(dict.fromkeys("en" if v == "en" else "zh" for v in variants))
     scripts = {}
-    program = None
     paths_by_lang = {}
     with ThreadPoolExecutor(max_workers=1) as pool:
         evidence_job = pool.submit(screenshots, brief, folder)
@@ -550,15 +553,15 @@ def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
         if "en" in langs:
             scripts["en"] = write_script(brief, folder, lang="en")
         if not prepare_only:
-            program = load_program(folder.parents[1])
+            settings = load_program(folder.parents[1])
             for target_lang in langs:
                 sc = scripts[target_lang]
                 lines = [line for s in sc.stories for line in s.narration]
                 paths_by_lang[target_lang] = anchor_audio(
-                    program.narration(lines, script=sc, lang=target_lang),
+                    settings.narration(lines, script=sc, lang=target_lang),
                     folder.parents[1] / ".audio",
                     lang=target_lang,
-                    voice=program.en_voice if target_lang == "en" else None,
+                    voice=settings.en_voice if target_lang == "en" else None,
                 )
         evidence = evidence_job.result()
     for story, record in zip(brief.stories, evidence, strict=True):
@@ -574,7 +577,9 @@ def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
     )
     if prepare_only:
         return
-    for target_lang in langs:
+    for variant in variants:
+        target_lang = "en" if variant == "en" else "zh"
+        program = settings.for_variant(variant)
         sc = scripts[target_lang]
         paths = paths_by_lang[target_lang]
         take_ids = [s.id for s in sc.stories for _ in s.narration]
@@ -582,7 +587,7 @@ def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
             take_ids.insert(0, "opening")
         if program.closing_text(lang=target_lang):
             take_ids.append("closing")
-        if target_lang == "zh":
+        if variant == "zh":
             out_dir = folder
             save_json(
                 folder / "recording.json",
@@ -614,27 +619,27 @@ def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
                 flush=True,
             )
         else:
-            key = program.render_key(sc, lang="en")
+            key = program.render_key(sc, lang=target_lang)
             renders = folder / ".editor" / "renders"
             renders.mkdir(parents=True, exist_ok=True)
             out_dir = renders / key
             with tempfile.TemporaryDirectory(dir=renders) as tmp:
-                stage_dir = Path(tmp) / "en-edition"
+                stage_dir = Path(tmp) / "edition"
                 stage_dir.mkdir()
                 duration = export_broadcast(
-                    brief, sc, paths, stage_dir, folder, program=program, lang="en"
+                    brief, sc, paths, stage_dir, folder, program=program, lang=target_lang
                 )
                 chapters = json.loads((stage_dir / "chapters.json").read_bytes())
                 quality = verify_film(stage_dir, chapters, duration)
                 quality["screenshots_by_type"] = dict(Counter(r["type"] for r in evidence))
-                quality["lang"] = "en"
+                quality["lang"] = target_lang
                 save_json(stage_dir / "quality.json", quality)
                 save_json(stage_dir / "script.json", sc.model_dump(mode="json"))
                 if out_dir.exists():
                     shutil.rmtree(out_dir)
                 stage_dir.rename(out_dir)
-            save_json(renders / "latest.en.json", {"version": key})
+            save_json(latest_render_path_for(folder, variant), {"version": key})
             print(
-                f"实跑完成 [EN] · {len(brief.stories)} 条 · {duration:.1f} 秒\n{out_dir / 'video.mp4'}",
+                f"实跑完成 [{variant.upper()}] · {len(brief.stories)} 条 · {duration:.1f} 秒\n{out_dir / 'video.mp4'}",
                 flush=True,
             )
