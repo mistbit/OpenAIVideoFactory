@@ -92,7 +92,7 @@ class PipelineTaskTests(unittest.TestCase):
             self.assertEqual(
                 task["day"], str(datetime.now(ZoneInfo("Asia/Shanghai")).date())
             )
-            self.assertEqual(len(task["steps"]), 6)
+            self.assertEqual(set(task["steps"]), {"collect", "evidence", "bilibili", "youtube", "douyin"})
             second_client = TestClient(create_app(self.root))
             self.assertEqual(second_client.get("/api/tasks").json(), [task])
             again = second_client.post(

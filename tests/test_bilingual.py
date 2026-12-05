@@ -10,9 +10,8 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 from broadcast import display_caption, export_broadcast, phrases
-from clips import ClipBeat, ClipDraft, ClipPublish, clip_to_brief_and_script, render_clip, save_clip
 from digest import extract_metric_callout, localize_credit, localize_section
-from editorial import Brief, Script, TitleOption, save_json
+from editorial import Brief, Script, save_json
 from hexmedia import tts_spoken_text, verify_film, voice_cache_name
 from local_editor import create_app
 from maintenance import cleanup_storage
@@ -71,7 +70,7 @@ def _sample_brief(root: Path) -> Brief:
     )
 
 
-class BilingualAndClipsTests(unittest.TestCase):
+class BilingualTests(unittest.TestCase):
     def test_english_captions_metrics_localization_and_tts_cache(self):
         line = (
             "OpenAI just rolled out its personal agent Dots to ChatGPT Plus users across "
@@ -98,13 +97,12 @@ class BilingualAndClipsTests(unittest.TestCase):
         self.assertEqual(localize_section("产品与功能更新", "en"), "Product Updates")
         self.assertEqual(localize_credit("引用页正文", "openai.com", "en"), "Source Article")
 
-        # Cache isolation across language, voice, and style
+        # Cache isolation across languages and voices
         self.assertEqual(tts_spoken_text("AWS re:Invent — big news", lang="en"), "AWS re Invent, big news")
         zh_key = voice_cache_name("Hello AI", lang="zh")
         en_ryan = voice_cache_name("Hello AI", lang="en", voice="Ryan")
         en_aiden = voice_cache_name("Hello AI", lang="en", voice="Aiden")
-        en_clip = voice_cache_name("Hello AI", lang="en", voice="Ryan", style="clip")
-        self.assertEqual(len({zh_key, en_ryan, en_aiden, en_clip}), 4)
+        self.assertEqual(len({zh_key, en_ryan, en_aiden}), 3)
 
     def test_program_settings_bilingual_openings_and_render_keys(self):
         script = Script.model_validate(
@@ -210,125 +208,7 @@ class BilingualAndClipsTests(unittest.TestCase):
             srt = (out_dir / "captions.srt").read_text(encoding="utf-8")
             self.assertIn("OpenAI", srt)
 
-    def test_single_story_short_clip_zh_and_en_9x16_e2e_render(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            edition_dir = root / "2026-12-04" / "012345abcdef"
-            edition_dir.mkdir(parents=True)
-            brief = _sample_brief(edition_dir)
-            program = ProgramSettings(bgm=True, bgm_volume=10)
-
-            for lang, labels, headline, beats_text in (
-                (
-                    "zh",
-                    ("开场钩子", "核心事实", "深度影响", "互动讨论"),
-                    "OpenAI 个人智能体 Dots 正式向 Plus 开放",
-                    [
-                        "你的 ChatGPT 现在能直接替你操作上万款软件了。",
-                        "OpenAI 正式向欧洲、英国和瑞士的 Plus 用户推送个人智能体 Dots，内置虚拟电脑并接入一万多款插件。",
-                        "这意味着 AI 不再只回答问题，而是能跨工具自主干活，并支持随时监控和中止任务。",
-                        "你会放心把日常办公交给 AI 智能体吗？评论区聊聊。",
-                    ],
-                ),
-                (
-                    "en",
-                    ("HOOK", "WHAT HAPPENED", "WHY IT MATTERS", "YOUR TAKE"),
-                    "OpenAI's Personal Agent Dots Hits ChatGPT Plus",
-                    [
-                        "ChatGPT can now run tasks across ten thousand apps on its own.",
-                        "OpenAI just rolled out its personal agent Dots to Plus subscribers in Europe, the UK, and Switzerland, complete with a virtual computer.",
-                        "Instead of just answering prompts, AI can now execute multi-step workflows while letting you monitor or pause anytime.",
-                        "Would you trust an AI agent with your daily work apps? Drop your thoughts below.",
-                    ],
-                ),
-            ):
-                with self.subTest(lang=lang):
-                    clip = ClipDraft(
-                        story_id="news-001",
-                        lang=lang,
-                        aspect="9:16",
-                        headline=headline,
-                        section="Product Updates" if lang == "en" else "产品更新",
-                        source_label="OpenAI Blog" if lang == "en" else "OpenAI",
-                        angle="AI agents go mainstream",
-                        takeaways=["10,000+ plugins", "Built-in virtual computer", "Live pause & control"],
-                        beats=[
-                            ClipBeat(
-                                role="hook",
-                                label=labels[0],
-                                headline=headline,
-                                narration=beats_text[0],
-                                visual="evidence",
-                                metric="10,000+ apps" if lang == "en" else "1 万+ 插件",
-                            ),
-                            ClipBeat(
-                                role="facts",
-                                label=labels[1],
-                                headline=headline,
-                                narration=beats_text[1],
-                                visual="evidence",
-                            ),
-                            ClipBeat(
-                                role="impact",
-                                label=labels[2],
-                                headline=headline,
-                                narration=beats_text[2],
-                                visual="takeaways",
-                            ),
-                            ClipBeat(
-                                role="cta",
-                                label=labels[3],
-                                headline=headline,
-                                narration=beats_text[3],
-                                visual="evidence",
-                            ),
-                        ],
-                        publish=ClipPublish(
-                            titles=[
-                                TitleOption(style="Hook", title=headline, reason="Direct hook"),
-                                TitleOption(style="Short", title=headline[:30], reason="Compact"),
-                            ],
-                            description="Short clip description",
-                            tags=["AI", "Shorts"],
-                            selected=headline,
-                        ),
-                    )
-                    save_clip(edition_dir, clip)
-                    c_brief, c_script = clip_to_brief_and_script(brief, clip)
-                    self.assertEqual(len(c_brief.stories), 1)
-                    self.assertEqual(len(c_script.stories[0].narration), 4)
-
-                    def fake_audio(lines, cache, **kwargs):
-                        cache.mkdir(parents=True, exist_ok=True)
-                        paths = []
-                        for i, text in enumerate(lines):
-                            p = cache / voice_cache_name(
-                                text,
-                                lang=kwargs.get("lang", "zh"),
-                                voice=kwargs.get("voice"),
-                                style=kwargs.get("style", "daily"),
-                            )
-                            _write_tone(p, seconds=1.1, freq=300 + i * 40)
-                            paths.append(p)
-                        return paths
-
-                    with (
-                        patch("clips.anchor_audio", side_effect=fake_audio),
-                        patch("broadcast.try_to_load_from_cache", return_value=None),
-                    ):
-                        ver, dest, dur = render_clip(
-                            edition_dir, brief, clip, program, audio_cache=root / ".audio"
-                        )
-                    self.assertTrue((dest / "video.mp4").is_file())
-                    self.assertTrue((dest / "captions.srt").is_file())
-                    chapters = json.loads((dest / "chapters.json").read_bytes())
-                    self.assertEqual([c["title"] for c in chapters], list(labels))
-                    quality = json.loads((dest / "quality.json").read_bytes())
-                    self.assertEqual(quality["dimensions"], [1080, 1920])
-                    self.assertTrue(quality["decoded_to_end"])
-                    self.assertGreater(dur, 4.0)
-
-    def test_editor_api_bilingual_and_clips_and_cleanup_preservation(self):
+    def test_editor_api_bilingual_and_cleanup_preservation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             eid = "2026-12-04_012345abcdef"
@@ -424,83 +304,17 @@ class BilingualAndClipsTests(unittest.TestCase):
                 )
                 self.assertEqual(put_en.status_code, 200)
 
-                # Hot picks & clip draft + save + clip job
-                fake_picks = {
-                    "lang": "en",
-                    "model": "test",
-                    "generated_at": "2026-12-04T16:00:00+08:00",
-                    "picks": [
-                        {
-                            "story_id": "news-001",
-                            "score": 96,
-                            "angle": "AI agent with 10,000+ apps",
-                            "hook_preview": "ChatGPT can now control 10,000 apps.",
-                            "reason": "Massive utility shift for Plus users",
-                        }
-                    ],
-                }
-                fake_clip = ClipDraft(
-                    story_id="news-001",
-                    lang="en",
-                    aspect="9:16",
-                    headline="OpenAI Dots Agent Hits Plus",
-                    section="Product Updates",
-                    source_label="OpenAI Blog",
-                    angle="AI agents go mainstream",
-                    takeaways=["10,000+ plugins", "Virtual computer", "Pause anytime"],
-                    beats=[
-                        ClipBeat(role="hook", label="HOOK", headline="10,000+ Apps on Autopilot", narration="ChatGPT can now run 10,000 apps."),
-                        ClipBeat(role="facts", label="WHAT HAPPENED", headline="Dots Rolls Out in Europe", narration="OpenAI shipped Dots to Plus users in Europe."),
-                        ClipBeat(role="impact", label="WHY IT MATTERS", headline="From Chat to Action", narration="AI moves from answers to real multi-step execution.", visual="takeaways"),
-                        ClipBeat(role="cta", label="YOUR TAKE", headline="Would You Use It?", narration="Would you hand your apps to an AI agent?"),
-                    ],
-                )
-                with (
-                    patch("local_editor.recommend_hot_stories", return_value=fake_picks),
-                    patch("local_editor.generate_clip_draft", return_value=fake_clip),
-                ):
-                    hp = client.post(
-                        f"/api/edition/{eid}/hot-picks",
-                        json={"lang": "en"},
-                        headers=headers,
-                    )
-                    self.assertEqual(hp.status_code, 200)
-                    self.assertEqual(hp.json()["picks"][0]["story_id"], "news-001")
+                zh_ed = client.get(f"/api/edition/{eid}").json()
+                self.assertEqual(zh_ed["stories"][0]["text"], "OpenAI 推出个人智能体 Dots。")
+                self.assertTrue(zh_ed["deliveries"]["youtube"]["has_script"])
 
-                    dr = client.post(
-                        f"/api/edition/{eid}/clips/news-001/draft",
-                        json={"lang": "en", "aspect": "9:16"},
-                        headers=headers,
-                    )
-                    self.assertEqual(dr.status_code, 200)
-                    self.assertEqual(dr.json()["clip"]["lang"], "en")
-
-                    cjob = client.post(
-                        "/api/jobs",
-                        json={
-                            "kind": "clip",
-                            "edition": eid,
-                            "story": "news-001",
-                            "lang": "en",
-                            "aspect": "9:16",
-                        },
-                        headers=headers,
-                    )
-                    self.assertEqual(cjob.status_code, 200)
-                    self.assertEqual(cjob.json()["kind"], "clip")
-
-                # Verify maintenance cleanup preserves EN + Clip audio and removes orphan
                 audio_dir = root / ".audio"
-                audio_dir.mkdir(parents=True)
+                audio_dir.mkdir()
                 keep_en = audio_dir / voice_cache_name(new_en_text, lang="en", voice="Ryan")
-                keep_clip = audio_dir / voice_cache_name(
-                    "ChatGPT can now run 10,000 apps.", lang="en", voice="Ryan", style="clip"
-                )
                 orphan = audio_dir / ("a" * 64 + ".wav")
-                for p in (keep_en, keep_clip, orphan):
+                for p in (keep_en, orphan):
                     p.write_bytes(b"1" * 256)
                 res = cleanup_storage(root, root, keep_renders=2, prune_audio=True)
                 self.assertEqual(res["removed_audio"], 1)
                 self.assertTrue(keep_en.is_file())
-                self.assertTrue(keep_clip.is_file())
                 self.assertFalse(orphan.exists())

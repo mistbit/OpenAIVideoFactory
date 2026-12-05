@@ -389,7 +389,7 @@ Rules:
     return script
 
 
-def run_edition(args):
+def run_edition(args, *, languages=()):
     day = args.date or datetime.now(SHANGHAI).date()
     with stage("collect"):
         url = f"https://hex2077.dev/docs/{day:%Y-%m}/{day}/"
@@ -422,12 +422,7 @@ def run_edition(args):
             flush=True,
         )
         if not args.topics_only:
-            from hexmedia import produce
+            from hexmedia import prepare_edition
 
-            produce(
-                brief,
-                folder,
-                prepare_only=args.prepare,
-                lang=getattr(args, "lang", "zh"),
-            )
+            prepare_edition(brief, folder, languages=languages)
     return folder

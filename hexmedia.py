@@ -1,6 +1,7 @@
 """Produce one local news edition with a traceable frame and consistent voice for every item."""
 
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -17,7 +18,6 @@ from PIL import Image
 
 from editorial import save_json
 from hexnews import ROOT, write_script
-from program_audio import load_program
 from job_progress import report, stage
 
 MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
@@ -26,9 +26,6 @@ EN_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
 EN_REVISION = "41d3337e8b7f2843a75841595fc14e4b9a7a4b96"
 EN_DAILY_INSTRUCT = (
     "Clear, engaging American tech news anchor, natural conversational pace, crisp articulation."
-)
-EN_CLIP_INSTRUCT = (
-    "Energetic, crisp American tech creator presenting breaking AI news, natural conversational cadence."
 )
 REF_TEXT = (
     "最近在看机票吗？你可以让谷歌的助手帮你盯着价格。等票价降到预算以内，它就会提醒你。"
@@ -169,13 +166,12 @@ def tts_spoken_text(text: str, lang: str = "zh") -> str:
 
 
 def voice_cache_name(
-    text: str, *, lang: str = "zh", voice: str | None = None, style: str = "daily"
+    text: str, *, lang: str = "zh", voice: str | None = None
 ) -> str:
     if lang == "en":
         speaker = (voice or "Ryan").strip() or "Ryan"
-        instruct = EN_CLIP_INSTRUCT if style == "clip" else EN_DAILY_INSTRUCT
         spoken = tts_spoken_text(text, lang="en")
-        key = "|".join(("qwen3-en-v1", EN_REVISION, speaker, instruct, spoken))
+        key = "|".join(("qwen3-en-v1", EN_REVISION, speaker, EN_DAILY_INSTRUCT, spoken))
         return hashlib.sha256(key.encode()).hexdigest() + ".wav"
     spoken = tts_spoken_text(text, lang="zh")
     ref_hash = hashlib.sha256((ROOT / "assets/serena-reference.wav").read_bytes()).hexdigest()
@@ -192,14 +188,12 @@ def anchor_audio(
     force: bool = False,
     lang: str = "zh",
     voice: str | None = None,
-    style: str = "daily",
 ):
     import mlx.core as mx
     from open_vivid_dub.providers.dubbers import write_pcm16_wav
 
     is_en = lang == "en"
     speaker = (voice or "Ryan").strip() or "Ryan"
-    instruct = EN_CLIP_INSTRUCT if style == "clip" else EN_DAILY_INSTRUCT
     ref = ROOT / "assets/serena-reference.wav"
     cache.mkdir(parents=True, exist_ok=True)
     engine = None
@@ -209,7 +203,7 @@ def anchor_audio(
     report("voice", done=0, total=len(lines))
     for n, text in enumerate(lines, 1):
         spoken = tts_spoken_text(text, lang=lang)
-        dest = cache / voice_cache_name(text, lang=lang, voice=speaker, style=style)
+        dest = cache / voice_cache_name(text, lang=lang, voice=speaker)
         if force or not dest.exists():
             if engine is None:
                 engine = _load_anchor_engine(lang)
@@ -221,7 +215,7 @@ def anchor_audio(
                 gen = engine.generate(
                     text=spoken,
                     voice=speaker,
-                    instruct=instruct,
+                    instruct=EN_DAILY_INSTRUCT,
                     lang_code="english",
                     temperature=0.68,
                     top_p=0.9,
@@ -468,7 +462,7 @@ for(const button of document.querySelectorAll('[data-start]')) button.onclick=()
 
 
 @stage("verify")
-def verify_film(folder, chapters, duration):
+def verify_film(folder, chapters, duration, *, dimensions=None):
     from open_vivid_dub.media_tools import resolve_ffmpeg
 
     ffmpeg = resolve_ffmpeg()
@@ -494,6 +488,12 @@ def verify_film(folder, chapters, duration):
     )
     video = next(s for s in probe["streams"] if s["codec_type"] == "video")
     audio = next(s for s in probe["streams"] if s["codec_type"] == "audio")
+    if dimensions is not None and (
+        (video["width"], video["height"]) != dimensions
+        or video["codec_name"] != "h264"
+        or audio["codec_name"] != "aac"
+    ):
+        raise ValueError(f"成片规格不符：需要 {dimensions[0]}×{dimensions[1]}，H.264 / AAC")
     actual = probe["chapters"]
     if len(actual) != len(chapters) or any(
         a["tags"]["title"] != b["title"]
@@ -531,36 +531,22 @@ def verify_film(folder, chapters, duration):
     }
 
 
-def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
-    from concurrent.futures import ThreadPoolExecutor
+def ensure_script(brief, folder, *, lang):
+    path = folder / ("script.en.json" if lang == "en" else "script.json")
+    with (folder / f".write.{lang}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.is_file():
+            count = len(brief.stories)
+            report("write", "done", done=count, total=count, reused=count)
+        else:
+            write_script(brief, folder, lang=lang)
 
+
+def prepare_edition(brief, folder, *, languages=()):
+    """Capture evidence once, then optionally write the requested editorial languages."""
     from pydantic import HttpUrl
 
-    from broadcast import export_broadcast
-
-    langs = ["zh", "en"] if lang == "both" else [lang if lang in ("zh", "en") else "zh"]
-    scripts = {}
-    program = None
-    paths_by_lang = {}
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        evidence_job = pool.submit(screenshots, brief, folder)
-        # Always ensure Chinese script exists when preparing/producing so Studio library detects the edition.
-        if "zh" in langs or not (folder / "script.json").is_file():
-            scripts["zh"] = write_script(brief, folder, lang="zh")
-        if "en" in langs:
-            scripts["en"] = write_script(brief, folder, lang="en")
-        if not prepare_only:
-            program = load_program(folder.parents[1])
-            for target_lang in langs:
-                sc = scripts[target_lang]
-                lines = [line for s in sc.stories for line in s.narration]
-                paths_by_lang[target_lang] = anchor_audio(
-                    program.narration(lines, script=sc, lang=target_lang),
-                    folder.parents[1] / ".audio",
-                    lang=target_lang,
-                    voice=program.en_voice if target_lang == "en" else None,
-                )
-        evidence = evidence_job.result()
+    evidence = screenshots(brief, folder)
     for story, record in zip(brief.stories, evidence, strict=True):
         story.evidence_image = record["file"]
         story.evidence_page = HttpUrl(record["url"])
@@ -572,69 +558,5 @@ def produce(brief, folder, *, prepare_only=False, lang: str = "zh"):
     save_json(
         folder / "brief.json", brief.model_dump(mode="json", exclude_defaults=True)
     )
-    if prepare_only:
-        return
-    for target_lang in langs:
-        sc = scripts[target_lang]
-        paths = paths_by_lang[target_lang]
-        take_ids = [s.id for s in sc.stories for _ in s.narration]
-        if program.opening_text(sc, lang=target_lang):
-            take_ids.insert(0, "opening")
-        if program.closing_text(lang=target_lang):
-            take_ids.append("closing")
-        if target_lang == "zh":
-            out_dir = folder
-            save_json(
-                folder / "recording.json",
-                {
-                    "model": MODEL,
-                    "revision": REVISION,
-                    "reference": "assets/serena-reference.wav",
-                    "reference_sha256": hashlib.sha256(
-                        (ROOT / "assets/serena-reference.wav").read_bytes()
-                    ).hexdigest(),
-                    "voice": "Serena",
-                    "seed": 31,
-                    "takes": [
-                        {"id": item_id, "cache": p.name}
-                        for item_id, p in zip(take_ids, paths, strict=True)
-                    ],
-                },
-            )
-            duration = export_broadcast(
-                brief, sc, paths, out_dir, folder, program=program, lang="zh"
-            )
-            chapters = json.loads((out_dir / "chapters.json").read_bytes())
-            watch_page(brief, out_dir, chapters, evidence, lang="zh")
-            quality = verify_film(out_dir, chapters, duration)
-            quality["screenshots_by_type"] = dict(Counter(r["type"] for r in evidence))
-            save_json(out_dir / "quality.json", quality)
-            print(
-                f"实跑完成 [ZH] · {len(brief.stories)} 条 · {duration:.1f} 秒\n{out_dir / 'video.mp4'}",
-                flush=True,
-            )
-        else:
-            key = program.render_key(sc, lang="en")
-            renders = folder / ".editor" / "renders"
-            renders.mkdir(parents=True, exist_ok=True)
-            out_dir = renders / key
-            with tempfile.TemporaryDirectory(dir=renders) as tmp:
-                stage_dir = Path(tmp) / "en-edition"
-                stage_dir.mkdir()
-                duration = export_broadcast(
-                    brief, sc, paths, stage_dir, folder, program=program, lang="en"
-                )
-                chapters = json.loads((stage_dir / "chapters.json").read_bytes())
-                quality = verify_film(stage_dir, chapters, duration)
-                quality["screenshots_by_type"] = dict(Counter(r["type"] for r in evidence))
-                quality["lang"] = "en"
-                save_json(stage_dir / "quality.json", quality)
-                save_json(stage_dir / "script.json", sc.model_dump(mode="json"))
-                if out_dir.exists():
-                    shutil.rmtree(out_dir)
-                stage_dir.rename(out_dir)
-            save_json(renders / "latest.en.json", {"version": key})
-            print(
-                f"实跑完成 [EN] · {len(brief.stories)} 条 · {duration:.1f} 秒\n{out_dir / 'video.mp4'}",
-                flush=True,
-            )
+    for lang in languages:
+        ensure_script(brief, folder, lang=lang)

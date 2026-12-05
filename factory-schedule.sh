@@ -24,7 +24,7 @@ Commands:
 Options:
   --hour <0-23>     Hour to run daily in local time (default: 9)
   --minute <0-59>   Minute to run daily (default: 30)
-  --mode <mode>     prepare (draft + screenshots only, default) | daily (full MP4)
+  --mode <mode>     prepare (draft + screenshots only, default) | daily (Bilibili, YouTube and Douyin MP4s)
   -h, --help        Show this help message
 EOF
 }

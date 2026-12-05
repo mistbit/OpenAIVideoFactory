@@ -9,6 +9,7 @@ from pathlib import Path
 
 from editorial import Script
 from hexmedia import voice_cache_name
+from video_targets import TARGETS
 from program_audio import load_program
 
 DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MiB
@@ -120,25 +121,6 @@ def _referenced_audio_names(output_root: Path) -> set[str]:
                                 referenced.add(voice_cache_name(line, lang="en", voice=v))
                 except Exception:
                     pass
-        clips_dir = folder / ".editor" / "clips"
-        if clips_dir.is_dir():
-            for clip_file in clips_dir.glob("*/clip.json"):
-                try:
-                    doc = json.loads(clip_file.read_bytes())
-                    c_lang = "en" if doc.get("lang") == "en" else "zh"
-                    for beat in doc.get("beats") or []:
-                        line = (beat.get("narration") or "").strip()
-                        if not line:
-                            continue
-                        if c_lang == "en":
-                            for v in en_voices:
-                                referenced.add(
-                                    voice_cache_name(line, lang="en", voice=v, style="clip")
-                                )
-                        else:
-                            referenced.add(voice_cache_name(line, lang="zh", style="clip"))
-                except Exception:
-                    pass
     return referenced
 
 
@@ -147,13 +129,12 @@ def disk_summary(output_root: Path, project_root: Path) -> dict:
     project_root = Path(project_root).resolve()
     renders_bytes = 0
     render_versions = 0
-    for pattern in ("????-??-??/*/.editor/renders", "????-??-??/*/.editor/clips/*/renders"):
-        for renders_dir in output_root.glob(pattern):
-            if renders_dir.is_dir():
-                for child in renders_dir.iterdir():
-                    if child.is_dir():
-                        render_versions += 1
-                        renders_bytes += dir_size_bytes(child)
+    for renders_dir in output_root.glob("????-??-??/*/.editor/renders"):
+        if renders_dir.is_dir():
+            for child in renders_dir.iterdir():
+                if child.is_dir():
+                    render_versions += 1
+                    renders_bytes += dir_size_bytes(child)
     audio_dir = output_root / ".audio"
     audio_bytes = dir_size_bytes(audio_dir)
     audio_files = len(list(audio_dir.glob("*.wav"))) if audio_dir.is_dir() else 0
@@ -196,31 +177,30 @@ def cleanup_storage(
 
     removed_renders = 0
     freed_render_bytes = 0
-    for pattern in ("????-??-??/*/.editor/renders", "????-??-??/*/.editor/clips/*/renders"):
-        for renders_dir in output_root.glob(pattern):
-            if not renders_dir.is_dir():
-                continue
-            kept: set[Path] = set()
-            for latest_name in ("latest.json", "latest.en.json"):
-                latest_file = renders_dir / latest_name
-                if latest_file.is_file():
-                    try:
-                        latest_version = json.loads(latest_file.read_bytes()).get("version")
-                        if latest_version and (renders_dir / latest_version).is_dir():
-                            kept.add(renders_dir / latest_version)
-                    except Exception:
-                        pass
-            candidates = [d for d in renders_dir.iterdir() if d.is_dir()]
-            candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
-            for cand in candidates:
-                if len(kept) < keep_renders:
-                    kept.add(cand)
-            for cand in candidates:
-                if cand not in kept:
-                    size = dir_size_bytes(cand)
-                    shutil.rmtree(cand, ignore_errors=True)
-                    removed_renders += 1
-                    freed_render_bytes += size
+    for renders_dir in output_root.glob("????-??-??/*/.editor/renders"):
+        if not renders_dir.is_dir():
+            continue
+        kept: set[Path] = set()
+        for target in TARGETS.values():
+            latest_file = renders_dir / target.pointer
+            if latest_file.is_file():
+                try:
+                    latest_version = json.loads(latest_file.read_bytes()).get("version")
+                    if latest_version and (renders_dir / latest_version).is_dir():
+                        kept.add(renders_dir / latest_version)
+                except Exception:
+                    pass
+        candidates = [d for d in renders_dir.iterdir() if d.is_dir()]
+        candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        for cand in candidates:
+            if len(kept) < keep_renders:
+                kept.add(cand)
+        for cand in candidates:
+            if cand not in kept:
+                size = dir_size_bytes(cand)
+                shutil.rmtree(cand, ignore_errors=True)
+                removed_renders += 1
+                freed_render_bytes += size
 
     removed_audio = 0
     freed_audio_bytes = 0

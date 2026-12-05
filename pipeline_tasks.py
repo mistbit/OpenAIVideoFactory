@@ -17,15 +17,15 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+from video_targets import TARGETS, daily_targets, full_target
+
 STAGES = {
-    "daily": ("collect", "write", "evidence", "voice", "render", "verify"),
-    "prepare": ("collect", "write", "evidence"),
+    "daily": ("collect", "evidence"),
+    "prepare": ("collect", "evidence", "write"),
     "translate": ("write",),
     "voice": ("voice",),
     "voice_all": ("voice",),
     "render": ("voice", "render", "verify"),
-    "clip": ("voice", "render", "verify"),
-    "clip_auto": ("write", "voice", "render", "verify"),
 }
 
 _SECRET_PATTERNS = (
@@ -70,6 +70,9 @@ class TaskStore:
             yield db
 
     def enqueue(self, payload, retry_of=None):
+        stages = STAGES[payload["kind"]]
+        if payload["kind"] == "daily":
+            stages = (() if payload.get("edition") else stages) + tuple(daily_targets(payload))
         signature = json.dumps(payload, sort_keys=True)
         with self.connection(write=True) as db:
             existing = db.execute(
@@ -90,7 +93,7 @@ class TaskStore:
                 "error": "",
                 "error_detail": "",
                 "retry_of": retry_of,
-                "steps": {k: {"state": "pending"} for k in STAGES[payload["kind"]]},
+                "steps": {k: {"state": "pending"} for k in stages},
             }
             db.execute(
                 "INSERT INTO tasks VALUES (?,?,?)",
@@ -130,7 +133,7 @@ class TaskStore:
         def apply(task):
             if task["state"] == "cancelled":
                 return
-            step = task["steps"][name]
+            step = task["steps"].setdefault(name, {})
             step.setdefault("started", stamp())
             if state in ("done", "failed"):
                 step["finished"] = stamp()
@@ -304,93 +307,114 @@ def format_error_detail(exc: Exception) -> str:
     return sanitize_text(text, max_len=600)
 
 
+class DeliveryError(RuntimeError):
+    def __init__(self, result):
+        self.result = result
+        names = "、".join(TARGETS[key].label for key in result["failures"])
+        super().__init__(f"{names}版制作失败。已通过校验的版本仍可预览和下载。")
+
+
+@contextmanager
+def delivery_stage(target):
+    import job_progress
+
+    observer = job_progress.observer
+
+    def progress(name, state, values):
+        observer(target, "running", {"done": 0, "total": 0, "reused": 0, "note": "", **values, "phase": name})
+
+    with job_progress.stage(target):
+        if observer is not None:
+            job_progress.observer = progress
+        try:
+            yield
+        finally:
+            job_progress.observer = observer
+
+
+def film_result(eid, target, version):
+    return {
+        "target": target,
+        "lang": TARGETS[target].lang,
+        "film": f"/media/{eid}/film/{version}/video.mp4",
+        "version": version,
+    }
+
+
+def render_deliveries(folder, targets, program, versions=None):
+    """Attempt each selected destination independently using the same edition and snapshots."""
+    from editorial import Brief
+    from hexmedia import ensure_script
+    from local_editor import snapshot_copy, worker
+
+    eid = f"{folder.parent.name}_{folder.name}"
+    brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+    versions = dict(versions or {})
+    result = {"edition": eid, "deliveries": {}, "failures": {}, "versions": versions}
+    for target in targets:
+        lang = TARGETS[target].lang
+        try:
+            with delivery_stage(target):
+                if lang not in versions:
+                    ensure_script(brief, folder, lang=lang)
+                    versions[lang] = snapshot_copy(folder, brief, lang)
+                snapshot = folder / ".editor" / "scripts" / (versions[lang] + ".json")
+                version = worker("render", folder, snapshot, "", program=program, target=target)
+                result["deliveries"][target] = film_result(eid, target, version)
+        except Exception as exc:
+            # Report this destination but continue with the other selected versions.
+            traceback.print_tb(exc.__traceback__)
+            detail = format_error_detail(exc)
+            print(detail, file=sys.stderr, flush=True)
+            result["failures"][target] = detail
+    if result["failures"]:
+        raise DeliveryError(result)
+    return result
+
+
 def execute(root, task):
     from datetime import date
     from types import SimpleNamespace
 
-    from clips import clip_slug, generate_clip_draft, load_clip, render_clip, save_clip
-    from editorial import Brief, save_json
-    from hexnews import run_edition, write_script
-    from local_editor import load_copy, revision, worker
+    from editorial import Brief
+    from hexmedia import ensure_script
+    from hexnews import run_edition
+    from local_editor import worker
     from program_audio import ProgramSettings, load_program
 
     kind = task["kind"]
+    if kind not in STAGES:
+        raise ValueError("此任务类型已停用")
     lang = task.get("lang", "zh")
     if kind in ("daily", "prepare"):
-        folder = run_edition(
-            SimpleNamespace(
-                date=date.fromisoformat(task["day"]),
-                output_dir=root,
-                html=None,
-                topics_only=False,
-                prepare=True,
-                lang=lang,
+        if eid := task.get("edition"):
+            day, key = eid.split("_")
+            folder = root / day / key
+        else:
+            langs = ("zh", "en") if lang == "both" else (lang,)
+            folder = run_edition(
+                SimpleNamespace(date=date.fromisoformat(task["day"]), output_dir=root, html=None, topics_only=False),
+                languages=langs if kind == "prepare" else (),
             )
-        )
-        eid = f"{folder.parent.name}_{folder.name}"
+            eid = f"{folder.parent.name}_{folder.name}"
         if kind == "prepare":
-            return {"edition": eid, "lang": lang}
-        target_lang = "en" if lang == "en" else "zh"
-        script, _ = load_copy(folder, lang=target_lang)
-        version = revision(script, lang=target_lang)
-        snapshot = folder / ".editor" / "scripts" / (version + ".json")
-        save_json(snapshot, script.model_dump(mode="json"))
-        program = ProgramSettings.model_validate(task.get("program", {}))
-        rendered = worker("render", folder, snapshot, "", program=program, lang=target_lang)
-        return {
-            "edition": eid,
-            "lang": target_lang,
-            "film": f"/media/{eid}/film/{rendered}/video.mp4",
-            "version": rendered,
-        }
+            return {"edition": eid, "lang": "en" if lang == "en" else "zh"}
+        program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root)
+        return render_deliveries(folder, daily_targets(task), program, versions=task.get("versions"))
 
     eid = task["edition"]
     day, key = eid.split("_")
     folder = root / day / key
-
+    target_lang = "en" if lang == "en" else "zh"
     if kind == "translate":
         brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        target_lang = "en" if lang == "en" else "zh"
-        write_script(brief, folder, lang=target_lang)
+        ensure_script(brief, folder, lang=target_lang)
         return {"edition": eid, "lang": target_lang}
 
-    if kind in ("clip", "clip_auto"):
-        brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
-        sid = task["story"]
-        target_lang = "en" if lang == "en" else "zh"
-        aspect = task.get("aspect") or "9:16"
-        clip = None if kind == "clip_auto" else load_clip(folder, sid, target_lang)
-        if clip is None:
-            clip = generate_clip_draft(
-                brief,
-                sid,
-                lang=target_lang,
-                aspect=aspect,
-                style_hint=task.get("style_hint", ""),
-            )
-            save_clip(folder, clip)
-        program = (
-            ProgramSettings.model_validate(task["program"])
-            if "program" in task
-            else load_program(root)
-        )
-        ver, _, _ = render_clip(
-            folder, brief, clip, program, audio_cache=root / ".audio"
-        )
-        slug = clip_slug(sid, target_lang)
-        return {
-            "edition": eid,
-            "story": sid,
-            "lang": target_lang,
-            "clip": f"/media/{eid}/clip/{slug}/{ver}/video.mp4",
-            "version": ver,
-        }
-
-    version = task["version"]
-    snapshot = folder / ".editor" / "scripts" / (version + ".json")
-    target_lang = "en" if lang == "en" else "zh"
+    snapshot = folder / ".editor" / "scripts" / (task["version"] + ".json")
+    program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root)
     if kind == "voice":
-        audio = worker(kind, folder, snapshot, task["story"], lang=target_lang)
+        audio = worker(kind, folder, snapshot, task["story"], program=program, lang=target_lang)
         return {
             "edition": eid,
             "lang": target_lang,
@@ -398,20 +422,11 @@ def execute(root, task):
             "story": task["story"],
         }
     if kind == "voice_all":
-        count = worker(kind, folder, snapshot, "", lang=target_lang)
-        return {
-            "edition": eid,
-            "lang": target_lang,
-            "voiced": count,
-        }
-    program = ProgramSettings.model_validate(task.get("program", {}))
-    rendered = worker("render", folder, snapshot, "", program=program, lang=target_lang)
-    return {
-        "edition": eid,
-        "lang": target_lang,
-        "film": f"/media/{eid}/film/{rendered}/video.mp4",
-        "version": rendered,
-    }
+        count = worker(kind, folder, snapshot, "", program=program, lang=target_lang)
+        return {"edition": eid, "lang": target_lang, "voiced": count}
+    target = task.get("target") or full_target(target_lang)
+    version = worker("render", folder, snapshot, "", program=program, target=target)
+    return {"edition": eid, **film_result(eid, target, version)}
 
 
 def drain(root, *, idle_seconds: float = 0.0):
@@ -452,6 +467,8 @@ def drain(root, *, idle_seconds: float = 0.0):
                 try:
                     result = execute(store.root, task)
                     store.finish(tid, result=result)
+                except DeliveryError as exc:
+                    store.finish(tid, error=str(exc), result=exc.result)
                 except Exception as exc:  # noqa: BLE001 - isolate a failed job and keep draining the queue
                     # Print frame locations and the exception class; provider errors can contain credentials.
                     traceback.print_tb(exc.__traceback__)

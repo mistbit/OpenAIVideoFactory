@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f5f5f7" />
+    <meta name="theme-color" content="#f0f4f8" />
     <link rel="icon" href="data:," />
     <title>Video Factory · AI 新闻编辑室</title>
     <link rel="stylesheet" href="/studio.css" />
@@ -20,20 +20,17 @@
           <span class="brand-name">Video Factory</span>
         </a>
         <nav class="segmented-nav" aria-label="工作区">
-          <button class="nav active" id="edit-tab" type="button">编辑台</button>
-          <button class="nav" id="clips-tab" type="button">
-            爆点短视频<span id="clips-count" hidden></span>
-          </button>
+          <button class="nav active" id="film-tab" type="button" aria-current="page">出片台</button>
+          <button class="nav" id="edit-tab" type="button">审稿台</button>
           <button class="nav" id="tasks-tab" type="button">
             任务中心<span id="active-count" hidden></span>
           </button>
-          <button class="nav" id="film-tab" type="button">成片预览</button>
         </nav>
         <div class="top-utilities">
-          <button class="pill-btn" id="program-button" type="button" aria-haspopup="dialog">
+          <button class="pill-btn" id="program-button" type="button" aria-label="节目设置" aria-haspopup="dialog">
             <span data-icon="sliders"></span><span>节目设置</span>
           </button>
-          <button class="pill-btn" id="env-button" type="button" aria-haspopup="dialog">
+          <button class="pill-btn" id="env-button" type="button" aria-label="制作环境" aria-haspopup="dialog">
             <i class="status-dot" aria-hidden="true"></i><span>制作环境</span>
           </button>
         </div>
@@ -44,15 +41,15 @@
       <section class="toolbar" aria-label="期号与操作">
         <div class="toolbar-main">
           <div class="toolbar-title-row">
-            <h1 id="page-title">AI 新闻编辑室</h1>
+            <h1 id="page-title">三平台出片</h1>
             <button id="editions" class="edition-picker" type="button" aria-haspopup="dialog">
               <span data-icon="calendar"></span>
               <span id="date-label">播报工作区</span>
               <span class="picker-caret" data-icon="chevron-down"></span>
             </button>
-            <div class="lang-switch" id="lang-switch" role="radiogroup" aria-label="内容语言">
-              <button type="button" class="lang-pill active" data-lang="zh" aria-checked="true">中文版</button>
-              <button type="button" class="lang-pill" data-lang="en" aria-checked="false">English · YouTube</button>
+            <div class="lang-switch" id="lang-switch" role="group" aria-label="稿件语言" hidden>
+              <button type="button" class="lang-pill active" data-lang="zh" aria-pressed="true">中文稿</button>
+              <button type="button" class="lang-pill" data-lang="en" aria-pressed="false">英文稿</button>
             </div>
           </div>
           <div class="summary" id="summary"></div>
@@ -61,11 +58,8 @@
           <button id="open-logs" class="btn secondary" type="button" hidden>
             <span data-icon="terminal"></span>工作日志
           </button>
-          <button id="export" class="btn secondary" type="button">
-            <span data-icon="clap"></span>合成整期
-          </button>
-          <button id="start-today" class="btn primary" type="button">
-            <span data-icon="play"></span>开始今日流水线
+          <button id="start-today" class="btn primary" type="button" aria-haspopup="dialog">
+            <span data-icon="play"></span>制作成片
           </button>
         </div>
       </section>
@@ -93,12 +87,12 @@
         <article id="task-detail" class="card task-detail" aria-label="任务详情"></article>
       </section>
 
-      <section id="en-missing-panel" class="card empty" hidden aria-label="生成英文版">
+      <section id="script-missing-panel" class="card empty" hidden aria-labelledby="script-missing-title">
         <div class="empty-icon" data-icon="sparkles"></div>
-        <h2>尚未生成本期英文版口播稿</h2>
-        <p>直接复用已抓取的原文证据截图，自动改写为地道美式英文 YouTube 每日科技快讯，并支持 Ryan / Aiden / Serena / Vivian 本地英文配音与字幕对齐。</p>
-        <button class="btn primary" id="generate-en-btn" type="button">
-          <span data-icon="sparkles"></span>一键生成英文版口播稿
+        <h2 id="script-missing-title"></h2>
+        <p id="script-missing-detail"></p>
+        <button class="btn primary" id="generate-script" type="button">
+          <span data-icon="sparkles"></span><span id="generate-script-label">生成稿件</span>
         </button>
       </section>
 
@@ -139,9 +133,6 @@
                 </button>
               </div>
               <button id="toggle-exclude" class="btn subtle compact" type="button">跳过此条</button>
-              <button id="make-clip-btn" class="btn secondary compact" type="button" title="把这一条单独拆成 35-50 秒爆点短视频（抖音/视频号/YouTube Shorts）">
-                <span data-icon="scissors"></span>切爆点短视频
-              </button>
               <span class="v-divider" aria-hidden="true"></span>
               <div class="seg-group" role="group" aria-label="切换选题">
                 <button id="previous" class="icon-btn" type="button" title="上一条 ( [ )" aria-label="上一条选题">
@@ -252,151 +243,60 @@
         </section>
       </div>
 
-      <section id="clips-panel" class="clips-panel" hidden aria-label="单条爆点短视频">
-        <section class="card hot-picks-card">
-          <div class="card-head hot-picks-head">
-            <div class="publish-head-left">
-              <h2><span data-icon="sparkles"></span>AI 爆点选题推荐</h2>
-              <span id="hot-picks-hint" class="meta-pill">从本期日报中挑出最适合做 35–50 秒单条短视频的爆款话题</span>
-            </div>
-            <div class="publish-head-actions">
-              <button id="gen-hot-picks-btn" class="btn primary compact" type="button">
-                <span data-icon="sparkles"></span>分析今日爆点
-              </button>
-            </div>
-          </div>
-          <div id="hot-picks-grid" class="hot-picks-grid"></div>
-        </section>
-
-        <div class="clips-workspace">
-          <aside class="card sidebar clip-sidebar">
-            <div class="side-header">
-              <h2>选择单条选题 <span id="clip-story-count" class="count"></span></h2>
-            </div>
-            <div class="story-list" id="clip-story-list" aria-label="短视频选题列表"></div>
-          </aside>
-
-          <section class="card clip-studio" id="clip-studio" aria-label="单条短视频脚本与合成">
-            <div class="clip-studio-head">
-              <div>
-                <div class="story-meta-left">
-                  <span class="section-tag"><i></i><span id="clip-section"></span></span>
-                  <span id="clip-lang-badge" class="meta-pill">中文 · 抖音 / 视频号 / 小红书</span>
-                </div>
-                <h2 class="clip-source-title" id="clip-source-topic"></h2>
+      <section class="film-section" id="film-panel" aria-label="平台成片">
+        <div id="delivery-targets" class="delivery-targets" role="group" aria-label="选择成片平台"></div>
+        <div class="film-layout" id="delivery-preview">
+          <section class="card film-stage-card" aria-labelledby="film-heading">
+            <div class="card-head">
+              <div class="film-head-left">
+                <h2 id="film-heading">B 站中文横屏</h2>
+                <span class="status-pill" id="film-status"></span>
               </div>
-              <div class="clip-head-controls">
-                <div class="seg-group" id="clip-aspect-group" role="radiogroup" aria-label="短视频画幅">
-                  <button type="button" class="clip-aspect-btn active" data-clip-aspect="9:16">9:16 竖屏</button>
-                  <button type="button" class="clip-aspect-btn" data-clip-aspect="16:9">16:9 横屏</button>
-                </div>
-                <input
-                  id="clip-style-hint"
-                  class="style-hint-input"
-                  type="text"
-                  maxlength="60"
-                  placeholder="风格偏好，如：犀利点评 / 开发者视角"
-                  aria-label="短视频风格偏好"
-                />
-                <button id="clip-draft-btn" class="btn secondary compact" type="button">
-                  <span data-icon="sparkles"></span>AI 生成脚本
-                </button>
-                <button id="clip-save-btn" class="btn secondary compact" type="button" hidden>保存脚本</button>
-                <button id="clip-render-btn" class="btn primary compact" type="button">
-                  <span data-icon="clap"></span>合成短视频
-                </button>
-              </div>
+              <span class="film-format" id="film-format"></span>
             </div>
-
-            <div id="clip-empty" class="publish-empty">
-              点击右上角「AI 生成脚本」，将该条资讯改写为 4 段高完播结构（开场钩子 → 核心事实 → 深度影响 → 互动讨论，约 40 秒），可直接修改后一键合成 9:16 竖屏成片与爆款标题标签。
-            </div>
-
-            <div id="clip-editor-body" hidden>
-              <div class="clip-top-grid">
-                <div class="clip-form-col">
-                  <div class="field-row">
-                    <label for="clip-headline">短视频主标题</label>
-                    <input id="clip-headline" type="text" maxlength="110" autocomplete="off" />
-                  </div>
-                  <div class="field-row">
-                    <label for="clip-takeaways">画面要点卡片（第 3 段展示，每行 1 条，最多 3 条）</label>
-                    <textarea id="clip-takeaways" rows="3" spellcheck="false"></textarea>
-                  </div>
-                  <div class="clip-beats-head">
-                    <strong>分镜口播脚本（4 段结构）</strong>
-                    <span id="clip-est-duration" class="char-pill"></span>
-                  </div>
-                  <div id="clip-beats-list" class="clip-beats-list"></div>
-                </div>
-
-                <div class="clip-preview-col">
-                  <div class="clip-video-card">
-                    <div class="card-head">
-                      <strong>成片预览</strong>
-                      <span id="clip-film-status" class="status-pill">尚未合成</span>
-                    </div>
-                    <div class="clip-video-stage" id="clip-video-stage">
-                      <video id="clip-video" controls preload="metadata" playsinline hidden></video>
-                      <p id="clip-video-placeholder" class="no-results">点击「合成短视频」生成成片后在此预览</p>
-                    </div>
-                    <div class="clip-download-row" id="clip-download-row" hidden>
-                      <a id="clip-download-srt" class="btn secondary compact" download="AI爆点.srt">下载字幕</a>
-                      <a id="clip-download-mp4" class="btn primary compact" download="AI爆点.mp4">
-                        <span data-icon="download"></span>下载 MP4
-                      </a>
-                    </div>
-                  </div>
-
-                  <div class="clip-publish-card" id="clip-publish-box" hidden>
-                    <div class="card-head">
-                      <strong>短视频发布文案</strong>
-                      <button id="clip-copy-all" class="link-btn compact-link" type="button">一键复制全部</button>
-                    </div>
-                    <div id="clip-title-list" class="clip-title-list"></div>
-                    <textarea id="clip-desc-input" class="publish-desc-input" rows="4" spellcheck="false" aria-label="短视频简介"></textarea>
-                    <div id="clip-tags-box" class="tag-chips"></div>
-                  </div>
-                </div>
+            <div class="video-stage" id="video-stage">
+              <video id="film" controls preload="metadata" playsinline hidden></video>
+              <div class="stage-empty" id="stage-empty">
+                <span class="film-silhouette" aria-hidden="true"></span>
+                <strong id="stage-empty-title">成片将在这里预览</strong>
               </div>
             </div>
           </section>
-        </div>
-      </section>
-
-      <section class="film-section" id="film-panel" hidden>
-        <div class="film-layout">
-          <div class="card film-stage-card">
-            <div class="card-head">
-              <div class="film-head-left">
-                <h2>整期成片</h2>
-                <span class="status-pill" id="film-status"></span>
-              </div>
+          <aside class="card release-card" aria-label="出片信息与操作">
+            <div class="release-top">
+              <h3 id="release-heading">出片信息</h3>
+              <p id="target-info"></p>
               <div class="film-head-actions">
-                <a id="download-srt" class="btn secondary compact" download="AI新闻.srt" hidden>下载字幕</a>
-                <a id="download" class="btn primary compact" download="AI新闻.mp4">
-                  <span data-icon="download"></span>下载 MP4
-                </a>
+                <a id="download" class="btn primary compact" download hidden><span data-icon="download"></span>下载 MP4</a>
+                <a id="download-srt" aria-label="下载字幕" class="btn secondary compact" download hidden>字幕</a>
+                <a id="download-cover" aria-label="下载封面" class="btn secondary compact" download hidden>封面</a>
+                <button id="render-target" class="btn secondary compact" type="button">制作此版</button>
               </div>
             </div>
-            <div class="video-stage">
-              <video id="film" controls preload="metadata" playsinline></video>
+            <div class="release-chapters" id="release-chapters" hidden>
+              <div class="card-head">
+                <h3>章节</h3>
+                <span id="chapter-count" class="film-format"></span>
+              </div>
+              <div id="chapters" class="chapters-list"></div>
             </div>
-          </div>
-          <aside class="card chapters-card">
-            <div class="card-head">
-              <h3>章节目录</h3>
-              <span id="chapter-count" class="meta-pill"></span>
-            </div>
-            <div id="chapters" class="chapters-list"></div>
           </aside>
         </div>
 
-        <section class="card publish-card" aria-label="发布标题与简介">
+        <section id="douyin-publish" class="card publish-card" aria-label="抖音发布文案" hidden>
+          <div class="card-head publish-head">
+            <h2>抖音发布文案</h2>
+            <button id="copy-douyin" class="btn secondary compact" type="button"><span data-icon="copy"></span>复制文案</button>
+          </div>
+          <p class="field-hint">根据此成片实际播报的新闻生成，可在发布前修改。</p>
+          <textarea id="douyin-copy" class="publish-desc-input" aria-label="抖音发布文案" spellcheck="false" rows="4"></textarea>
+        </section>
+
+        <section class="card publish-card" id="publish-card" aria-label="发布标题与简介" hidden>
           <div class="card-head publish-head">
             <div class="publish-head-left">
-              <h2><span data-icon="sparkles"></span>爆款发布标题与简介</h2>
-              <span id="publish-hint" class="meta-pill">一键生成 5 个标题 + 双版本简介</span>
+              <h2><span data-icon="sparkles"></span>发布标题与简介</h2>
+              <span id="publish-hint" class="meta-pill">为此平台准备标题、简介与标签</span>
             </div>
             <div class="publish-head-actions">
               <input
@@ -416,7 +316,7 @@
             </div>
           </div>
           <div id="titles-empty" class="publish-empty">
-            点击右上角「生成标题与简介」，基于本期全部有效选题一键生成 5 个不同风格的高点击率标题、详细/精简双版本简介与话题标签。
+            基于本期有效选题生成标题候选、简介与话题标签。选择标题后，可复制含章节的发布文案。
           </div>
           <div id="titles-content" hidden>
             <div id="title-options" class="title-options"></div>
@@ -426,8 +326,8 @@
                   <div class="desc-head-left">
                     <strong>视频简介</strong>
                     <div class="desc-tabs" role="tablist" aria-label="简介版本">
-                      <button type="button" class="desc-tab active" data-desc-tab="long">详细版 · B站/YouTube</button>
-                      <button type="button" class="desc-tab" data-desc-tab="short">精简版 · 短视频/小红书</button>
+                      <button type="button" class="desc-tab active" data-desc-tab="long">详细版</button>
+                      <button type="button" class="desc-tab" data-desc-tab="short">精简版</button>
                     </div>
                   </div>
                   <div class="desc-head-actions">
@@ -457,11 +357,42 @@
 
       <section class="card empty" id="empty" hidden>
         <div class="empty-icon" data-icon="clap"></div>
-        <h2>创建第一期节目</h2>
-        <p>点击「开始今日流水线」可直接制作今天的节目，或选择指定日期先审稿再合成。</p>
-        <button class="btn primary" id="empty-start" type="button">选择日期载入</button>
+        <h2>载入一期日报</h2>
+        <p>准备口播稿和来源截图，再调整标题、口播或播报顺序。</p>
+        <button class="btn primary" id="empty-start" type="button">选择期号</button>
       </section>
     </main>
+
+    <dialog id="delivery-dialog" class="modal modal-sm" aria-labelledby="delivery-title">
+      <div class="dialog-top">
+        <div>
+          <h2 id="delivery-title">制作成片</h2>
+          <p class="dialog-sub">选择日期和要制作的平台。不会自动上传。</p>
+        </div>
+        <button class="close-btn" type="button" data-close aria-label="关闭"><span data-icon="close"></span></button>
+      </div>
+      <form id="delivery-form" class="modal-form">
+        <div class="dialog-body">
+          <div class="field-row">
+            <label for="delivery-day">日报日期（北京时间）</label>
+            <input id="delivery-day" type="date" required />
+          </div>
+          <p class="field-hint" id="delivery-input-hint"></p>
+          <fieldset class="delivery-options">
+            <legend>出片平台</legend>
+            <div id="delivery-options"></div>
+          </fieldset>
+          <p id="delivery-error" class="form-error" role="alert" hidden></p>
+        </div>
+        <div class="dialog-footer">
+          <small>成片通过校验后才可下载</small>
+          <div class="dialog-footer-actions">
+            <button class="btn secondary compact" type="button" data-close>取消</button>
+            <button id="delivery-submit" class="btn primary compact" type="submit">开始制作</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
 
     <!-- 选择期号 -->
     <dialog id="edition-dialog" class="modal modal-sm">
@@ -488,7 +419,7 @@
       <div class="dialog-top">
         <div>
           <h2 id="program-title">节目设置</h2>
-          <p class="dialog-sub">开场和收尾使用主播 Serena 的声音，留空则跳过对应片段。</p>
+          <p class="dialog-sub">B 站与 YouTube 可定制开场和收尾；抖音版直接进入正文。</p>
         </div>
         <button class="close-btn" type="button" data-close aria-label="关闭">
           <span data-icon="close"></span>
@@ -527,7 +458,7 @@
               <label class="switch-row">
                 <span class="switch-copy">
                   <strong>动态今日看点开场</strong>
-                  <small>自动提取本期前两条头条生成开场 Hook（优先于固定开场白）</small>
+                  <small>用本期排在前面的新闻生成整期节目导语</small>
                 </span>
                 <input id="program-dynamic-opening" class="switch-input" type="checkbox" role="switch" />
               </label>
@@ -544,20 +475,7 @@
           </div>
 
           <div class="settings-group">
-            <label class="group-label-title">成片画幅与语速</label>
-            <input type="hidden" id="program-aspect" value="16:9" />
-            <div class="aspect-cards" role="radiogroup" aria-label="成片画幅">
-              <button type="button" class="aspect-card active" data-aspect="16:9" aria-checked="true">
-                <span class="aspect-preview landscape" aria-hidden="true"></span>
-                <strong>16:9 横屏</strong>
-                <small>1920 × 1080 · 桌面与长视频</small>
-              </button>
-              <button type="button" class="aspect-card" data-aspect="9:16" aria-checked="false">
-                <span class="aspect-preview portrait" aria-hidden="true"></span>
-                <strong>9:16 竖屏</strong>
-                <small>1080 × 1920 · 视频号与短视频</small>
-              </button>
-            </div>
+            <p class="field-hint">画幅由平台固定：B 站和 YouTube 为横屏，抖音为竖屏。</p>
             <div class="speed-row">
               <span class="speed-label">播报语速</span>
               <input type="hidden" id="program-speed" value="1" />
@@ -604,7 +522,7 @@
           </div>
         </div>
         <div class="dialog-footer">
-          <small>保存后对新提交的整期任务生效</small>
+          <small>保存后对新提交的任务生效</small>
           <div class="dialog-footer-actions">
             <button class="btn secondary compact" type="button" data-close>取消</button>
             <button class="btn primary compact" type="submit">保存设置</button>

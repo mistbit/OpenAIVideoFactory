@@ -14,6 +14,10 @@ SECOND = "#525b6b"
 HAIR = "#dce1ea"
 COLORS = ("#4056cd", "#007b71", "#583bc2", "#a24225", "#3756be")
 PW, PH = 1080, 1920
+# Keep primary content clear of the right action rail and bottom overlays on phones.
+PORTRAIT_LEFT, PORTRAIT_RIGHT = 68, 924
+PORTRAIT_CAPTION_Y = 1310
+PORTRAIT_CAPTION_H = 260
 CROSSFADE_SECS = 0.28
 
 _SECTION_EN = {
@@ -123,24 +127,6 @@ def extract_metric_callout(text: str, lang: str = "zh") -> str:
             if 2 <= len(cand) <= 16:
                 return cand
     return ""
-
-
-def _draw_left_pill(d, left_x: int, top_y: int, text: str, color: str, size: int = 24, lang: str = "zh") -> int:
-    if not text:
-        return left_x
-    eff = "zh" if (lang == "en" and has_cjk(text)) else lang
-    face = font(size, True, eff)
-    tw = math.ceil(d.textlength(text, font=face))
-    pad_x = 18
-    h = size + 18
-    x1 = left_x + tw + pad_x * 2
-    d.rounded_rectangle(
-        (left_x, top_y, x1, top_y + h),
-        radius=h // 2,
-        fill=color,
-    )
-    d.text((left_x + pad_x, top_y + h // 2), text, font=face, fill="white", anchor="lm")
-    return x1
 
 
 def _soft_tint(hex_color: str, amount: float = 0.09) -> tuple[int, int, int]:
@@ -348,7 +334,7 @@ def english_brief_plate(
     plate_h: int = 620,
 ) -> Image.Image:
     """Clean English source summary card used in EN mode when raw screenshot is Chinese."""
-    pw, ph = (956, plate_h) if portrait else (1470, 450)
+    pw, ph = (PORTRAIT_RIGHT - PORTRAIT_LEFT, plate_h) if portrait else (1470, 450)
     radius = 26 if portrait else 22
     plate = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
     g = ImageDraw.Draw(plate)
@@ -372,30 +358,6 @@ def english_brief_plate(
     else:
         paragraph(g, text_x, 120, clean_body, text_w, 240, 40, INK, False, lang="en")
         label(g, (text_x, 386), f"Cited source: {host}", 24, SECOND, lang="en")
-    return plate
-
-
-def takeaways_plate(items: list[str], header: str, host: str, color: str, lang: str = "zh") -> Image.Image:
-    """Clean 16:9 Apple-style numbered takeaways card for short-clip impact/CTA beats."""
-    plate = Image.new("RGBA", (1470, 450), (0, 0, 0, 0))
-    g = ImageDraw.Draw(plate)
-    g.rounded_rectangle((2, 2, 1467, 447), 22, fill="white", outline=HAIR, width=3)
-    label(g, (42, 28), header, 31, color, True, lang=lang)
-    label(g, (1423, 30), host, 26, SECOND, anchor="rt", lang=lang)
-    g.line((36, 79, 1434, 79), fill=HAIR, width=2)
-    rows = [item.strip() for item in (items or []) if item and item.strip()][:3]
-    if not rows:
-        return plate
-    band = 330 // len(rows)
-    for j, item in enumerate(rows):
-        y = 104 + j * band
-        cy = y + band // 2 - 6
-        g.rounded_rectangle((46, cy - 24, 108, cy + 24), 14, fill=_soft_tint(color, 0.12))
-        display(g, (77, cy - 17), f"{j + 1:02d}", 30, color, anchor="mt")
-        text_val = item if lang == "en" else spaced_text(item)
-        paragraph(g, 134, cy - 22, text_val, 1280, max(64, band - 16), 36, INK, True, lang=lang)
-        if j + 1 < len(rows):
-            g.line((46, y + band - 8, 1424, y + band - 8), fill=HAIR, width=2)
     return plate
 
 
@@ -495,35 +457,24 @@ class DigestShot:
         count,
         *,
         lang: str = "zh",
-        clip_mode: bool = False,
         sections_override: list[str] | None = None,
     ):
         self.brief, self.source, self.beat = brief, source, beat
         self.index, self.current, self.count = index, current, count
         self.lang = lang
-        self.clip_mode = clip_mode
         self.secs = max(0.1, len(samples) / rate)
-        self.color = COLORS[(current if clip_mode else index) % len(COLORS)]
+        self.color = COLORS[index % len(COLORS)]
         self.voice_energy = _voice_energy_curve(samples, rate, fps=25)
         self.kind = beat.graphic
         if self.kind not in {"globe", "agenda", "evidence", "recap", "layers", "selector", "sound", "gauge"}:
             self.kind = "evidence" if source.evidence_image else "agenda"
-        if self.kind == "recap" and clip_mode:
-            self.kind = "evidence"
-            use_takeaways = True
-        else:
-            use_takeaways = bool(clip_mode and not source.evidence_image)
         self.base = haze(self.color).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
         # Keep the top-left icon background clean for live voice-reactive equalizer bars.
         self._icon_box = (102, 58, 144, 110)
         self._icon_bg = np.array(self.base.crop(self._icon_box), dtype=np.uint8)
-        brand = (
-            ("AI Short" if is_en else "AI 爆点")
-            if clip_mode
-            else ("AI Daily" if is_en else "AI 快讯")
-        )
+        brand = "AI Daily" if is_en else "AI 快讯"
         label(d, (158, 63), brand, 40, INK, True, lang=lang)
         display(d, (383, 73), str(brief.date).replace("-", "."), 31, SECOND)
         story_section = (
@@ -539,51 +490,47 @@ class DigestShot:
             if is_en
             else source.source
         )
-        if clip_mode:
-            display(d, (595, 73), f"{current + 1:02}  /  {count:02}", 30, SECOND)
-            label(d, (1810, 74), story_section if is_en else spaced_text(story_section), 28, self.color, True, anchor="rt", lang=lang)
-        else:
-            sections = (
-                list(dict.fromkeys(sections_override))
-                if sections_override
-                else list(dict.fromkeys(localize_section(s.section, lang) for s in brief.stories))
+        sections = (
+            list(dict.fromkeys(sections_override))
+            if sections_override
+            else list(dict.fromkeys(localize_section(s.section, lang) for s in brief.stories))
+        )
+        if brief.digest_url:
+            display(d, (595, 73), f"{index + 1:02}  /  {len(brief.stories):02}", 30, SECOND)
+        # Fit all unique sections cleanly in the top-right masthead (shorten only if needed).
+        max_nav_w = 1010 if brief.digest_url else 1180
+        nav_sz = 25 if is_en and len(sections) >= 4 else (27 if len(sections) >= 4 else 30)
+        nav_gap = 28 if is_en and len(sections) >= 4 else (34 if len(sections) >= 4 else 52)
+        short_map = {
+            "产品与功能更新": "产品更新",
+            "行业展望与社会影响": "行业展望",
+            "开源TOP项目": "开源项目",
+            "Product Updates": "Products",
+            "Industry & Policy": "Industry",
+            "AI Research": "Research",
+        }
+        labels = list(sections)
+        total_w = sum(math.ceil(d.textlength(n, font=font(nav_sz, True, lang))) for n in labels) + nav_gap * max(0, len(labels) - 1)
+        if total_w > max_nav_w:
+            labels = [short_map.get(n, n[:10] if is_en else n[:6]) for n in sections]
+        x = 1810
+        for raw_name, disp_name in reversed(list(zip(sections, labels, strict=True))):
+            active = raw_name == story_section and self.kind != "agenda"
+            shown = disp_name if is_en else spaced_text(disp_name)
+            label(
+                d,
+                (x, 74),
+                shown,
+                nav_sz,
+                self.color if active else SECOND,
+                active,
+                anchor="rt",
+                lang=lang,
             )
-            if brief.digest_url:
-                display(d, (595, 73), f"{index + 1:02}  /  {len(brief.stories):02}", 30, SECOND)
-            # Fit all unique sections cleanly in the top-right masthead (shorten only if needed).
-            max_nav_w = 1010 if brief.digest_url else 1180
-            nav_sz = 25 if is_en and len(sections) >= 4 else (27 if len(sections) >= 4 else 30)
-            nav_gap = 28 if is_en and len(sections) >= 4 else (34 if len(sections) >= 4 else 52)
-            short_map = {
-                "产品与功能更新": "产品更新",
-                "行业展望与社会影响": "行业展望",
-                "开源TOP项目": "开源项目",
-                "Product Updates": "Products",
-                "Industry & Policy": "Industry",
-                "AI Research": "Research",
-            }
-            labels = list(sections)
-            total_w = sum(math.ceil(d.textlength(n, font=font(nav_sz, True, lang))) for n in labels) + nav_gap * max(0, len(labels) - 1)
-            if total_w > max_nav_w:
-                labels = [short_map.get(n, n[:10] if is_en else n[:6]) for n in sections]
-            x = 1810
-            for raw_name, disp_name in reversed(list(zip(sections, labels, strict=True))):
-                active = raw_name == story_section and self.kind != "agenda"
-                shown = disp_name if is_en else spaced_text(disp_name)
-                label(
-                    d,
-                    (x, 74),
-                    shown,
-                    nav_sz,
-                    self.color if active else SECOND,
-                    active,
-                    anchor="rt",
-                    lang=lang,
-                )
-                width = math.ceil(d.textlength(shown, font=font(nav_sz, active, lang)))
-                if active:
-                    d.rounded_rectangle((x - width, 117, x, 122), 3, fill=self.color)
-                x -= width + nav_gap
+            width = math.ceil(d.textlength(shown, font=font(nav_sz, active, lang)))
+            if active:
+                d.rounded_rectangle((x - width, 117, x, 122), 3, fill=self.color)
+            x -= width + nav_gap
         d.line((105, 143, 1815, 143), fill=HAIR, width=2)
         d.line((105, 885, 1815, 885), fill=HAIR, width=2)
         if self.kind not in ("agenda", "evidence"):
@@ -593,18 +540,8 @@ class DigestShot:
                 label(d, (110, 707), beat.note if is_en else spaced_text(beat.note), 36, SECOND, lang=lang)
         if self.kind == "evidence":
             host = (source.evidence_page or source.url).host
-            if use_takeaways:
-                card_items = beat.examples or story.highlights
-                card_head = (
-                    beat.reveal or ("KEY TAKEAWAYS" if is_en else "核心要点")
-                )
-                self.plate = takeaways_plate(card_items, card_head, host, self.color, lang=lang)
-            elif is_en and _is_cjk_heavy_evidence(source):
-                brief_body = (
-                    story.narration[min(current, len(story.narration) - 1)]
-                    if clip_mode and story.narration
-                    else (story.narration[0] if story.narration else story.headline)
-                )
+            if is_en and _is_cjk_heavy_evidence(source):
+                brief_body = story.narration[0] if story.narration else story.headline
                 self.plate = english_brief_plate(
                     beat.supertitle or story.headline,
                     brief_body,
@@ -634,9 +571,7 @@ class DigestShot:
                 dtype=np.uint8,
             )
             if (
-                not use_takeaways
-                and not clip_mode
-                and not is_en
+                not is_en
                 and source.supporting_image
                 and source.related_urls
             ):
@@ -647,13 +582,10 @@ class DigestShot:
                     self.color,
                     lang=lang,
                 )
-            meta_x = 110
-            if clip_mode and beat.reveal:
-                meta_x = _draw_left_pill(d, 110, 193, beat.reveal, self.color, size=24, lang=lang) + 18
             kicker = f"{story_section}   /   {story_source}"
             label(
                 d,
-                (meta_x, 201),
+                (110, 201),
                 kicker if is_en else spaced_text(kicker),
                 30 if is_en else 32,
                 self.color,
@@ -860,30 +792,32 @@ def portrait_subtitle(text, lang="zh"):
     """Render crisp bottom subtitles for 1080x1920 vertical video."""
     from artwork import wrap
 
-    layer = Image.new("RGBA", (PW, 260), (0, 0, 0, 0))
+    layer = Image.new("RGBA", (PW, PORTRAIT_CAPTION_H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     clean = text.strip() if lang == "en" else spaced_text(text)
     eff = "zh" if (lang == "en" and has_cjk(clean)) else lang
     face = font(44 if eff == "en" else 46, True, eff)
-    rows = wrap(d, clean, face, 930)
+    width = PORTRAIT_RIGHT - PORTRAIT_LEFT - 32
+    rows = wrap(d, clean, face, width)
     if len(rows) > 3:
         face = font(37 if eff == "en" else 39, True, eff)
-        rows = wrap(d, clean, face, 940)
+        rows = wrap(d, clean, face, width)
     pitch = round(face.size * 1.38)
-    start_y = max(14, (260 - len(rows) * pitch) // 2)
+    start_y = max(14, (PORTRAIT_CAPTION_H - len(rows) * pitch) // 2)
     for j, row in enumerate(rows[:4]):
-        d.text((PW / 2, start_y + j * pitch), row, font=face, fill=INK, anchor="mt")
+        d.text(((PORTRAIT_LEFT + PORTRAIT_RIGHT) / 2, start_y + j * pitch), row, font=face, fill=INK, anchor="mt")
     return layer
 
 
 def portrait_evidence_plate(path, publisher, host, color, lang="zh", plate_h: int = 650):
-    plate = Image.new("RGBA", (956, plate_h), (0, 0, 0, 0))
+    width = PORTRAIT_RIGHT - PORTRAIT_LEFT
+    plate = Image.new("RGBA", (width, plate_h), (0, 0, 0, 0))
     g = ImageDraw.Draw(plate)
-    g.rounded_rectangle((2, 2, 953, plate_h - 3), 26, fill="white", outline=HAIR, width=3)
+    g.rounded_rectangle((2, 2, width - 3, plate_h - 3), 26, fill="white", outline=HAIR, width=3)
     disp_pub = localize_credit(publisher, host, lang)
-    label(g, (36, 28), disp_pub, 28 if lang == "en" else 30, color, True, lang=lang)
-    label(g, (920, 30), host[:28], 25, SECOND, anchor="rt", lang=lang)
-    g.line((30, 80, 926, 80), fill=HAIR, width=2)
+    label(g, (36, 28), disp_pub[:16], 28 if lang == "en" else 30, color, True, lang=lang)
+    label(g, (width - 36, 30), host[:28], 25, SECOND, anchor="rt", lang=lang)
+    g.line((30, 80, width - 30, 80), fill=HAIR, width=2)
     cropped_top = False
     cropped_bottom = False
     img_h = plate_h - 135
@@ -903,33 +837,9 @@ def portrait_evidence_plate(path, publisher, host, color, lang="zh", plate_h: in
                     edge = min(last, first + height)
                     cropped_bottom = edge < last - 6
                     excerpt = excerpt.crop((0, max(0, first - 3), excerpt.width, edge))
-        detail = ImageOps.contain(excerpt, (886, img_h), Image.Resampling.LANCZOS)
+        detail = ImageOps.contain(excerpt, (width - 70, img_h), Image.Resampling.LANCZOS)
         detail = _apply_edge_fade(detail, top=cropped_top, bottom=cropped_bottom, fade_px=36)
-    plate.paste(detail, ((956 - detail.width) // 2, 102 + (img_h - detail.height) // 2))
-    return plate
-
-
-def portrait_takeaways_plate(items: list[str], header: str, host: str, color: str, lang: str = "zh", plate_h: int = 620) -> Image.Image:
-    """Clean 9:16 Apple-style numbered takeaways card for short-video clips."""
-    plate = Image.new("RGBA", (956, plate_h), (0, 0, 0, 0))
-    g = ImageDraw.Draw(plate)
-    g.rounded_rectangle((2, 2, 953, plate_h - 3), 26, fill="white", outline=HAIR, width=3)
-    label(g, (36, 28), header, 28 if lang == "en" else 30, color, True, lang=lang)
-    label(g, (920, 30), host[:28], 24, SECOND, anchor="rt", lang=lang)
-    g.line((30, 80, 926, 80), fill=HAIR, width=2)
-    rows = [item.strip() for item in (items or []) if item and item.strip()][:3]
-    if not rows:
-        return plate
-    band = (plate_h - 104) // len(rows)
-    for j, item in enumerate(rows):
-        y = 96 + j * band
-        cy = y + band // 2 - 4
-        g.rounded_rectangle((36, cy - 26, 98, cy + 26), 16, fill=_soft_tint(color, 0.12))
-        display(g, (67, cy - 18), f"{j + 1:02d}", 30, color, anchor="mt")
-        text_val = item if lang == "en" else spaced_text(item)
-        paragraph(g, 122, cy - 24, text_val, 790, max(84, band - 20), 37 if lang == "en" else 38, INK, True, lang=lang)
-        if j + 1 < len(rows):
-            g.line((36, y + band - 4, 920, y + band - 4), fill=HAIR, width=2)
+    plate.paste(detail, ((width - detail.width) // 2, 102 + (img_h - detail.height) // 2))
     return plate
 
 
@@ -1030,40 +940,26 @@ class PortraitDigestShot:
         count,
         *,
         lang: str = "zh",
-        clip_mode: bool = False,
         sections_override: list[str] | None = None,
     ):
         self.brief, self.source, self.beat = brief, source, beat
         self.index, self.current, self.count = index, current, count
         self.lang = lang
-        self.clip_mode = clip_mode
         self.secs = max(0.1, len(samples) / rate)
-        self.color = COLORS[(current if clip_mode else index) % len(COLORS)]
+        self.color = COLORS[index % len(COLORS)]
         self.voice_energy = _voice_energy_curve(samples, rate, fps=25)
         self.base = haze(self.color, (PW, PH)).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
-        # Short-clip mode lifts divider & captions above Douyin / YouTube Shorts bottom UI overlay.
-        self._divider_y = 1336 if clip_mode else 1520
-        self._caption_y = 1364 if clip_mode else 1548
-        self._plate_y = 636 if clip_mode else 692
-        self._plate_h = 620 if clip_mode else 650
-
+        self._divider_y = 1278
+        self._plate_y = 616
+        self._plate_h = 600
         self._icon_box = (68, 102, 112, 154)
         self._icon_bg = np.array(self.base.crop(self._icon_box), dtype=np.uint8)
-        brand = (
-            ("AI Short" if is_en else "AI 爆点")
-            if clip_mode
-            else ("AI Daily" if is_en else "AI 快讯")
-        )
-        label(d, (124, 108), brand, 40, INK, True, lang=lang)
-        counter_str = (
-            f"{current + 1:02}  /  {count:02}"
-            if clip_mode
-            else f"{index + 1:02}  /  {len(brief.stories):02}"
-        )
-        display(d, (PW - 72, 114), counter_str, 34, SECOND, anchor="rt")
-        d.line((72, 184, PW - 72, 184), fill=HAIR, width=2)
+        label(d, (124, 108), "AI Daily" if is_en else "AI 快讯", 40, INK, True, lang=lang)
+        counter = f"{index + 1:02}  /  {len(brief.stories):02}"
+        display(d, (PORTRAIT_RIGHT, 114), counter, 34, SECOND, anchor="rt")
+        d.line((PORTRAIT_LEFT, 184, PORTRAIT_RIGHT, 184), fill=HAIR, width=2)
 
         story_section = (
             (getattr(story, "section", "") or localize_section(source.section, lang))
@@ -1078,56 +974,33 @@ class PortraitDigestShot:
             if is_en
             else source.source
         )
-        meta_x = 72
-        if clip_mode and beat.reveal:
-            meta_x = _draw_left_pill(d, 72, 224, beat.reveal, self.color, size=24, lang=lang) + 16
-            kicker = story_section
-        else:
-            kicker = f"{story_section}   /   {story_source}"
-        label(
-            d,
-            (meta_x, 232),
-            kicker if is_en else spaced_text(kicker),
-            28 if is_en else 30,
-            self.color,
-            True,
-            lang=lang,
-        )
+        kicker = f"{story_section} / {story_source}"
+        paragraph(d, PORTRAIT_LEFT, 224, kicker, PORTRAIT_RIGHT - PORTRAIT_LEFT - 250,
+                  64, 28, self.color, True, lang=lang)
         narr_src = beat.spoken or (story.narration[0] if story.narration else "")
         metric = (beat.display_value or "").strip() or extract_metric_callout(narr_src, lang=lang)
         if metric:
-            _draw_metric_pill(d, PW - 72, 224, metric, self.color, size=24, lang=lang)
+            _draw_metric_pill(d, PORTRAIT_RIGHT, 224, metric, self.color, size=24, lang=lang)
         headline_text = beat.supertitle or story.headline
         paragraph(
             d,
-            72,
+            PORTRAIT_LEFT,
             304,
             headline_text if is_en else spaced_text(headline_text),
-            PW - 144,
-            276 if clip_mode else 320,
-            64 if is_en else (68 if clip_mode else 72),
+            PORTRAIT_RIGHT - PORTRAIT_LEFT,
+            276,
+            64 if is_en else 68,
             INK,
             True,
             balance=True,
             lang=lang,
         )
-        d.line((72, self._divider_y, PW - 72, self._divider_y), fill=HAIR, width=2)
+        d.line((PORTRAIT_LEFT, self._divider_y, PORTRAIT_RIGHT, self._divider_y), fill=HAIR, width=2)
         self.plate = None
         self.supporting = None
         host = (source.evidence_page or source.url).host
-        use_takeaways = bool(clip_mode and (beat.graphic == "recap" or not source.evidence_image))
-        if use_takeaways:
-            card_items = beat.examples or story.highlights
-            card_head = beat.reveal or ("KEY TAKEAWAYS" if is_en else "核心要点")
-            self.plate = portrait_takeaways_plate(
-                card_items, card_head, host, self.color, lang=lang, plate_h=self._plate_h
-            )
-        elif is_en and _is_cjk_heavy_evidence(source):
-            brief_body = (
-                story.narration[min(current, len(story.narration) - 1)]
-                if clip_mode and story.narration
-                else (story.narration[0] if story.narration else story.headline)
-            )
+        if is_en and _is_cjk_heavy_evidence(source):
+            brief_body = story.narration[0] if story.narration else story.headline
             self.plate = english_brief_plate(
                 beat.supertitle or story.headline,
                 brief_body,
@@ -1147,9 +1020,7 @@ class PortraitDigestShot:
                 plate_h=self._plate_h,
             )
         if (
-            not use_takeaways
-            and not clip_mode
-            and not is_en
+            not is_en
             and source.supporting_image
             and source.related_urls
         ):
@@ -1176,10 +1047,10 @@ class PortraitDigestShot:
     def _settled_page(self, secondary: bool) -> Image.Image:
         if secondary not in self.settled:
             page = self.base.copy()
-            sh = shadow(1006, self._plate_h + 44)
-            page.paste(sh, (37, self._plate_y - 7), sh)
+            sh = shadow(PORTRAIT_RIGHT - PORTRAIT_LEFT + 50, self._plate_h + 44)
+            page.paste(sh, (PORTRAIT_LEFT - 25, self._plate_y - 7), sh)
             plate = self.supporting if secondary else self.plate
-            page.paste(plate, (62, self._plate_y), plate)
+            page.paste(plate, (PORTRAIT_LEFT, self._plate_y), plate)
             self.settled[secondary] = page
         return self.settled[secondary]
 
@@ -1200,16 +1071,16 @@ class PortraitDigestShot:
                     page = self._settled_page(secondary).copy()
                     d = ImageDraw.Draw(page)
                 else:
-                    sh = shadow(1006, self._plate_h + 44)
-                    page.paste(sh, (37, self._plate_y - 7 + dy), sh)
+                    sh = shadow(PORTRAIT_RIGHT - PORTRAIT_LEFT + 50, self._plate_h + 44)
+                    page.paste(sh, (PORTRAIT_LEFT - 25, self._plate_y - 7 + dy), sh)
                     plate = self.supporting if secondary else self.plate
-                    page.paste(plate, (62, self._plate_y + dy), plate)
+                    page.paste(plate, (PORTRAIT_LEFT, self._plate_y + dy), plate)
         _draw_live_bars_pil(d, 72, 128, self._energy_at(t), t, self.color)
         if caption:
-            page.paste(caption, (0, self._caption_y), caption)
+            page.paste(caption, (0, PORTRAIT_CAPTION_Y), caption)
         progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
         d.rounded_rectangle(
-            (72, self._divider_y - 2, 72 + round((PW - 144) * progress), self._divider_y + 4),
+            (PORTRAIT_LEFT, self._divider_y - 2, PORTRAIT_LEFT + round((PORTRAIT_RIGHT - PORTRAIT_LEFT) * progress), self._divider_y + 4),
             3,
             fill=self.color,
         )
@@ -1228,7 +1099,7 @@ class PortraitDigestShot:
             if self._fast_key != key:
                 composed = self._settled_page(secondary).copy()
                 if caption:
-                    composed.paste(caption, (0, self._caption_y), caption)
+                    composed.paste(caption, (0, PORTRAIT_CAPTION_Y), caption)
                 self._fast_buf = np.array(composed, dtype=np.uint8)
                 self._fast_key = key
             _paint_live_bars_buf(
@@ -1242,7 +1113,7 @@ class PortraitDigestShot:
                 self._color_rgb,
             )
             progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
-            bar_end = min(PW - 72, 72 + max(1, round((PW - 144) * progress)))
-            self._fast_buf[self._divider_y - 2 : self._divider_y + 5, 72:bar_end] = self._color_rgb
+            bar_end = min(PORTRAIT_RIGHT, PORTRAIT_LEFT + max(1, round((PORTRAIT_RIGHT - PORTRAIT_LEFT) * progress)))
+            self._fast_buf[self._divider_y - 2 : self._divider_y + 5, PORTRAIT_LEFT:bar_end] = self._color_rgb
             return memoryview(self._fast_buf).cast("B")
         return self.frame(t, caption).tobytes()

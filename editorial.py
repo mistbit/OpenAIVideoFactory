@@ -258,7 +258,7 @@ Return strictly valid JSON:
     {"style": "Style Name", "title": "YouTube Video Title", "reason": "Why it hooks viewers (<= 14 words)"}
   ],
   "description_long": "YouTube description (130-240 words): 1 punchy hook line + blank line + 4-5 bullet highlights starting with '• ' covering the biggest stories with real numbers/impact + 1 natural closing CTA asking a specific question for the comments.",
-  "description_short": "Concise YouTube Shorts / X / LinkedIn blurb (35-65 words): punchy hook + 2-3 key stories + quick comment prompt.",
+  "description_short": "Concise YouTube description (35-65 words): summarize 2-3 key stories and their practical impact.",
   "tags": ["AI News", "OpenAI", "..."]
 }
 Rules:
@@ -274,14 +274,14 @@ Rules:
             user_lines.append("Additional style preference: " + style_hint.strip()[:100])
         retry_msg = "Return strictly valid JSON with titles (5 items), description_long, description_short, and tags."
     else:
-        prompt = """你是顶级中文科技视频频道（B站、视频号、YouTube、抖音、小红书）的资深标题与简介策划。
+        prompt = """你为 B 站的中文科技日报撰写准确、易读的发布标题与简介。
 严格返回 JSON 对象：
 {
   "titles": [
     {"style": "风格名", "title": "视频主标题", "reason": "16字内说明抓手"}
   ],
-  "description_long": "适合 B站/YouTube 的详细版简介（180至380字）：1句吸引人的开篇导语 + 换行后用「·」列出本期最重磅的 4-5 条核心看点（每条1句带关键数字/影响）+ 末尾1句自然互动引导（如欢迎评论区讨论）",
-  "description_short": "适合视频号/抖音/小红书的精简版简介（75至135字）：一句话直击最大看点 + 2-3个重点串联 + 一句简短互动提问",
+  "description_long": "适合 B 站的详细版简介（180至380字）：1句吸引人的开篇导语 + 换行后用「·」列出本期最重磅的 4-5 条核心看点（每条1句带关键数字/影响）+ 末尾1句自然互动引导（如欢迎评论区讨论）",
+  "description_short": "适合 B 站的精简版简介（75至135字）：简要串联 2-3 条核心新闻和实际影响",
   "tags": ["AI日报", "OpenAI", "..."]
 }
 要求：

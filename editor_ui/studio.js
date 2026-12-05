@@ -31,8 +31,7 @@ const paths = {
   sparkles:
     '<path d="m12 3 1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8-4.7-1.8 4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  scissors:
-    '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
+
 };
 
 const icon = (name) =>
@@ -52,7 +51,7 @@ let library = [],
   currentLang = "zh",
   selected = 0,
   proofIndex = 0,
-  mode = location.hash.startsWith("#tasks") ? "tasks" : "edit",
+  mode = location.hash.startsWith("#tasks") ? "tasks" : "film",
   tasks = [],
   selectedTask = location.hash.match(/^#tasks\/([0-9a-f]{32})$/)?.[1] || null,
   taskFilter = "all",
@@ -60,12 +59,8 @@ let library = [],
   pending = false,
   peaks = [],
   seconds = 0,
-  clipStoryId = null,
-  clipAspect = "9:16",
-  currentClip = null,
-  currentClipFilm = null,
-  clipDirty = false,
-  hotPicksByLang = {};
+  targets = [],
+  selectedTarget = "bilibili";
 
 let pendingText = {};
 const draftsKey = "videofactory.pending.v1";
@@ -244,6 +239,10 @@ function summary() {
     push(tasks.filter((t) => t.state === "queued").length + " 个排队");
     return;
   }
+  if (mode === "film") {
+    push("同一期日报，一次制作三平台版本");
+    return;
+  }
   if (!edition) return;
   push(currentLang === "en" ? "English · YouTube 版" : "何夕2077 中文版");
   const excludedCount = edition.stories.filter((s) => s.excluded).length;
@@ -253,7 +252,6 @@ function summary() {
       : edition.stories.length + " 条选题",
   );
   push(new Set(edition.stories.map((s) => s.section)).size + " 个栏目");
-  if (edition.clips?.length) push(edition.clips.length + " 条爆点短视频");
   if (edition.film) push("成片 " + format(Math.round(edition.film.seconds)));
 }
 
@@ -337,17 +335,17 @@ function refreshControls() {
   if (conflict) $("disk-copy").textContent = s.text;
 
   const hasScript = Boolean(edition?.has_script !== false);
-  $("start-today").disabled = pending;
+  $("start-today").disabled = pending || !targets.length;
+  $("delivery-submit").disabled = pending || !$("delivery-options").querySelector(":checked");
+  if (mode === "film") paintDeliveryStatus();
   $("save").disabled = !hasScript || !dirty || pending || !canWrite || conflict;
   $("voice").disabled = !hasScript || !s || pending || !canWrite;
   $("voice-all").disabled = !hasScript || !edition || pending;
-  $("export").disabled = !hasScript || !edition || pending;
   $("move-up").disabled = !hasScript || !s || pending || selected === 0;
   $("move-down").disabled =
     !hasScript || !s || pending || !edition || selected >= edition.stories.length - 1;
   $("toggle-exclude").disabled = !hasScript || !s || pending;
   $("toggle-exclude").textContent = s?.excluded ? "恢复播报" : "跳过此条";
-  $("make-clip-btn").disabled = !s || pending;
   $("listen").disabled = !s?.audio || dirty;
   $("seek").disabled = $("listen").disabled;
 
@@ -540,213 +538,230 @@ async function persist(s) {
   }
 }
 
+const profile = (id = selectedTarget) => targets.find((p) => p.id === id);
+const delivery = (id = selectedTarget) => edition?.deliveries?.[id];
+const formatLabel = (p) => p.lang === "en" ? "英文横屏" : p.aspect === "9:16" ? "中文竖屏快讯" : "中文横屏";
+const unsaved = (lang) => edition && Object.keys(pendingText).some((key) => key.startsWith(`${edition.id}/${lang}/`));
+
 function paintLangSwitch() {
   document.querySelectorAll(".lang-pill").forEach((pill) => {
     const active = pill.dataset.lang === currentLang;
     pill.classList.toggle("active", active);
-    pill.setAttribute("aria-checked", String(active));
+    pill.setAttribute("aria-pressed", String(active));
   });
-  $("title-style-hint").placeholder =
-    currentLang === "en"
-      ? "Style hint, e.g. YouTube tech deep-dive"
-      : "风格偏好，如：偏B站硬核";
-  $("clip-style-hint").placeholder =
-    currentLang === "en"
-      ? "Style hint, e.g. punchy developer take"
-      : "风格偏好，如：犀利点评 / 开发者视角";
 }
 
 document.querySelectorAll(".lang-pill").forEach((pill) => {
   pill.onclick = attempt(async () => {
-    const next = pill.dataset.lang;
-    if (next === currentLang) return;
-    currentLang = next;
-    paintLangSwitch();
-    if (edition) {
-      await reload(edition.id, true);
-      if (mode === "clips") await openClipsWorkspace();
-    }
+    if (pending || pill.dataset.lang === currentLang) return;
+    currentLang = pill.dataset.lang;
+    if (edition) await reload(edition.id, true);
   });
 });
 
+let editionRequest = 0;
 async function reload(eid, retain = false) {
+  const request = ++editionRequest;
   const result = await api("edition/" + eid + "?lang=" + currentLang);
-  if (!retain) {
+  if (request !== editionRequest) return;
+  if (!retain || edition?.id !== eid) {
     selected = 0;
     $("search").value = "";
-    hotPicksByLang = {};
-    clipStoryId = null;
   }
   edition = result;
   paintLangSwitch();
   $("count").textContent = edition.stories.length;
-  $("clips-count").textContent = edition.clips?.length || 0;
-  $("clips-count").hidden = !(edition.clips?.length > 0);
-  $("date-label").textContent = dateLabel(edition.date);
-  summary();
-  if (edition.stories.length) {
-    choose(Math.min(selected, edition.stories.length - 1));
-  }
+  if (edition.stories.length) choose(Math.min(selected, edition.stories.length - 1));
   setMode(mode);
-  if (mode === "clips") {
-    await openClipsWorkspace();
-  }
 }
 
-/* ===== Active Chapter Highlight in Film Mode ===== */
 function highlightActiveChapter() {
-  const chapters = edition?.film?.chapters;
+  const chapters = delivery()?.film?.chapters;
   if (!chapters?.length || mode !== "film") return;
-  const t = video.currentTime || 0;
   let activeIdx = 0;
   for (let i = 0; i < chapters.length; i++) {
-    if (t >= chapters[i].start - 0.15) activeIdx = i;
+    if ((video.currentTime || 0) >= chapters[i].start - 0.15) activeIdx = i;
   }
-  const nodes = $("chapters").children;
-  for (let i = 0; i < nodes.length; i++) {
-    nodes[i].classList.toggle("active", i === activeIdx);
-  }
+  Array.from($("chapters").children).forEach((row, i) => row.classList.toggle("active", i === activeIdx));
 }
 video.addEventListener("timeupdate", highlightActiveChapter);
 
-/* ===== Navigation Modes ===== */
+function targetStatus(p) {
+  const item = delivery(p.id);
+  const matches = (task) => {
+    const id = task.edition || task.result?.edition;
+    return (id ? id === edition?.id : task.day === (edition?.date || shanghaiToday())) &&
+      (task.target === p.id || task.targets?.includes(p.id));
+  };
+  const task = tasks.find((t) => live(t) && matches(t)) || tasks.find(matches);
+  const step = task?.steps?.[p.id];
+  if (task && live(task) && !["done", "failed"].includes(step?.state)) {
+    const active = task.state === "running" && (!step || step.state === "running");
+    return { text: active ? "制作中" : "排队中", tone: "working", busy: true };
+  }
+  if (step?.state === "failed" || (!step && task?.state === "failed"))
+    return { text: "最近制作失败", tone: "error" };
+  if (item?.film) return item.film.current && !unsaved(p.lang)
+    ? { text: "可下载", tone: "ready" }
+    : { text: "上次成片", tone: "dirty" };
+  return { text: "待制作", tone: "neutral" };
+}
+
+function buildTargetChoices() {
+  const rail = $("delivery-targets"), options = $("delivery-options");
+  for (const p of targets) {
+    const tile = node("button", "delivery-target");
+    tile.type = "button";
+    tile.dataset.target = p.id;
+    tile.dataset.aspect = p.aspect;
+    tile.setAttribute("aria-controls", "delivery-preview");
+    const frame = node("span", "target-frame");
+    frame.setAttribute("aria-hidden", "true");
+    frame.append(node("span", "film-silhouette"));
+    const text = node("span", "target-text");
+    text.append(node("strong", "", p.label), node("small", "", `${formatLabel(p)} / ${p.aspect}`));
+    tile.append(frame, text, node("span", "target-state"));
+    tile.onclick = () => {
+      if (p.id === selectedTarget) return;
+      selectedTarget = p.id;
+      descMode = "long";
+      $("title-style-hint").value = "";
+      renderFilm();
+    };
+    rail.append(tile);
+
+    const option = node("label", "delivery-option");
+    const box = node("input");
+    box.type = "checkbox";
+    box.name = "target";
+    box.value = p.id;
+    box.checked = true;
+    box.onchange = refreshControls;
+    option.append(box, node("strong", "", p.label), node("span", "", `${formatLabel(p)} / ${p.aspect}`));
+    options.append(option);
+  }
+}
+
+function paintDeliveryStatus() {
+  const p = profile();
+  if (!p) return;
+  for (const tile of $("delivery-targets").children) {
+    const status = targetStatus(profile(tile.dataset.target));
+    tile.setAttribute("aria-pressed", String(tile.dataset.target === selectedTarget));
+    const label = tile.querySelector(".target-state");
+    label.dataset.tone = status.tone;
+    label.textContent = status.text;
+  }
+  const status = targetStatus(p), film = delivery()?.film;
+  $("film-status").className = "status-pill delivery-status " + status.tone;
+  $("film-status").textContent = status.text;
+  $("stage-empty-title").textContent = status.busy ? "正在制作此版本" : "成片将在这里预览";
+  $("render-target").textContent = film ? "重新制作" : "制作此版";
+  $("render-target").disabled = status.busy || pending;
+}
+
+function renderFilm() {
+  const p = profile();
+  if (!p) return;
+  const item = delivery();
+  const film = item?.film;
+  const compact = Boolean(p.story_limit);
+  $("film-heading").textContent = `${p.label} ${formatLabel(p)}`;
+  $("video-stage").dataset.aspect = p.aspect;
+  $("film-format").textContent = p.dimensions.join(" × ");
+  const coverage = compact
+    ? `取中文稿中排在前面的最多 ${p.story_limit} 条未跳过的新闻。不加片头、片尾或栏目过场。`
+    : p.lang === "en"
+      ? "完整英文播报，复用本期来源素材。没有英文稿时，制作会先生成英文稿。"
+      : "完整中文播报，遵循审稿台保存的标题、口播和播报顺序。";
+  $("target-info").textContent = coverage + (item?.story_count ? ` 本次稿件包含 ${item.story_count} 条。` : "");
+  $("release-heading").textContent = film ? `成片 ${format(film.seconds)}` : "出片规则";
+  $("stage-empty").hidden = Boolean(film);
+  $("release-chapters").hidden = !film?.chapters.length;
+  $("chapter-count").textContent = film ? film.chapters.length + " 章" : "";
+  $("chapters").replaceChildren();
+  video.hidden = !film;
+  if (film) {
+    if (video.getAttribute("src") !== film.url) {
+      if (film.cover_url) video.poster = film.cover_url;
+      else video.removeAttribute("poster");
+      video.src = film.url;
+    }
+    for (const c of film.chapters) {
+      const b = button("", async () => {
+        video.currentTime = c.start;
+        highlightActiveChapter();
+        await video.play();
+      });
+      b.className = "chapter";
+      b.append(node("span", "", format(c.start)), document.createTextNode(spaced(c.title)));
+      $("chapters").append(b);
+    }
+    highlightActiveChapter();
+  } else if (video.hasAttribute("src")) {
+    video.removeAttribute("src");
+    video.removeAttribute("poster");
+    video.load();
+  }
+  for (const [id, url] of [["download", film?.url], ["download-srt", film?.srt_url], ["download-cover", film?.cover_url]]) {
+    $(id).hidden = !url;
+    if (url) $(id).href = url;
+    else $(id).removeAttribute("href");
+  }
+  $("douyin-publish").hidden = !(compact && film);
+  if (compact && film && $("douyin-copy").dataset.film !== film.url) {
+    $("douyin-copy").dataset.film = film.url;
+    $("douyin-copy").value = [
+      `${edition.date} AI 快讯`,
+      ...film.chapters.filter((c) => c.kind === "story").map((c, i) => `${i + 1}. ${c.title}`),
+      "#AI快讯 #科技资讯",
+    ].join("\n");
+  }
+  $("publish-card").hidden = !(film && !compact);
+  renderPublishPack();
+  paintDeliveryStatus();
+}
+
 function setMode(next) {
   mode = next;
-  $("page-title").textContent =
-    mode === "tasks"
-      ? "制作任务中心"
-      : mode === "clips"
-        ? "单条爆点短视频"
-        : mode === "film"
-          ? currentLang === "en"
-            ? "英文版整期成片 (YouTube)"
-            : "整期成片预览"
-          : currentLang === "en"
-            ? "AI 新闻编辑室 · English"
-            : "AI 新闻编辑室";
+  document.body.dataset.view = mode;
+  $("page-title").textContent = { tasks: "任务中心", film: "三平台出片", edit: "稿件审阅" }[mode];
   $("editions").hidden = mode === "tasks";
-  $("lang-switch").hidden = mode === "tasks" || !edition;
+  $("lang-switch").hidden = !edition || mode !== "edit";
   $("open-logs").hidden = mode !== "tasks";
-  const hasScript = Boolean(edition?.has_script !== false);
-  $("export").hidden = mode === "tasks" || mode === "clips" || !edition || !hasScript;
-  $("export").innerHTML =
-    icon("clap") + (currentLang === "en" ? "合成英文版" : "合成整期");
-  if (edition && mode !== "tasks") {
-    $("date-label").textContent = dateLabel(edition.date);
-  } else if (!edition) {
-    $("date-label").textContent = "选择日期";
-  }
+  $("date-label").textContent = edition ? dateLabel(edition.date) : "选择期号";
+  history.replaceState(null, "", mode === "tasks" ? "#tasks" + (selectedTask ? "/" + selectedTask : "") : location.pathname);
 
-  history.replaceState(
-    null,
-    "",
-    mode === "tasks"
-      ? "#tasks" + (selectedTask ? "/" + selectedTask : "")
-      : location.pathname,
-  );
-  summary();
-
-  const missingEn = Boolean(edition && !hasScript && (mode === "edit" || mode === "film"));
+  const missing = Boolean(edition && !edition.has_script && mode === "edit");
   $("tasks-panel").hidden = mode !== "tasks";
-  $("clips-panel").hidden = !edition || mode !== "clips";
-  $("en-missing-panel").hidden = !missingEn;
-  $("workspace").hidden = !edition || mode !== "edit" || missingEn;
-  $("film-panel").hidden = !edition || mode !== "film" || missingEn;
-  $("empty").hidden = Boolean(edition) || mode === "tasks";
-
-  $("edit-tab").classList.toggle("active", mode === "edit");
-  $("clips-tab").classList.toggle("active", mode === "clips");
-  $("tasks-tab").classList.toggle("active", mode === "tasks");
-  $("film-tab").classList.toggle("active", mode === "film");
-
+  $("script-missing-panel").hidden = !missing;
+  $("workspace").hidden = !edition || mode !== "edit" || missing;
+  $("film-panel").hidden = mode !== "film";
+  $("empty").hidden = Boolean(edition) || mode !== "edit";
+  if (missing) {
+    const langName = currentLang === "en" ? "英文" : "中文";
+    $("script-missing-title").textContent = `本期还没有${langName}稿`;
+    $("script-missing-detail").textContent = "沿用本期来源与截图，只补写这份稿件。生成后可以先审阅，再制作成片。";
+    $("generate-script-label").textContent = `生成${langName}稿`;
+    $("generate-script").disabled = pending;
+  }
+  for (const tab of ["edit", "film", "tasks"]) {
+    $(tab + "-tab").classList.toggle("active", mode === tab);
+    if (mode === tab) $(tab + "-tab").setAttribute("aria-current", "page");
+    else $(tab + "-tab").removeAttribute("aria-current");
+  }
+  summary();
   paintTasks();
-
-  if (mode === "tasks") {
-    video.pause();
-    audio.pause();
-    $("clip-video").pause();
-    return;
-  }
-  if (mode === "clips") {
-    video.pause();
-    audio.pause();
-    return;
-  }
-  if (mode === "edit") {
-    video.pause();
-    $("clip-video").pause();
-    requestAnimationFrame(drawWave);
-    return;
-  }
-
-  audio.pause();
-  $("clip-video").pause();
-  if (missingEn) return;
-  const film = edition?.film;
-  if (!edition) return;
-  const fStatus = $("film-status");
-  fStatus.className = "status-pill";
-  if (!film) {
-    fStatus.textContent = "本期尚未合成";
-  } else if (film.current && !edition.stories.some(draftFor)) {
-    fStatus.textContent = "当前稿件成片";
-    fStatus.classList.add("ready");
-  } else {
-    fStatus.textContent = "上次合成版本";
-    fStatus.classList.add("dirty");
-  }
-
-  video.hidden = !film;
-  $("download").hidden = !film;
-  $("download-srt").hidden = !film;
-  $("chapters").replaceChildren();
-  $("chapter-count").textContent = film ? film.chapters.length + " 章" : "";
-
-  if (!film) {
-    video.removeAttribute("src");
-    video.load();
-    $("chapters").append(node("p", "no-results", "点击上方「合成整期」后可在此按章节预览"));
-    renderPublishPack();
-    return;
-  }
-  if (video.getAttribute("src") !== film.url) {
-    video.src = film.url;
-    video.poster = film.url.replace("video.mp4", "cover.jpg");
-  }
-  $("download").href = film.url;
-  $("download-srt").href = film.url.replace("video.mp4", "captions.srt");
-  renderPublishPack();
-
-  film.chapters.forEach((c, idx) => {
-    const b = node("button", "chapter" + (idx === 0 ? " active" : ""));
-    b.type = "button";
-    b.append(
-      node("span", "", format(c.start)),
-      document.createTextNode(spaced(c.title)),
-    );
-    b.onclick = attempt(async () => {
-      video.currentTime = c.start;
-      highlightActiveChapter();
-      await video.play();
-    });
-    $("chapters").append(b);
-  });
+  if (mode !== "film") video.pause();
+  if (mode !== "edit") audio.pause();
+  if (mode === "edit") requestAnimationFrame(drawWave);
+  if (mode === "film") renderFilm();
 }
 
 $("edit-tab").onclick = () => setMode("edit");
-$("clips-tab").onclick = attempt(async () => {
-  setMode("clips");
-  if (edition) await openClipsWorkspace();
-});
 $("film-tab").onclick = () => setMode("film");
-$("make-clip-btn").onclick = attempt(async () => {
-  const s = story();
-  if (!s) return;
-  clipStoryId = s.id;
-  setMode("clips");
-  await openClipsWorkspace();
-});
-$("generate-en-btn").onclick = attempt(() => launch("translate"));
+$("generate-script").onclick = attempt(() => launch("translate"));
+$("copy-douyin").onclick = attempt(() => copyText($("douyin-copy").value, "已复制抖音发布文案"));
 
 /* ===== Publish Title Generator ===== */
 async function copyText(text, label = "已复制到剪贴板") {
@@ -782,7 +797,7 @@ function currentDescription(pack) {
 }
 
 function renderDescriptionBox() {
-  const pack = edition?.publish;
+  const pack = delivery()?.publish;
   const text = currentDescription(pack);
   $("publish-desc").value = text;
   $("desc-count").textContent = Array.from(text).length + " 字";
@@ -799,40 +814,34 @@ document.querySelectorAll(".desc-tab").forEach((tab) => {
 });
 
 function renderPublishPack() {
-  const pack = edition?.publish;
+  const p = profile();
+  const pack = delivery()?.publish;
+  const activeTitle = pack?.selected || pack?.titles?.[0]?.title;
+  if (edition && p) {
+    const file = `${edition.date}-${p.id}${activeTitle ? "-" + safeFileName(activeTitle) : ""}`;
+    $("download").download = file + ".mp4";
+    $("download-srt").download = file + ".srt";
+    $("download-cover").download = file + "-cover.jpg";
+  }
   const hasTitles = Boolean(pack?.titles?.length);
   $("titles-empty").hidden = hasTitles;
   $("titles-content").hidden = !hasTitles;
   $("copy-desc-btn").hidden = !hasTitles;
-  $("gen-titles-btn").innerHTML =
-    icon("sparkles") + (hasTitles ? "换一批标题与简介" : "生成标题与简介");
-  $("publish-hint").textContent = hasTitles
-    ? `${pack.titles.length} 个候选标题 + 双版本简介 · 点击可设为本期主标题`
-    : "一键生成 5 个标题 + 双版本简介";
-
-  if (!hasTitles) {
-    const defName = currentLang === "en" ? "AI_Daily_Briefing" : "AI新闻";
-    $("download").download = defName + ".mp4";
-    $("download-srt").download = defName + ".srt";
-    return;
-  }
-
-  const activeTitle = pack.selected || pack.titles[0].title;
-  const baseName = safeFileName(activeTitle, currentLang === "en" ? "AI_Daily_Briefing" : "AI新闻");
-  $("download").download = baseName + ".mp4";
-  $("download-srt").download = baseName + ".srt";
+  $("gen-titles-btn").innerHTML = icon("sparkles") + (hasTitles ? "重新生成" : "生成标题与简介");
+  $("publish-hint").textContent = p ? `${p.label}发布素材` : "";
+  $("title-style-hint").placeholder = p?.lang === "en" ? "风格偏好，如：concise tech briefing" : "风格偏好，如：偏技术解读";
+  if (!hasTitles) return;
 
   const listEl = $("title-options");
   listEl.replaceChildren();
   for (const opt of pack.titles) {
     const isSelected = opt.title === activeTitle;
     const row = node("div", "title-option" + (isSelected ? " selected" : ""));
-    row.setAttribute("role", "button");
-    row.tabIndex = 0;
-
-    const body = node("div", "title-option-body");
-    body.append(node("span", "title-option-text", opt.title));
-    if (opt.reason) body.append(node("span", "title-option-reason", opt.reason));
+    const pickBtn = node("button", "title-option-body title-pick");
+    pickBtn.type = "button";
+    pickBtn.setAttribute("aria-pressed", String(isSelected));
+    pickBtn.append(node("span", "title-option-text", opt.title));
+    if (opt.reason) pickBtn.append(node("span", "title-option-reason", opt.reason));
 
     const copyBtn = node("button", "btn secondary compact");
     copyBtn.type = "button";
@@ -842,23 +851,16 @@ function renderPublishPack() {
       await copyText(opt.title, "已复制标题");
     });
 
-    const pick = attempt(async () => {
-      edition.publish = await api("edition/" + edition.id + "/titles", "PUT", {
+    pickBtn.onclick = attempt(async () => {
+      const info = delivery();
+      info.publish = await api("edition/" + edition.id + "/titles", "PUT", {
         selected: opt.title,
-        lang: currentLang,
+        lang: profile().lang,
       });
-      renderPublishPack();
-      notice("已设为本期主标题（下载文件名已同步）");
+      if (delivery() === info) renderPublishPack();
+      notice("已选用此标题");
     });
-    row.onclick = pick;
-    row.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        pick();
-      }
-    };
-
-    row.append(node("span", "title-style-chip", opt.style), body, copyBtn);
+    row.append(node("span", "title-style-chip", opt.style), pickBtn, copyBtn);
     listEl.append(row);
   }
 
@@ -878,14 +880,15 @@ $("publish-desc").oninput = () => {
 };
 
 $("publish-desc").onchange = attempt(async () => {
-  if (!edition?.publish) return;
+  const info = delivery();
+  if (!info?.publish) return;
   const val = $("publish-desc").value.trim();
   const patch =
     descMode === "short"
-      ? { description_short: val, lang: currentLang }
-      : { description_long: val, lang: currentLang };
-  edition.publish = await api("edition/" + edition.id + "/titles", "PUT", patch);
-  renderDescriptionBox();
+      ? { description_short: val, lang: profile().lang }
+      : { description_long: val, lang: profile().lang };
+  info.publish = await api("edition/" + edition.id + "/titles", "PUT", patch);
+  if (delivery() === info) renderDescriptionBox();
   notice("简介修改已保存");
 });
 
@@ -898,22 +901,19 @@ $("copy-summary-only").onclick = attempt(async () => {
 $("gen-titles-btn").onclick = attempt(async () => {
   if (!edition) return;
   const btn = $("gen-titles-btn");
-  const hadTitles = Boolean(edition.publish?.titles?.length);
+  const info = delivery();
+  if (!info?.film || btn.disabled) return;
+  const hadTitles = Boolean(info.publish?.titles?.length);
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>正在构思标题与简介…';
   try {
     const hint = $("title-style-hint").value.trim();
-    edition.publish = await api("edition/" + edition.id + "/titles", "POST", {
+    info.publish = await api("edition/" + edition.id + "/titles", "POST", {
       refresh: hadTitles,
       style_hint: hint,
-      lang: currentLang,
+      lang: profile().lang,
     });
-    renderPublishPack();
-    notice(
-      currentLang === "en"
-        ? "已生成 5 个英文 YouTube 标题与简介"
-        : "已生成 5 个发布标题与双版本简介",
-    );
+    notice("已生成发布标题和简介");
   } finally {
     btn.disabled = false;
     renderPublishPack();
@@ -921,24 +921,25 @@ $("gen-titles-btn").onclick = attempt(async () => {
 });
 
 $("copy-tags-btn").onclick = attempt(async () => {
-  const tags = edition?.publish?.tags || [];
+  const tags = delivery()?.publish?.tags || [];
   if (!tags.length) return;
   await copyText(tags.map((t) => "#" + t).join(" "), "已复制全部话题标签");
 });
 
 $("copy-desc-btn").onclick = attempt(async () => {
-  const pack = edition?.publish;
+  const pack = delivery()?.publish;
   if (!pack) return;
   const lines = [];
-  if (pack.selected) lines.push(pack.selected, "");
+  const title = pack.selected || pack.titles?.[0]?.title;
+  if (title) lines.push(title, "");
   const desc = $("publish-desc").value.trim() || currentDescription(pack);
   if (desc) lines.push(desc, "");
-  const chapters = edition?.film?.chapters || [];
+  const chapters = delivery()?.film?.chapters || [];
   if (descMode === "long" && chapters.length) {
-    lines.push(currentLang === "en" ? "Chapters:" : "【章节时间轴】");
+    lines.push(profile().lang === "en" ? "Chapters:" : "【章节时间轴】");
     for (const c of chapters) {
       lines.push(
-        `${format(c.start)} ${currentLang === "en" ? c.title : spaced(c.title)}`,
+        `${format(c.start)} ${profile().lang === "en" ? c.title : spaced(c.title)}`,
       );
     }
     lines.push("");
@@ -948,444 +949,8 @@ $("copy-desc-btn").onclick = attempt(async () => {
   }
   await copyText(
     lines.join("\n").trim(),
-    descMode === "short" ? "已复制短视频发布文案（标题+精简简介+标签）" : "已复制完整发布文案（含章节时间轴）",
+    "已复制发布文案",
   );
-});
-
-/* ===== Single-Story Hot-Topic Short Clips Studio ===== */
-function estimateClipSeconds(beats, lang) {
-  if (!beats?.length) return 0;
-  if (lang === "en") {
-    const words = beats.reduce(
-      (sum, b) => sum + ((b.narration || "").trim().split(/\s+/).filter(Boolean).length),
-      0,
-    );
-    return Math.round(words / 2.55 + beats.length * 0.25);
-  }
-  const chars = beats.reduce((sum, b) => sum + Array.from((b.narration || "").trim()).length, 0);
-  return Math.round(chars / 4.4 + beats.length * 0.25);
-}
-
-function paintClipAspect(value) {
-  clipAspect = value === "16:9" ? "16:9" : "9:16";
-  document.querySelectorAll(".clip-aspect-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.clipAspect === clipAspect);
-  });
-}
-
-document.querySelectorAll(".clip-aspect-btn").forEach((b) => {
-  b.onclick = () => {
-    paintClipAspect(b.dataset.clipAspect);
-    if (currentClip) {
-      currentClip.aspect = clipAspect;
-      clipDirty = true;
-      $("clip-save-btn").hidden = false;
-    }
-  };
-});
-
-function renderHotPicks() {
-  const grid = $("hot-picks-grid");
-  grid.replaceChildren();
-  const data = hotPicksByLang[currentLang];
-  $("hot-picks-hint").textContent =
-    currentLang === "en"
-      ? "Top YouTube Shorts / TikTok candidates ranked by hook strength & viewer impact"
-      : "从本期日报中挑出最适合做 35–50 秒单条短视频的爆款话题（抖音 / 视频号 / 小红书）";
-  $("gen-hot-picks-btn").innerHTML =
-    icon("sparkles") + (data?.picks?.length ? "重新分析爆点" : "分析今日爆点");
-  if (!data?.picks?.length) return;
-  const byId = new Map(edition.stories.map((s) => [s.id, s]));
-  for (const p of data.picks) {
-    const card = node(
-      "button",
-      "hot-pick-card" + (p.story_id === clipStoryId ? " active" : ""),
-    );
-    card.type = "button";
-    const top = node("div", "hot-pick-top");
-    top.append(
-      node("span", "hot-score", p.score + " 分"),
-      node("span", "meta-pill", p.story_id),
-    );
-    const titleStr = byId.get(p.story_id)?.title || p.story_id;
-    card.append(
-      top,
-      node("strong", "hot-pick-angle", spaced(p.angle || titleStr)),
-      node("span", "hot-pick-hook", p.hook_preview || p.reason || ""),
-    );
-    card.onclick = attempt(() => selectClipStory(p.story_id));
-    grid.append(card);
-  }
-}
-
-$("gen-hot-picks-btn").onclick = attempt(async () => {
-  if (!edition) return;
-  const btn = $("gen-hot-picks-btn");
-  const had = Boolean(hotPicksByLang[currentLang]?.picks?.length);
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>正在分析爆点…';
-  try {
-    hotPicksByLang[currentLang] = await api(
-      "edition/" + edition.id + "/hot-picks",
-      "POST",
-      { lang: currentLang, top_k: 5, refresh: had },
-    );
-    renderHotPicks();
-    if (!clipStoryId && hotPicksByLang[currentLang]?.picks?.length) {
-      await selectClipStory(hotPicksByLang[currentLang].picks[0].story_id);
-    }
-    notice("已推荐今日爆点短视频选题");
-  } finally {
-    btn.disabled = false;
-    renderHotPicks();
-  }
-});
-
-function renderClipStoryList() {
-  const target = $("clip-story-list");
-  target.replaceChildren();
-  if (!edition) return;
-  $("clip-story-count").textContent = edition.stories.length;
-  const clipMap = new Map(
-    (edition.clips || [])
-      .filter((c) => c.lang === currentLang)
-      .map((c) => [c.story_id, c]),
-  );
-  let section = "";
-  edition.stories.forEach((s, i) => {
-    if (s.section !== section) {
-      section = s.section;
-      target.append(node("div", "group-label", section));
-    }
-    const item = node("button", "topic" + (s.id === clipStoryId ? " selected" : ""));
-    item.type = "button";
-    const titleEl = node("span", "topic-title", spaced(s.title));
-    titleEl.title = spaced(s.title);
-    item.append(node("span", "num", number(i + 1)), titleEl);
-    const meta = clipMap.get(s.id);
-    if (meta?.film) {
-      item.append(node("span", "clip-badge", "已成片"));
-    } else if (meta) {
-      item.append(node("span", "clip-badge draft", "已写稿"));
-    }
-    item.onclick = attempt(() => selectClipStory(s.id));
-    target.append(item);
-  });
-}
-
-function collectClipFromInputs() {
-  if (!currentClip) return null;
-  const takeaways = $("clip-takeaways")
-    .value.split("\n")
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .slice(0, 3);
-  const beats = [];
-  document.querySelectorAll(".clip-beat-card").forEach((card, idx) => {
-    const orig = currentClip.beats[idx] || {};
-    beats.push({
-      role: orig.role || "facts",
-      label: orig.label || `Beat ${idx + 1}`,
-      headline: card.querySelector(".clip-beat-headline").value.trim(),
-      narration: card.querySelector(".clip-beat-narration").value.trim(),
-      visual: card.querySelector(".clip-beat-select").value,
-      metric: card.querySelector(".clip-beat-metric").value.trim(),
-    });
-  });
-  const pub = currentClip.publish
-    ? {
-        ...currentClip.publish,
-        description: $("clip-desc-input").value.trim(),
-      }
-    : null;
-  return {
-    ...currentClip,
-    aspect: clipAspect,
-    headline: $("clip-headline").value.trim(),
-    takeaways: takeaways.length ? takeaways : [currentClip.headline],
-    beats,
-    publish: pub,
-  };
-}
-
-function updateClipDurationBadge() {
-  const draft = collectClipFromInputs();
-  if (!draft) return;
-  const est = estimateClipSeconds(draft.beats, draft.lang);
-  $("clip-est-duration").textContent = `预计约 ${est} 秒`;
-}
-
-function renderClipEditor() {
-  if (!edition || !clipStoryId) return;
-  const src = edition.stories.find((s) => s.id === clipStoryId) || edition.stories[0];
-  if (!src) return;
-  clipStoryId = src.id;
-  $("clip-section").textContent = src.section;
-  $("clip-lang-badge").textContent =
-    currentLang === "en"
-      ? "English · YouTube Shorts / TikTok"
-      : "中文 · 抖音 / 视频号 / 小红书 / 快手";
-  $("clip-source-topic").textContent = spaced(src.topic.replace(/[。.]$/, ""));
-
-  const hasClip = Boolean(currentClip);
-  $("clip-empty").hidden = hasClip;
-  $("clip-editor-body").hidden = !hasClip;
-  $("clip-save-btn").hidden = !hasClip || !clipDirty;
-  $("clip-draft-btn").innerHTML =
-    icon("sparkles") + (hasClip ? "重新生成脚本" : "AI 生成脚本");
-  $("clip-render-btn").innerHTML =
-    icon("clap") + (hasClip ? "合成短视频" : "一键生成并合成");
-
-  if (!hasClip) {
-    paintClipAspect("9:16");
-    return;
-  }
-
-  paintClipAspect(currentClip.aspect || "9:16");
-  $("clip-headline").value = currentClip.headline || "";
-  $("clip-takeaways").value = (currentClip.takeaways || []).join("\n");
-
-  const beatsEl = $("clip-beats-list");
-  beatsEl.replaceChildren();
-  (currentClip.beats || []).forEach((b, idx) => {
-    const card = node("div", "clip-beat-card");
-    const top = node("div", "clip-beat-top");
-    top.append(node("span", "clip-role-pill", `${number(idx + 1)} · ${b.label}`));
-
-    const controls = node("div", "clip-beat-controls");
-    const sel = document.createElement("select");
-    sel.className = "clip-beat-select";
-    sel.innerHTML =
-      '<option value="evidence">原文证据截图</option><option value="takeaways">要点卡片</option>';
-    sel.value = b.visual || "evidence";
-    sel.onchange = markClipDirty;
-
-    const metric = document.createElement("input");
-    metric.type = "text";
-    metric.className = "clip-beat-metric";
-    metric.maxLength = 28;
-    metric.placeholder = currentLang === "en" ? "Metric e.g. $25M" : "数字徽章(可选)";
-    metric.value = b.metric || "";
-    metric.oninput = markClipDirty;
-
-    controls.append(sel, metric);
-    top.append(controls);
-
-    const hInput = document.createElement("input");
-    hInput.type = "text";
-    hInput.className = "clip-beat-headline";
-    hInput.maxLength = 100;
-    hInput.value = b.headline || "";
-    hInput.placeholder = "本段画面主标题";
-    hInput.oninput = markClipDirty;
-
-    const nInput = document.createElement("textarea");
-    nInput.className = "clip-beat-narration";
-    nInput.rows = 2;
-    nInput.maxLength = 380;
-    nInput.value = b.narration || "";
-    nInput.placeholder = "本段口播台词";
-    nInput.oninput = () => {
-      markClipDirty();
-      updateClipDurationBadge();
-    };
-
-    card.append(top, hInput, nInput);
-    beatsEl.append(card);
-  });
-  updateClipDurationBadge();
-
-  // Video preview
-  const film = currentClipFilm;
-  const status = $("clip-film-status");
-  status.className = "status-pill";
-  if (!film) {
-    status.textContent = "尚未合成";
-  } else if (film.current && !clipDirty) {
-    status.textContent = `当前成片 · ${format(Math.round(film.seconds))}`;
-    status.classList.add("ready");
-  } else {
-    status.textContent = `上次成片 · ${format(Math.round(film.seconds))}`;
-    status.classList.add("dirty");
-  }
-  const cv = $("clip-video");
-  cv.hidden = !film;
-  $("clip-video-placeholder").hidden = Boolean(film);
-  $("clip-download-row").hidden = !film;
-  if (film) {
-    if (cv.getAttribute("src") !== film.url) {
-      cv.src = film.url;
-      cv.poster = film.cover_url;
-    }
-    const baseName = safeFileName(
-      currentClip.publish?.selected || currentClip.headline,
-      currentLang === "en" ? "AI_Short" : "AI爆点",
-    );
-    $("clip-download-mp4").href = film.url;
-    $("clip-download-mp4").download = baseName + ".mp4";
-    $("clip-download-srt").href = film.srt_url;
-    $("clip-download-srt").download = baseName + ".srt";
-  } else {
-    cv.removeAttribute("src");
-    cv.load();
-  }
-
-  // Publish box
-  const pub = currentClip.publish;
-  $("clip-publish-box").hidden = !pub;
-  if (pub) {
-    const listBox = $("clip-title-list");
-    listBox.replaceChildren();
-    const selTitle = pub.selected || pub.titles?.[0]?.title || "";
-    for (const opt of pub.titles || []) {
-      const btn = node(
-        "button",
-        "clip-title-choice" + (opt.title === selTitle ? " selected" : ""),
-      );
-      btn.type = "button";
-      btn.append(
-        node("span", "title-style-chip", opt.style),
-        node("span", "", opt.title),
-      );
-      btn.onclick = () => {
-        currentClip.publish.selected = opt.title;
-        markClipDirty();
-        renderClipEditor();
-      };
-      listBox.append(btn);
-    }
-    $("clip-desc-input").value = pub.description || "";
-    const tagsEl = $("clip-tags-box");
-    tagsEl.replaceChildren();
-    for (const t of pub.tags || []) {
-      const chipEl = node("button", "tag-chip", "#" + t);
-      chipEl.type = "button";
-      chipEl.onclick = attempt(() => copyText("#" + t, "已复制 #" + t));
-      tagsEl.append(chipEl);
-    }
-  }
-}
-
-function markClipDirty() {
-  clipDirty = true;
-  $("clip-save-btn").hidden = false;
-}
-
-$("clip-headline").oninput = markClipDirty;
-$("clip-takeaways").oninput = markClipDirty;
-$("clip-desc-input").oninput = markClipDirty;
-
-async function selectClipStory(sid) {
-  clipStoryId = sid;
-  clipDirty = false;
-  renderClipStoryList();
-  renderHotPicks();
-  const data = await api(
-    "edition/" + edition.id + "/clips/" + sid + "?lang=" + currentLang,
-  );
-  currentClip = data.clip;
-  currentClipFilm = data.film;
-  renderClipEditor();
-}
-
-async function openClipsWorkspace() {
-  if (!edition) return;
-  if (!hotPicksByLang[currentLang]) {
-    hotPicksByLang[currentLang] = await api(
-      "edition/" + edition.id + "/hot-picks?lang=" + currentLang,
-    );
-  }
-  renderHotPicks();
-  if (!clipStoryId || !edition.stories.some((s) => s.id === clipStoryId)) {
-    clipStoryId =
-      hotPicksByLang[currentLang]?.picks?.[0]?.story_id ||
-      edition.stories[0]?.id ||
-      null;
-  }
-  renderClipStoryList();
-  if (clipStoryId) await selectClipStory(clipStoryId);
-}
-
-async function saveCurrentClip() {
-  const payload = collectClipFromInputs();
-  if (!payload) return;
-  const res = await api(
-    "edition/" + edition.id + "/clips/" + payload.story_id,
-    "PUT",
-    payload,
-  );
-  currentClip = res.clip;
-  currentClipFilm = res.film;
-  clipDirty = false;
-  renderClipEditor();
-}
-
-$("clip-save-btn").onclick = attempt(async () => {
-  await withPending(async () => {
-    await saveCurrentClip();
-    await reload(edition.id, true);
-    notice("短视频脚本已保存");
-  });
-});
-
-$("clip-draft-btn").onclick = attempt(async () => {
-  if (!edition || !clipStoryId) return;
-  const btn = $("clip-draft-btn");
-  const had = Boolean(currentClip);
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>正在生成脚本…';
-  try {
-    const res = await api(
-      "edition/" + edition.id + "/clips/" + clipStoryId + "/draft",
-      "POST",
-      {
-        lang: currentLang,
-        aspect: clipAspect,
-        style_hint: $("clip-style-hint").value.trim(),
-        refresh: had,
-      },
-    );
-    currentClip = res.clip;
-    currentClipFilm = res.film;
-    clipDirty = false;
-    renderClipEditor();
-    await reload(edition.id, true);
-    notice("已生成 4 段爆点短视频脚本");
-  } finally {
-    btn.disabled = false;
-    renderClipEditor();
-  }
-});
-
-$("clip-render-btn").onclick = attempt(async () => {
-  if (!edition || !clipStoryId) return;
-  await withPending(async () => {
-    if (currentClip && clipDirty) {
-      await saveCurrentClip();
-    }
-    const kind = currentClip ? "clip" : "clip_auto";
-    const task = await api("jobs", "POST", {
-      kind,
-      edition: edition.id,
-      story: clipStoryId,
-      lang: currentLang,
-      aspect: clipAspect,
-      style_hint: $("clip-style-hint").value.trim(),
-    });
-    await focusTask(task);
-  });
-});
-
-$("clip-copy-all").onclick = attempt(async () => {
-  const draft = collectClipFromInputs();
-  if (!draft?.publish) return;
-  const pub = draft.publish;
-  const lines = [];
-  const titleStr = pub.selected || pub.titles?.[0]?.title || draft.headline;
-  if (titleStr) lines.push(titleStr, "");
-  if (pub.description) lines.push(pub.description, "");
-  if (pub.tags?.length) lines.push(pub.tags.map((t) => "#" + t).join(" "));
-  await copyText(lines.join("\n").trim(), "已复制短视频完整发布文案");
 });
 
 async function withPending(fn) {
@@ -1413,14 +978,12 @@ $("save").onclick = attempt(saveCurrentStory);
 
 /* ===== Tasks Center ===== */
 const kindNames = {
-  daily: "每日完整流水线",
+  daily: "制作平台成片",
   prepare: "准备审稿素材",
-  translate: "生成英文版稿件",
-  render: "合成整期",
+  translate: "补写口播稿",
+  render: "制作成片",
   voice: "单条重新配音",
   voice_all: "批量补齐配音",
-  clip: "合成爆点短视频",
-  clip_auto: "一键生成爆点短视频",
 };
 const stepNames = {
   collect: "采集日报",
@@ -1439,6 +1002,11 @@ const states = {
   cancelled: "已取消",
 };
 
+const taskName = (task) => {
+  const ids = task.targets || (task.target ? [task.target] : []);
+  return (kindNames[task.kind] || "旧版任务") + (ids.length ? "：" + ids.map((id) => profile(id)?.label || id).join("、") : task.lang === "en" ? "（英文）" : "");
+};
+const stepName = (name) => profile(name)?.label || stepNames[name] || name;
 const live = (t) => t.state === "queued" || t.state === "running";
 const clock = (s) =>
   s
@@ -1473,7 +1041,7 @@ function stageLabel(task) {
   if (task.state !== "running") return states[task.state];
   const name = Object.entries(task.steps)
     .filter(([, s]) => s.state === "running")
-    .map(([k]) => stepNames[k])
+    .map(([k, s]) => stepName(k) + (s.phase ? " / " + stepName(s.phase) : ""))
     .join("、");
   return name || "准备执行";
 }
@@ -1500,7 +1068,7 @@ function paintTasks(force = false) {
   $("job-line").hidden = (!running && !latestFailure) || mode === "tasks";
   $("job-line").querySelector(".spinner").hidden = Boolean(latestFailure);
   $("job-text").textContent = running
-    ? kindNames[running.kind] +
+    ? taskName(running) +
       " · " +
       stageLabel(running) +
       " · " +
@@ -1509,6 +1077,7 @@ function paintTasks(force = false) {
       ? "最近的任务执行失败，请前往任务中心查看原因并重试。"
       : "";
 
+  if (mode === "film") paintDeliveryStatus();
   if (mode !== "tasks") return;
   $("total-tasks").textContent = tasks.length + " 个任务";
   const signature = JSON.stringify([tasks, taskFilter, selectedTask]);
@@ -1537,8 +1106,7 @@ function paintTasks(force = false) {
     b.type = "button";
     b.setAttribute("aria-current", String(item === task));
     const head = node("span", "task-row-head");
-    const langSuffix = item.lang === "en" ? " [EN]" : "";
-    head.append(node("strong", "", (kindNames[item.kind] || item.kind) + langSuffix), chip(item.state));
+    head.append(node("strong", "", taskName(item)), chip(item.state));
     const meta = node(
       "span",
       "task-row-meta",
@@ -1548,8 +1116,7 @@ function paintTasks(force = false) {
         (positions.has(item.id)
           ? " · 队列第 " + positions.get(item.id) + " 位"
           : "") +
-        (item.story ? " · " + item.story : "") +
-        (item.aspect ? " · " + item.aspect : ""),
+        (item.story ? " · " + item.story : ""),
     );
     b.append(head, meta);
     b.onclick = () => {
@@ -1571,16 +1138,15 @@ function paintTasks(force = false) {
         "task-sub",
         tasks.length
           ? "切换其他筛选查看已有任务记录。"
-          : "点击右上角「开始今日流水线」，从当期日报自动生成完整 MP4。",
+          : "点击「制作成片」，选定日期和平台后即可排队。",
       ),
     );
     return;
   }
 
   const heading = node("div", "task-heading");
-  const taskLangSuffix = task.lang === "en" ? " [EN]" : "";
   heading.append(
-    node("h2", "", (kindNames[task.kind] || task.kind) + taskLangSuffix),
+    node("h2", "", taskName(task)),
     chip(task.state),
   );
   detail.append(heading);
@@ -1588,7 +1154,6 @@ function paintTasks(force = false) {
   const sub = node("div", "task-sub");
   const subParts = [task.day + " 期"];
   if (task.lang === "en") subParts.push("English");
-  if (task.aspect) subParts.push(task.aspect);
   if (task.story) subParts.push(task.story);
   subParts.push("创建于 " + timestamp(task.created));
   if (task.finished) subParts.push("结束于 " + clock(task.finished));
@@ -1634,14 +1199,16 @@ function paintTasks(force = false) {
       s.state === "done" ? "✓" : s.state === "failed" ? "!" : "",
     );
     const copy = node("div", "step-copy");
-    copy.append(node("strong", "", stepNames[name]));
-    const unit = ["voice", "render"].includes(name) ? " 段" : " 条";
+    copy.append(node("strong", "", stepName(name)));
+    const phase = s.phase || name;
+    const unit = ["voice", "render"].includes(phase) ? " 段" : " 条";
     const extra = [
+      s.phase && s.state === "running" ? stepName(phase) : "",
       s.note,
       s.reused ? "复用 " + s.reused + unit : "",
-      s.total != null ? (s.done || 0) + " / " + s.total + unit : "",
-      !s.note && s.total == null && name === "verify" && s.state === "done"
-        ? "音画时长与章节起点校验通过"
+      s.total > 0 ? (s.done || 0) + " / " + s.total + unit : "",
+      (profile(name) || name === "verify") && s.state === "done"
+        ? "音画、画幅与章节校验通过"
         : "",
     ].filter(Boolean);
     if (extra.length) copy.append(node("small", "", extra.join(" · ")));
@@ -1655,39 +1222,18 @@ function paintTasks(force = false) {
     detail.append(node("pre", "task-error-detail", task.error_detail));
 
   const actions = node("div", "task-actions");
-  if (task.result?.clip) {
-    actions.append(
-      button(
-        "播放爆点短视频",
-        async () => {
-          if (task.result.lang) {
-            currentLang = task.result.lang;
-            paintLangSwitch();
-          }
-          if (task.result.story) clipStoryId = task.result.story;
-          if (task.result.edition) await reload(task.result.edition, true);
-          setMode("clips");
-          await openClipsWorkspace();
-        },
-        "primary",
-      ),
-    );
-  }
-  if (task.result?.film) {
-    actions.append(
-      button(
-        "播放本次成片",
-        async () => {
-          if (task.result.lang) {
-            currentLang = task.result.lang;
-            paintLangSwitch();
-          }
-          if (task.result.edition) await reload(task.result.edition, true);
-          setMode("film");
-        },
-        "primary",
-      ),
-    );
+  const result = task.result;
+  for (const [key, message] of Object.entries(result?.failures || {}))
+    detail.append(node("p", "task-error-detail", `${stepName(key)}：${message}`));
+  const films = Object.keys(result?.deliveries || {});
+  if (result?.film) films.push(result.target || (result.lang === "en" ? "youtube" : "bilibili"));
+  for (const key of films) {
+    actions.append(button(`预览 ${stepName(key)} 成片`, async () => {
+      selectedTarget = key;
+      descMode = "long";
+      mode = "film";
+      await reload(result.edition, true);
+    }, "primary"));
   }
   if (task.result?.audio) {
     const a = node("audio");
@@ -1695,9 +1241,9 @@ function paintTasks(force = false) {
     a.src = task.result.audio;
     actions.append(a);
   }
-  if (task.result?.edition)
+  if (task.result?.edition && kindNames[task.kind])
     actions.append(
-      button("打开本期编辑台", async () => {
+      button("打开本期审稿台", async () => {
         if (task.result.lang) {
           currentLang = task.result.lang;
           paintLangSwitch();
@@ -1728,10 +1274,10 @@ function paintTasks(force = false) {
       ),
     );
   }
-  if (["failed", "cancelled"].includes(task.state))
+  if (["failed", "cancelled"].includes(task.state) && kindNames[task.kind])
     actions.append(
       button(
-        "重试任务",
+        Object.keys(result?.failures || {}).length ? "重试失败版本" : "重试任务",
         async () => {
           const next = await api("tasks/" + task.id + "/retry", "POST");
           await focusTask(next);
@@ -1759,22 +1305,24 @@ async function syncTasks() {
   const seq = ++pollSequence;
   const next = await api("tasks");
   if (seq !== pollSequence) return;
-  const completed = next.filter(
-    (t) =>
-      t.state === "done" &&
-      tasks.some((prev) => prev.id === t.id && live(prev)),
-  );
+  const finished = next.filter((t) => !live(t) && tasks.some((old) => old.id === t.id && live(old)));
+  const exposed = next.some((t) => tasks.some((old) => old.id === t.id && targets.some(
+    (p) => t.steps[p.id]?.state === "done" && old.steps[p.id]?.state !== "done",
+  )));
   tasks = next;
   paintTasks();
-  if (completed.length) {
+  if (finished.length || exposed) {
     const state = await api("library");
     library = state.editions;
-    if (!edition && completed[0].result?.edition)
-      await reload(completed[0].result.edition);
-    const result = completed.find((t) => t.result?.edition === edition?.id);
-    if (result && mode !== "tasks" && !edition.stories.some(draftFor))
-      await reload(edition.id, true);
-    notice(kindNames[completed[0].kind] + "已完成");
+    const result = finished.find((t) => t.result?.edition)?.result;
+    const id = edition?.id || result?.edition || library[0]?.id;
+    if (id && (exposed || !edition || finished.some((t) => t.result?.edition === id)) && library.some((e) => e.id === id)) {
+      await reload(id, true);
+    }
+    if (finished.length) {
+      const task = finished[0];
+      notice(task.state === "done" ? "制作任务已完成" : task.error || "任务已取消");
+    }
   }
 }
 
@@ -1789,46 +1337,68 @@ async function focusTask(task) {
 async function launch(kind, day) {
   await withPending(async () => {
     let payload = { kind, day, lang: currentLang };
-    if (kind === "translate") {
-      payload = { kind: "translate", edition: edition.id, lang: "en" };
-    }
-    if (kind === "daily" && edition?.date === shanghaiToday() && edition?.has_script) {
-      for (const s of edition.stories) await persist(s);
-    }
-    if (kind === "voice" || kind === "voice_all" || kind === "render") {
-      const s = story(),
-        id = edition.id;
-      for (const row of kind === "voice" ? [s] : edition.stories)
-        await persist(row);
+    if (kind === "translate") payload.edition = edition.id;
+    if (kind === "voice" || kind === "voice_all") {
+      const s = story(), id = edition.id;
+      for (const row of kind === "voice" ? [s] : edition.stories) await persist(row);
       await reload(id, true);
-      payload = {
-        kind,
-        edition: id,
-        story: kind === "voice" ? s.id : "",
-        version: edition.version,
-        lang: currentLang,
-      };
+      payload = { kind, edition: id, story: kind === "voice" ? s.id : "", version: edition.version, lang: currentLang };
     }
-    if (kind === "daily") audio.pause();
-    const task = await api("jobs", "POST", payload);
-    await focusTask(task);
+    await focusTask(await api("jobs", "POST", payload));
   });
 }
 
-const shanghaiToday = () =>
-  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
-    new Date(),
-  );
+const shanghaiToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+
+function updateDeliveryHint() {
+  $("delivery-input-hint").textContent = edition?.date === $("delivery-day").value
+    ? "使用当前期号已保存的稿件与截图。缺少目标版本的稿件时会自动补写。"
+    : "采集该日期的日报，准备来源截图与所选平台的口播稿。";
+  $("delivery-error").hidden = true;
+}
+
+async function launchDelivery(ids, day) {
+  if (!ids.length) throw Error("至少选择一个出片平台");
+  await withPending(async () => {
+    const sameEdition = edition?.date === day;
+    if (sameEdition && ids.some((id) => unsaved(profile(id).lang)))
+      throw Error("所选版本有未保存的稿件，请到审稿台保存后再制作。");
+    const payload = { kind: "daily", day, targets: ids };
+    if (sameEdition) payload.edition = edition.id;
+    const task = await api("jobs", "POST", payload);
+    if ($("delivery-dialog").open) $("delivery-dialog").close();
+    await focusTask(task);
+  });
+}
 
 $("tasks-tab").onclick = attempt(async () => {
   setMode("tasks");
   await syncTasks();
 });
 $("jump-tasks").onclick = $("tasks-tab").onclick;
-$("start-today").onclick = attempt(() => launch("daily"));
+$("start-today").onclick = () => {
+  $("delivery-day").value = edition?.date || shanghaiToday();
+  $("delivery-options").querySelectorAll("input").forEach((b) => { b.checked = true; });
+  updateDeliveryHint();
+  refreshControls();
+  $("delivery-dialog").showModal();
+};
+$("delivery-day").onchange = updateDeliveryHint;
+$("delivery-form").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    const ids = [...new FormData(event.currentTarget).getAll("target")];
+    await launchDelivery(ids, $("delivery-day").value);
+  } catch (e) {
+    const error = $("delivery-error");
+    error.textContent = e.message;
+    error.hidden = false;
+    if (!$("delivery-dialog").open) notice(e.message);
+  }
+};
+$("render-target").onclick = attempt(() => launchDelivery([selectedTarget], edition?.date || shanghaiToday()));
 $("voice").onclick = attempt(() => launch("voice"));
 $("voice-all").onclick = attempt(() => launch("voice_all"));
-$("export").onclick = attempt(() => launch("render"));
 
 /* ===== Logs Modal ===== */
 async function loadLogs() {
@@ -1845,19 +1415,6 @@ $("refresh-logs").onclick = attempt(loadLogs);
 
 /* ===== Program Settings Modal ===== */
 const turnPreview = new Audio();
-
-function selectAspect(value) {
-  $("program-aspect").value = value;
-  document.querySelectorAll(".aspect-card").forEach((card) => {
-    const active = card.dataset.aspect === value;
-    card.classList.toggle("active", active);
-    card.setAttribute("aria-checked", String(active));
-  });
-}
-
-document.querySelectorAll(".aspect-card").forEach((card) => {
-  card.onclick = () => selectAspect(card.dataset.aspect);
-});
 
 function selectSpeed(value) {
   const num = Number(value) || 1;
@@ -1916,7 +1473,6 @@ $("program-button").onclick = attempt(async () => {
   selectEnVoice(settings.en_voice || "Ryan");
   $("program-turn").checked = settings.page_turn;
   $("program-volume").value = settings.volume;
-  selectAspect(settings.aspect || "16:9");
   selectSpeed(settings.speech_rate ?? 1);
   $("program-dynamic-opening").checked = Boolean(settings.dynamic_opening);
   $("program-section-cards").checked = Boolean(settings.section_cards);
@@ -1948,10 +1504,8 @@ $("program-form").onsubmit = attempt(async (event) => {
     opening_en: $("program-opening-en").value,
     closing_en: $("program-closing-en").value,
     en_voice: $("program-en-voice").value,
-    language: currentLang,
     page_turn: $("program-turn").checked,
     volume: Number($("program-volume").value),
-    aspect: $("program-aspect").value,
     speech_rate: Number($("program-speed").value),
     dynamic_opening: $("program-dynamic-opening").checked,
     section_cards: $("program-section-cards").checked,
@@ -2148,11 +1702,13 @@ document.addEventListener("keydown", (e) => {
 attempt(async () => {
   const state = await api("library");
   library = state.editions;
+  targets = state.targets;
+  buildTargetChoices();
   if (library.length) await reload(library[0].id);
   else {
-    setMode("edit");
-    refreshControls();
+    setMode(mode);
   }
+  refreshControls();
   await syncTasks();
   async function poll() {
     try {
