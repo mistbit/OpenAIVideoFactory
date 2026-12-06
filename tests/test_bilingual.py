@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 import wave
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -130,16 +131,17 @@ class BilingualTests(unittest.TestCase):
             }
         )
         prog = ProgramSettings(dynamic_opening=True)
-        en_open = prog.opening_text(script, lang="en")
-        self.assertIn("Today in AI:", en_open)
+        day = date(2026, 12, 6)
+        en_open = prog.opening_text(script, lang="en", issue_date=day)
+        self.assertTrue(en_open.startswith("It's December 6, 2026. Today in AI:"))
         self.assertIn("OpenAI Ships Personal Agent Dots", en_open)
         self.assertNotEqual(
-            prog.render_key(script, lang="zh"),
-            prog.render_key(script, lang="en"),
+            prog.render_key(script, lang="zh", issue_date=day),
+            prog.render_key(script, lang="en", issue_date=day),
         )
         self.assertNotEqual(
-            ProgramSettings(en_voice="Ryan").render_key(script, lang="en"),
-            ProgramSettings(en_voice="Aiden").render_key(script, lang="en"),
+            ProgramSettings(en_voice="Ryan").render_key(script, lang="en", issue_date=day),
+            ProgramSettings(en_voice="Aiden").render_key(script, lang="en", issue_date=day),
         )
 
     def test_english_youtube_16x9_e2e_render(self):

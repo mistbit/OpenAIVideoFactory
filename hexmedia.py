@@ -133,6 +133,21 @@ def release_anchor_model():
             pass
 
 
+def _spoken_dateline(match: re.Match) -> str:
+    digits = "零一二三四五六七八九"
+    year, mon, day = match.groups()
+    if not (1 <= int(mon) <= 12 and 1 <= int(day) <= 31):
+        return match[0]
+
+    def cardinal(n):
+        tens, ones = divmod(n, 10)
+        if not tens:
+            return digits[ones]
+        return (digits[tens] if tens > 1 else "") + "十" + (digits[ones] if ones else "")
+
+    return f"今天是{''.join(digits[int(d)] for d in year)}年{cardinal(int(mon))}月{cardinal(int(day))}日"
+
+
 def tts_spoken_text(text: str, lang: str = "zh") -> str:
     """Normalize subtle TTS pronunciation traps while keeping display subtitles untouched."""
     s = (text or "").strip()
@@ -153,6 +168,9 @@ def tts_spoken_text(text: str, lang: str = "zh") -> str:
         s = re.sub(r"([A-Za-z])[:/_]([A-Za-z0-9])", r"\1 \2", s)
         s = re.sub(r"\s{2,}", " ", s).strip()
         return s
+    # The written date stays numeric in captions. Read the year digit by digit
+    # and the month/day as cardinals, rather than pronouncing 2026 as a number.
+    s = re.sub(r"^今天是([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日", _spoken_dateline, s)
     # Deduplicate bilingual brand stutters like 小米Xiaomi-...
     s = re.sub(r"小米\s*Xiaomi[-_\s]*", "小米 ", s, flags=re.I)
     # Make storage / colon / hyphen technical tokens natural for Chinese TTS.

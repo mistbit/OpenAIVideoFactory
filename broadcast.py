@@ -307,7 +307,7 @@ def master_filter(ff, wav):
 def chapter_groups(brief, script, program, *, lang: str | None = None):
     effective_lang = lang or (program.language if program else "zh")
     is_en = effective_lang == "en"
-    opening = program.opening_text(script, lang=effective_lang) if program else ""
+    opening = program.opening_text(script, lang=effective_lang, issue_date=brief.date) if program else ""
     if opening:
         yield (
             "opening",
@@ -661,15 +661,20 @@ def export_broadcast(
 
                         sec_cls = PortraitSectionCardShot if portrait else SectionCardShot
                         shot = sec_cls(brief, *c.section_meta, lang=effective_lang)
-                    elif c.kind != "story":
-                        from digest import BookendShot, PortraitBookendShot
+                    elif c.kind != "story" and not portrait:
+                        from digest import BookendShot
 
-                        shot = (PortraitBookendShot if portrait else BookendShot)(
-                            brief, c.kind, lang=effective_lang
-                        )
+                        shot = BookendShot(brief, c.kind, lang=effective_lang)
                     else:
-                        source = brief.stories[c.story_index]
-                        story = script.stories[c.story_index]
+                        # In a short bulletin the voice opens/closes over the first/last
+                        # story artwork. Keep news takes separate for reuse with Bilibili.
+                        story_index, beat = c.story_index, c.beat
+                        if c.kind in ("opening", "closing"):
+                            story_index = 0 if c.kind == "opening" else len(brief.stories) - 1
+                        source = brief.stories[story_index]
+                        story = script.stories[story_index]
+                        if c.kind in ("opening", "closing"):
+                            beat = story.production_beats(source)[0 if c.kind == "opening" else -1]
                         shot_kwargs = (
                             {
                                 "lang": effective_lang,
@@ -682,8 +687,8 @@ def export_broadcast(
                             brief,
                             source,
                             story,
-                            c.beat,
-                            c.story_index,
+                            beat,
+                            story_index,
                             materials,
                             c.samples,
                             rate,
@@ -725,7 +730,9 @@ def export_broadcast(
                     folder / "program.json",
                     {
                         "settings": program.model_dump(),
-                        "render_key": program.render_key(script, lang=effective_lang),
+                        "opening_text": program.opening_text(script, lang=effective_lang, issue_date=brief.date),
+                        "closing_text": program.closing_text(lang=effective_lang),
+                        "render_key": program.render_key(script, lang=effective_lang, issue_date=brief.date),
                         "lang": effective_lang,
                         "page_turns": [
                             {"start": start / rate, "end": (start + len(turn)) / rate}

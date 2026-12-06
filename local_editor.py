@@ -982,6 +982,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
                     (line for s in active_script.stories for line in s.narration),
                     script=active_script,
                     lang=target_lang,
+                    issue_date=active_brief.date,
                 ),
                 cache,
                 lang=target_lang,
@@ -1004,7 +1005,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
         else:
             count = len(program.narration(
                 (line for s in active_script.stories for line in s.narration),
-                script=active_script, lang=target_lang,
+                script=active_script, lang=target_lang, issue_date=active_brief.date,
             ))
             report("voice", "done", done=count, total=count, reused=count)
             report("render", "done", done=count, total=count, reused=count)

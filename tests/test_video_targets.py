@@ -11,6 +11,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from digest import PortraitDigestShot
 from editorial import Brief, Script, save_json
 from hexmedia import verify_film, voice_cache_name
 from local_editor import create_app, latest_render_path_for
@@ -25,18 +26,18 @@ class DeliveryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.folder = self.root / "2026-12-04" / "012345abcdef"
+        self.folder = self.root / "2026-12-06" / "012345abcdef"
         self.folder.mkdir(parents=True)
-        self.eid = "2026-12-04_012345abcdef"
+        self.eid = "2026-12-06_012345abcdef"
         self.url = f"/api/edition/{self.eid}"
         self.headers = {"X-Editor": "studio"}
         self.ids = [f"news-{i:03}" for i in range(1, 6)]
         Image.new("RGB", (900, 360), "white").save(self.folder / "evidence.png")
         self.brief = Brief.model_validate(
             {
-                "date": "2026-12-04",
+                "date": "2026-12-06",
                 "edition_style": "briefing",
-                "digest_url": "https://example.org/daily/",
+                "digest_url": "https://hex2077.dev/docs/2026-12/2026-12-06/",
                 "stories": [
                     {
                         "id": sid,
@@ -75,7 +76,7 @@ class DeliveryTests(unittest.TestCase):
             ]
         }
 
-    def test_presets_are_fixed_and_do_not_import_long_form_bookends(self):
+    def test_presets_keep_the_review_order_and_share_configured_chinese_bookends(self):
         script = Script.model_validate(self.script("zh"))
         program = ProgramSettings(
             aspect="9:16", section_cards=True, dynamic_opening=True
@@ -94,14 +95,17 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual([item.id for item in brief.stories], self.ids[:3])
         self.assertEqual(short.stories, script.stories[:3])
         self.assertEqual(settings.aspect, "9:16")
-        self.assertEqual(settings.opening_text(short), "")
-        self.assertEqual(settings.closing_text(), "")
+        self.assertEqual(settings.opening_text(short, issue_date=brief.date), "今天是2026年12月6日。" + program.opening)
+        self.assertEqual(settings.closing_text(), program.closing)
+        self.assertFalse(settings.dynamic_opening)
         self.assertFalse(settings.section_cards)
         self.assertFalse(settings.page_turn)
-        changed = program.model_copy(update={"opening": "新的长版开场", "volume": 30})
-        self.assertEqual(
-            TARGETS["douyin"].render_inputs(self.brief, script, changed)[3], key
-        )
+        changed = program.model_copy(update={"volume": 30})
+        self.assertEqual(TARGETS["douyin"].render_inputs(self.brief, script, changed)[3], key)
+        muted = program.model_copy(update={"opening": "", "closing": ""})
+        _, _, quiet, other_key = TARGETS["douyin"].render_inputs(self.brief, script, muted)
+        self.assertEqual(quiet.narration(["正文"], issue_date=brief.date), ["正文"])
+        self.assertNotEqual(other_key, key)
 
     def test_three_real_exports_share_chinese_takes_and_respect_the_review_plan(self):
         save_json(self.folder / "script.en.json", self.script("en"))
@@ -132,9 +136,17 @@ class DeliveryTests(unittest.TestCase):
             calls.append((lang, paths))
             return paths
 
-        program = ProgramSettings(opening="", closing="", opening_en="", closing_en="")
+        program = ProgramSettings()
         save_json(self.root / ".program-settings.json", program.model_dump())
+        portrait_sources = []
+        init_shot = PortraitDigestShot.__init__
+
+        def record_shot(shot, brief, source, *args, **kwargs):
+            portrait_sources.append(source.id)
+            init_shot(shot, brief, source, *args, **kwargs)
+
         with (
+            patch.object(PortraitDigestShot, "__init__", record_shot),
             patch("local_editor.anchor_audio", side_effect=tone_audio),
             patch("broadcast.try_to_load_from_cache", return_value=None),
         ):
@@ -142,7 +154,11 @@ class DeliveryTests(unittest.TestCase):
                 self.folder, ["bilibili", "douyin", "youtube"], program
             )
         self.assertEqual([lang for lang, _ in calls], ["zh", "zh", "en"])
-        self.assertEqual(calls[0][1][:3], calls[1][1])
+        self.assertEqual(portrait_sources, [full[0], *full[:3], full[2]])
+        # The portrait edition reuses the opening, its first three news takes and the closing.
+        self.assertEqual(calls[1][1], calls[0][1][:4] + calls[0][1][-1:])
+        self.assertEqual(calls[0][1][0].name, voice_cache_name("今天是2026年12月6日。" + program.opening))
+        self.assertEqual(calls[2][1][0].name, voice_cache_name("It's December 6, 2026. " + program.opening_en, lang="en", voice=program.en_voice))
         self.assertTrue(set(calls[0][1]).isdisjoint(calls[2][1]))
         deliveries = client.get(self.url).json()["deliveries"]
         expected_ids = {"bilibili": full, "douyin": full[:3], "youtube": self.ids}
@@ -163,8 +179,14 @@ class DeliveryTests(unittest.TestCase):
                 film = deliveries[target.id]["film"]
                 self.assertTrue(film["current"])
                 self.assertEqual(
-                    [c["id"] for c in film["chapters"]], expected_ids[target.id]
+                    [c["id"] for c in film["chapters"]], ["opening", *expected_ids[target.id], "closing"]
                 )
+                receipt = json.loads((place / "program.json").read_bytes())
+                self.assertEqual(receipt["opening_text"], program.opening_text(issue_date=self.brief.date, lang=target.lang))
+                self.assertEqual(receipt["closing_text"], program.closing_text(lang=target.lang))
+                output_script = json.loads((place / "script.json").read_bytes())["stories"]
+                self.assertEqual([s["id"] for s in output_script], expected_ids[target.id])
+                self.assertTrue(all(len(s["narration"]) == 1 and s["beats"][0]["graphic"] == "evidence" for s in output_script))
                 self.assertEqual(film["url"], output["film"])
                 self.assertEqual(
                     client.get(
@@ -174,6 +196,8 @@ class DeliveryTests(unittest.TestCase):
                 )
                 srt = client.get(film["srt_url"])
                 self.assertEqual(srt.status_code, 200)
+                self.assertIn("December 6, 2026" if target.lang == "en" else "今天是2026年12月6日",
+                              srt.text if target.lang == "en" else srt.text.replace(" ", ""))
                 self.assertIn(
                     "Here are the facts" if target.lang == "en" else "新闻", srt.text
                 )
@@ -187,6 +211,7 @@ class DeliveryTests(unittest.TestCase):
                             dimensions=(1920, 1080),
                         )
         cleanup_storage(self.root, self.root, keep_renders=1)
+        self.assertTrue(all(paths[0].is_file() and paths[-1].is_file() for _, paths in calls))
         self.assertTrue(
             all(
                 item["film"]
@@ -210,7 +235,7 @@ class DeliveryTests(unittest.TestCase):
         with patch.object(TaskStore, "wake"):
             task = client.post(
                 "/api/jobs",
-                json={"kind": "daily", "day": "2026-12-04"},
+                json={"kind": "daily", "day": "2026-12-06"},
                 headers=self.headers,
             ).json()
         with (
@@ -280,7 +305,7 @@ class DeliveryTests(unittest.TestCase):
             )
         self.assertEqual(r.status_code, 200)
         task = r.json()
-        self.assertEqual(task["day"], "2026-12-04")
+        self.assertEqual(task["day"], "2026-12-06")
         self.assertEqual(set(task["steps"]), {"douyin", "youtube"})
         self.assertEqual(set(task["versions"]), {"zh"})
         snapshot = (

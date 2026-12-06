@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +16,10 @@ from narration import read_pcm
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 TURN_FILE = ASSETS_DIR / "page-turn.wav"
 CUSTOM_BGM_FILE = ASSETS_DIR / "bgm.wav"
+_EN_MONTHS = (
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December",
+)
 
 
 def _synthesize_studio_bgm(total_samples: int, rate: int) -> np.ndarray:
@@ -72,14 +77,10 @@ def _load_bgm_loop(total_samples: int, rate: int) -> np.ndarray:
 
 class ProgramSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
-    opening: str = Field(default="每天5分钟，了解最新的AI资讯。", max_length=92)
-    closing: str = Field(default="谢谢大家收听，我们明天见。", max_length=92)
-    opening_en: str = Field(
-        default="Five minutes a day to catch up on the biggest AI news.", max_length=220
-    )
-    closing_en: str = Field(
-        default="Thanks for watching. Subscribe for tomorrow's AI briefing.", max_length=220
-    )
+    opening: str = Field(default="欢迎收看 AI 日报，我们从第一条消息说起。", max_length=92)
+    closing: str = Field(default="今天的 AI 日报就到这里。感谢收看，我们下期再见。", max_length=92)
+    opening_en: str = Field(default="Welcome to AI Daily. Let's get to the news.", max_length=220)
+    closing_en: str = Field(default="That's it for today's briefing. Thanks for watching. See you next time.", max_length=220)
     language: Literal["zh", "en"] = "zh"
     en_voice: Literal["Ryan", "Aiden", "Serena", "Vivian"] = "Ryan"
     page_turn: bool = True
@@ -96,10 +97,20 @@ class ProgramSettings(BaseModel):
     def single_paragraph(cls, value):
         return " ".join(value.split())
 
-    def opening_text(self, script=None, lang: str | None = None) -> str:
-        """Return either a dynamic headline hook from the current edition or the static opening."""
+    def opening_text(self, script=None, lang: str | None = None, *, issue_date: date) -> str:
+        """The dateline belongs to the issue, not the machine clock or render time."""
         target = lang or self.language
+        copy = self._opening_copy(script, target)
+        if not copy:
+            return ""
         if target == "en":
+            month = _EN_MONTHS[issue_date.month - 1]
+            return f"It's {month} {issue_date.day}, {issue_date.year}. {copy}"
+        return f"今天是{issue_date.year:04d}年{issue_date.month}月{issue_date.day}日。{copy}"
+
+    def _opening_copy(self, script, lang: str) -> str:
+        """The configurable line (or optional highlights) after the date."""
+        if lang == "en":
             if not self.opening_en:
                 return ""
             if self.dynamic_opening and script is not None and getattr(script, "stories", None):
@@ -138,8 +149,8 @@ class ProgramSettings(BaseModel):
         target = lang or self.language
         return self.closing_en if target == "en" else self.closing
 
-    def narration(self, lines, script=None, lang: str | None = None):
-        opening = self.opening_text(script, lang=lang)
+    def narration(self, lines, script=None, lang: str | None = None, *, issue_date: date):
+        opening = self.opening_text(script, lang=lang, issue_date=issue_date)
         closing = self.closing_text(lang=lang)
         return (
             ([opening] if opening else [])
@@ -147,9 +158,9 @@ class ProgramSettings(BaseModel):
             + ([closing] if closing else [])
         )
 
-    def render_key(self, script, extra_key: str = "", lang: str | None = None):
+    def render_key(self, script, extra_key: str = "", lang: str | None = None, *, issue_date: date):
         target = lang or self.language
-        # Keep the exact v1 hash for default Chinese settings so existing renders stay valid.
+        # The actual dateline is part of the film as well as the cached voice take.
         base_settings = self.model_dump_json(
             include={"opening", "closing", "page_turn", "volume"}
         )
@@ -158,6 +169,9 @@ class ProgramSettings(BaseModel):
             + script.model_dump_json().encode()
             + base_settings.encode()
         )
+        opening = self.opening_text(script, lang=target, issue_date=issue_date)
+        if opening:
+            content += b"\0dated-opening-v1\0" + opening.encode()
         if self.page_turn and self.volume:
             content += hashlib.sha256(TURN_FILE.read_bytes()).digest()
         has_new = (

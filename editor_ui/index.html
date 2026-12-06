@@ -419,7 +419,7 @@
       <div class="dialog-top">
         <div>
           <h2 id="program-title">节目设置</h2>
-          <p class="dialog-sub">B 站与 YouTube 可定制开场和收尾；抖音版直接进入正文。</p>
+          <p class="dialog-sub">开场先报本期的完整日期；中文两版共用开场和收尾，YouTube 使用英文。留空可跳过相应口播。</p>
         </div>
         <button class="close-btn" type="button" data-close aria-label="关闭">
           <span data-icon="close"></span>
@@ -429,7 +429,7 @@
         <div class="dialog-body">
           <div class="settings-group">
             <div class="field-row">
-              <label for="program-opening">开场白</label>
+              <label for="program-opening">中文开场白（日期之后，无需再填日期）</label>
               <textarea id="program-opening" rows="1" maxlength="92" autocomplete="off" placeholder="留空则跳过开场白"></textarea>
             </div>
             <div class="field-row">
@@ -437,7 +437,7 @@
               <textarea id="program-closing" rows="1" maxlength="92" autocomplete="off" placeholder="留空则跳过结束语"></textarea>
             </div>
             <div class="field-row">
-              <label for="program-opening-en">English Intro（YouTube 英文版开场白）</label>
+              <label for="program-opening-en">English Intro（英文日期之后）</label>
               <textarea id="program-opening-en" rows="1" maxlength="220" autocomplete="off" placeholder="Leave blank to skip English intro"></textarea>
             </div>
             <div class="field-row">
@@ -458,7 +458,7 @@
               <label class="switch-row">
                 <span class="switch-copy">
                   <strong>动态今日看点开场</strong>
-                  <small>用本期排在前面的新闻生成整期节目导语</small>
+                  <small>横屏版报完日期后，用前几条新闻的看点替代固定开场白，不改变新闻顺序</small>
                 </span>
                 <input id="program-dynamic-opening" class="switch-input" type="checkbox" role="switch" />
               </label>

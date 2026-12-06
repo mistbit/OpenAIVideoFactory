@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 import wave
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,8 +81,10 @@ class OptimizationTests(unittest.TestCase):
         default = ProgramSettings()
         portrait = ProgramSettings(aspect="9:16")
         with_bgm = ProgramSettings(bgm=True, bgm_volume=18)
-        self.assertNotEqual(default.render_key(script), portrait.render_key(script))
-        self.assertNotEqual(default.render_key(script), with_bgm.render_key(script))
+        day = date(2026, 12, 3)
+        key = default.render_key(script, issue_date=day)
+        self.assertNotEqual(key, portrait.render_key(script, issue_date=day))
+        self.assertNotEqual(key, with_bgm.render_key(script, issue_date=day))
 
         rate = 24000
         voice = np.zeros(rate * 4, dtype=np.float32)

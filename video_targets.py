@@ -32,22 +32,21 @@ class VideoTarget:
             script = script.model_copy(
                 update={"stories": script.stories[: self.story_limit]}
             )
+            # Speak the same Chinese bookends over the first/last story; no separate cards.
             settings.update(
-                opening="",
-                closing="",
                 dynamic_opening=False,
                 section_cards=False,
                 page_turn=False,
                 volume=0,
             )
-            # Unselected stories and long-form packaging changes should not invalidate the short film.
+            # Unselected stories and long-form section/transition settings are not short-film inputs.
             plan_key = "douyin-edition-v1"
         program = program.model_copy(update=settings)
         return (
             brief,
             script,
             program,
-            program.render_key(script, extra_key=plan_key, lang=self.lang),
+            program.render_key(script, extra_key=plan_key, lang=self.lang, issue_date=brief.date),
         )
 
 

@@ -142,8 +142,8 @@ class ContentAndVideoTests(unittest.TestCase):
                 bgm=True,
                 bgm_volume=12,
             )
-            self.assertIn("OpenAI推网络安全模型", prog.opening_text(script))
-            self.assertNotEqual(prog.render_key(script), ProgramSettings().render_key(script))
+            self.assertIn("OpenAI推网络安全模型", prog.opening_text(script, issue_date=brief.date))
+            self.assertNotEqual(prog.render_key(script, issue_date=brief.date), ProgramSettings().render_key(script, issue_date=brief.date))
 
             wavs = []
             for idx in range(4):

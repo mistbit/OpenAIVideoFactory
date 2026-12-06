@@ -76,6 +76,18 @@ def _referenced_audio_names(output_root: Path) -> set[str]:
 
     for brief_path in output_root.glob("????-??-??/*/brief.json"):
         folder = brief_path.parent
+        # Protect the takes actually spoken in retained films, including dated intros
+        # and headlines from a review snapshot that has since changed.
+        for receipt in (folder / ".editor" / "renders").glob("*/program.json"):
+            try:
+                film = json.loads(receipt.read_bytes())
+                lang = film.get("lang", "zh")
+                voice = film.get("settings", {}).get("en_voice") if lang == "en" else None
+                for key in ("opening_text", "closing_text"):
+                    if film.get(key):
+                        referenced.add(voice_cache_name(film[key], lang=lang, voice=voice))
+            except (OSError, ValueError, AttributeError, TypeError):
+                continue
         for lang, script_name, draft_name in (
             ("zh", "script.json", "draft.json"),
             ("en", "script.en.json", "draft.en.json"),

@@ -670,7 +670,7 @@ function renderFilm() {
   $("video-stage").dataset.aspect = p.aspect;
   $("film-format").textContent = p.dimensions.join(" × ");
   const coverage = compact
-    ? `取中文稿中排在前面的最多 ${p.story_limit} 条未跳过的新闻。不加片头、片尾或栏目过场。`
+    ? `取中文稿中排在前面的最多 ${p.story_limit} 条未跳过的新闻。开场和收尾在新闻画面上播报，不另加栏目过场。`
     : p.lang === "en"
       ? "完整英文播报，复用本期来源素材。没有英文稿时，制作会先生成英文稿。"
       : "完整中文播报，遵循审稿台保存的标题、口播和播报顺序。";
