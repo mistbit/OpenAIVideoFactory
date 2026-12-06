@@ -46,7 +46,13 @@ document
 const audio = $("audio"),
   video = $("film");
 
+const urlChannel = new URLSearchParams(location.search).get("channel") || "";
+
 let library = [],
+  channels = [],
+  channelActive = {},
+  lastActivitySig = "",
+  currentChannel = urlChannel,
   edition = null,
   currentLang = "zh",
   selected = 0,
@@ -74,8 +80,17 @@ const keepDrafts = () => {
   } catch {}
 };
 
+const activeChannel = () => {
+  const id = currentChannel || "ai";
+  return channels.find((c) => c.id === id) || {
+    id,
+    label: id === "hardtech" ? "硬核科技" : "AI 快讯",
+    source_label: id === "hardtech" ? "多源精选科技日报" : "何夕 2077 日报",
+    douyin_tags: id === "hardtech" ? "#硬核科技 #芯片半导体 #新能源汽车 #机器人" : "#AI快讯 #科技资讯",
+  };
+};
 const story = () => edition?.stories[selected];
-const keyFor = (s) => edition.id + "/" + currentLang + "/" + s.id;
+const keyFor = (s) => (currentChannel || "ai") + "/" + edition.id + "/" + currentLang + "/" + s.id;
 const draftFor = (s) => (s ? pendingText[keyFor(s)] : null);
 const maxCopyLen = () => (currentLang === "en" ? 360 : 92);
 const maxTitleLen = () => (currentLang === "en" ? 95 : 38);
@@ -103,13 +118,19 @@ function notice(text) {
   timer = setTimeout(() => ($("toast").hidden = true), 3800);
 }
 
+function withChannelParam(path) {
+  if (!currentChannel) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return path + sep + "channel=" + encodeURIComponent(currentChannel);
+}
+
 async function api(path, method = "GET", body) {
   const opts = { method, headers: { "X-Editor": "studio" } };
   if (body) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  const r = await fetch("/api/" + path, opts);
+  const r = await fetch("/api/" + withChannelParam(path), opts);
   if (!r.ok) {
     const error = await r.json().catch(() => ({}));
     const problem = Error(
@@ -189,10 +210,11 @@ function drawWave() {
     const bh = Math.max(3, shaped * (h - 6)),
       bw = Math.max(2.2, Math.min(3.2, step * 0.54));
     const played = ratio > 0 && i / count <= ratio;
+    const isTeal = currentChannel === "hardtech";
     ctx.fillStyle = played
-      ? "#0071e3"
+      ? (isTeal ? "#0f766e" : "#0071e3")
       : peaks.length
-        ? "rgba(0, 113, 227, 0.28)"
+        ? (isTeal ? "rgba(15, 118, 110, 0.28)" : "rgba(0, 113, 227, 0.28)")
         : "rgba(0, 0, 0, 0.12)";
     ctx.beginPath();
     ctx.roundRect(i * step + (step - bw) / 2, (h - bh) / 2, bw, bh, bw / 2);
@@ -233,18 +255,19 @@ function summary() {
     if (target.children.length) target.append(node("i"));
     target.append(node("span", "", s));
   };
+  const ch = activeChannel();
   if (mode === "tasks") {
-    push("北京时间 " + dateLabel(shanghaiToday()));
+    push(ch.label + " · 北京时间 " + dateLabel(shanghaiToday()));
     push(tasks.filter((t) => t.state === "running").length + " 个运行中");
     push(tasks.filter((t) => t.state === "queued").length + " 个排队");
     return;
   }
   if (mode === "film") {
-    push("同一期日报，一次制作三平台版本");
+    push(`${ch.label} · 同一期日报，一次制作三平台版本`);
     return;
   }
   if (!edition) return;
-  push(currentLang === "en" ? "English · YouTube 版" : "何夕2077 中文版");
+  push(currentLang === "en" ? `${ch.label} · English` : `${ch.label} 中文版`);
   const excludedCount = edition.stories.filter((s) => s.excluded).length;
   push(
     excludedCount
@@ -396,6 +419,9 @@ function choose(i) {
   $("copy").value = draftFor(s)?.text ?? s.text;
   $("headline-input").value = draftFor(s)?.title ?? s.title;
   $("section").textContent = s.section;
+  const srcEl = $("story-source");
+  srcEl.textContent = s.source || "";
+  srcEl.hidden = !s.source;
   $("sequence").textContent =
     number(i + 1) + " / " + number(edition.stories.length);
   $("headline").textContent = spaced(s.topic.replace(/[。.]$/, ""));
@@ -407,7 +433,7 @@ function choose(i) {
   refreshControls();
   if (s.audio) {
     audio.src = s.audio;
-    fetch(s.audio + "?peaks=true")
+    fetch(s.audio + (s.audio.includes("?") ? "&" : "?") + "peaks=true")
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
@@ -541,7 +567,117 @@ async function persist(s) {
 const profile = (id = selectedTarget) => targets.find((p) => p.id === id);
 const delivery = (id = selectedTarget) => edition?.deliveries?.[id];
 const formatLabel = (p) => p.lang === "en" ? "英文横屏" : p.aspect === "9:16" ? "中文竖屏快讯" : "中文横屏";
-const unsaved = (lang) => edition && Object.keys(pendingText).some((key) => key.startsWith(`${edition.id}/${lang}/`));
+const unsaved = (lang) => edition && Object.keys(pendingText).some((key) => key.startsWith(`${currentChannel || "ai"}/${edition.id}/${lang}/`));
+
+function channelUrl(hash = "") {
+  const url = new URL(location.href);
+  if (currentChannel && currentChannel !== "ai") url.searchParams.set("channel", currentChannel);
+  else url.searchParams.delete("channel");
+  url.hash = hash;
+  return url.pathname + url.search + url.hash;
+}
+
+function syncUrlChannel() {
+  const hash = mode === "tasks" ? "#tasks" + (selectedTask ? "/" + selectedTask : "") : "";
+  history.replaceState(null, "", channelUrl(hash));
+}
+
+function clearEmptyEdition() {
+  if (video.hasAttribute("src")) {
+    video.removeAttribute("src");
+    video.removeAttribute("poster");
+    video.load();
+  }
+  $("douyin-copy").dataset.film = "";
+  $("douyin-copy").value = "";
+  $("douyin-publish").hidden = true;
+  $("publish-card").hidden = true;
+  $("chapters").replaceChildren();
+  $("release-chapters").hidden = true;
+  for (const id of ["download", "download-srt", "download-cover"]) {
+    $(id).hidden = true;
+    $(id).removeAttribute("href");
+  }
+  paintCoverage();
+}
+
+function paintCoverage() {
+  const pill = $("coverage-pill"), cov = edition?.coverage;
+  if (!cov || mode === "tasks") {
+    pill.hidden = true;
+    return;
+  }
+  pill.hidden = false;
+  pill.className = "coverage-pill " + (cov.failed ? "warn" : "ok");
+  pill.textContent = cov.failed
+    ? `信源 ${cov.ok}/${cov.total}（${cov.failed} 异常）`
+    : `信源 ${cov.ok}/${cov.total} 正常`;
+}
+
+function paintChannelSwitch() {
+  const box = $("channel-switch");
+  const cur = activeChannel();
+  document.body.dataset.channel = cur.id;
+  document.title = `Video Factory · ${cur.label}编辑室`;
+  $("load-day-label").textContent = `载入指定日期的${cur.source_label}`;
+  document.querySelectorAll("[data-channel-badge]").forEach((badge) => {
+    badge.replaceChildren();
+    const dot = node("i");
+    dot.style.background = cur.accent || "#0071e3";
+    badge.append(dot, document.createTextNode(cur.label));
+    badge.hidden = false;
+  });
+  if (!channels.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren();
+  for (const ch of channels) {
+    const busyCount = channelActive[ch.id] || 0;
+    const pill = node(
+      "button",
+      "channel-pill" + (ch.id === currentChannel ? " active" : "") + (busyCount ? " busy" : ""),
+    );
+    pill.type = "button";
+    pill.style.setProperty("--ch-accent", ch.accent || "#0071e3");
+    pill.setAttribute("aria-pressed", String(ch.id === currentChannel));
+    pill.append(node("i"), document.createTextNode(ch.label));
+    if (busyCount > 0) pill.append(node("span", "ch-busy", String(busyCount)));
+    pill.onclick = attempt(() => switchChannel(ch.id));
+    box.append(pill);
+  }
+  lastActivitySig = JSON.stringify(channelActive);
+}
+
+async function switchChannel(nextId) {
+  if (pending || nextId === currentChannel) return;
+  stopAudio();
+  video.pause();
+  currentChannel = nextId;
+  try {
+    localStorage.setItem("videofactory.channel.v1", currentChannel);
+  } catch {}
+  edition = null;
+  selected = 0;
+  selectedTask = null;
+  tasks = [];
+  lastDraw = "";
+  clearEmptyEdition();
+  const state = await api("library");
+  channels = state.channels || channels;
+  channelActive = state.channel_active || channelActive;
+  library = state.editions;
+  paintChannelSwitch();
+  syncUrlChannel();
+  if (library.length) {
+    await reload(library[0].id);
+  } else {
+    $("count").textContent = "0";
+    setMode(mode);
+  }
+  await syncTasks();
+}
 
 function paintLangSwitch() {
   document.querySelectorAll(".lang-pill").forEach((pill) => {
@@ -710,11 +846,12 @@ function renderFilm() {
   }
   $("douyin-publish").hidden = !(compact && film);
   if (compact && film && $("douyin-copy").dataset.film !== film.url) {
+    const ch = activeChannel();
     $("douyin-copy").dataset.film = film.url;
     $("douyin-copy").value = [
-      `${edition.date} AI 快讯`,
+      `${edition.date} ${ch.label}`,
       ...film.chapters.filter((c) => c.kind === "story").map((c, i) => `${i + 1}. ${c.title}`),
-      "#AI快讯 #科技资讯",
+      ch.douyin_tags || "#科技资讯",
     ].join("\n");
   }
   $("publish-card").hidden = !(film && !compact);
@@ -730,14 +867,21 @@ function setMode(next) {
   $("lang-switch").hidden = !edition || mode !== "edit";
   $("open-logs").hidden = mode !== "tasks";
   $("date-label").textContent = edition ? dateLabel(edition.date) : "选择期号";
-  history.replaceState(null, "", mode === "tasks" ? "#tasks" + (selectedTask ? "/" + selectedTask : "") : location.pathname);
+  syncUrlChannel();
 
   const missing = Boolean(edition && !edition.has_script && mode === "edit");
+  const needEmpty = !edition && (mode === "edit" || mode === "film");
   $("tasks-panel").hidden = mode !== "tasks";
   $("script-missing-panel").hidden = !missing;
   $("workspace").hidden = !edition || mode !== "edit" || missing;
-  $("film-panel").hidden = mode !== "film";
-  $("empty").hidden = Boolean(edition) || mode !== "edit";
+  $("film-panel").hidden = !edition || mode !== "film";
+  $("empty").hidden = !needEmpty;
+  if (needEmpty) {
+    const cur = activeChannel();
+    $("empty").querySelector("h2").textContent = `载入一期${cur.label}`;
+    $("empty").querySelector("p").textContent = `基于${cur.source_label}准备口播稿和来源截图，随后可审阅或制作三平台成片。`;
+  }
+  paintCoverage();
   if (missing) {
     const langName = currentLang === "en" ? "英文" : "中文";
     $("script-missing-title").textContent = `本期还没有${langName}稿`;
@@ -779,12 +923,12 @@ async function copyText(text, label = "已复制到剪贴板") {
   notice(label);
 }
 
-function safeFileName(title, fallback = "AI新闻") {
+function safeFileName(title, fallback) {
   const cleaned = (title || "")
     .replace(/[\\/:*?"<>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return cleaned || fallback;
+  return cleaned || fallback || activeChannel().label || "新闻";
 }
 
 let descMode = "long";
@@ -1121,7 +1265,7 @@ function paintTasks(force = false) {
     b.append(head, meta);
     b.onclick = () => {
       selectedTask = item.id;
-      history.replaceState(null, "", "#tasks/" + item.id);
+      syncUrlChannel();
       paintTasks();
     };
     listEl.append(b);
@@ -1303,8 +1447,15 @@ document
 let pollSequence = 0;
 async function syncTasks() {
   const seq = ++pollSequence;
-  const next = await api("tasks");
+  const [next, activity] = await Promise.all([
+    api("tasks"),
+    fetch("/api/channels/activity").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
   if (seq !== pollSequence) return;
+  if (activity && typeof activity === "object") {
+    channelActive = activity;
+    if (JSON.stringify(channelActive) !== lastActivitySig) paintChannelSwitch();
+  }
   const finished = next.filter((t) => !live(t) && tasks.some((old) => old.id === t.id && live(old)));
   const exposed = next.some((t) => tasks.some((old) => old.id === t.id && targets.some(
     (p) => t.steps[p.id]?.state === "done" && old.steps[p.id]?.state !== "done",
@@ -1336,13 +1487,13 @@ async function focusTask(task) {
 
 async function launch(kind, day) {
   await withPending(async () => {
-    let payload = { kind, day, lang: currentLang };
+    let payload = { kind, day, lang: currentLang, channel: currentChannel };
     if (kind === "translate") payload.edition = edition.id;
     if (kind === "voice" || kind === "voice_all") {
       const s = story(), id = edition.id;
       for (const row of kind === "voice" ? [s] : edition.stories) await persist(row);
       await reload(id, true);
-      payload = { kind, edition: id, story: kind === "voice" ? s.id : "", version: edition.version, lang: currentLang };
+      payload = { kind, edition: id, story: kind === "voice" ? s.id : "", version: edition.version, lang: currentLang, channel: currentChannel };
     }
     await focusTask(await api("jobs", "POST", payload));
   });
@@ -1351,11 +1502,34 @@ async function launch(kind, day) {
 const shanghaiToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
 
 function updateDeliveryHint() {
+  const cur = activeChannel();
   $("delivery-input-hint").textContent = edition?.date === $("delivery-day").value
-    ? "使用当前期号已保存的稿件与截图。缺少目标版本的稿件时会自动补写。"
-    : "采集该日期的日报，准备来源截图与所选平台的口播稿。";
+    ? `当前频道「${cur.label}」：使用已保存的稿件与截图，缺少目标版本时会自动补写。`
+    : `当前频道「${cur.label}」：采集该日期的${cur.source_label}，准备来源截图与口播稿。`;
   $("delivery-error").hidden = true;
 }
+
+$("coverage-pill").onclick = () => {
+  const cov = edition?.coverage;
+  if (!cov) return;
+  $("coverage-sub").textContent = `共采集 ${cov.total} 个信源，${cov.ok} 个正常` + (cov.failed ? `，${cov.failed} 个异常` : "");
+  const box = $("coverage-list");
+  box.replaceChildren();
+  for (const s of cov.sources || []) {
+    const row = node("div", "coverage-row" + (s.state === "ok" ? " ok" : " failed"));
+    const left = node("div", "coverage-main");
+    left.append(node("strong", "", s.source || "-"), node("small", "", [s.section, s.kind === "spaceflight_api" ? "API" : "RSS"].filter(Boolean).join(" · ")));
+    if (s.error) left.append(node("span", "coverage-err", s.error));
+    const right = node("div", "coverage-right");
+    right.append(
+      node("span", "coverage-count", (s.received ?? 0) + " 条"),
+      node("span", "coverage-state " + (s.state === "ok" ? "ok" : "failed"), s.state === "ok" ? "正常" : "异常"),
+    );
+    row.append(left, right);
+    box.append(row);
+  }
+  $("coverage-dialog").showModal();
+};
 
 async function launchDelivery(ids, day) {
   if (!ids.length) throw Error("至少选择一个出片平台");
@@ -1363,7 +1537,7 @@ async function launchDelivery(ids, day) {
     const sameEdition = edition?.date === day;
     if (sameEdition && ids.some((id) => unsaved(profile(id).lang)))
       throw Error("所选版本有未保存的稿件，请到审稿台保存后再制作。");
-    const payload = { kind: "daily", day, targets: ids };
+    const payload = { kind: "daily", day, targets: ids, channel: currentChannel };
     if (sameEdition) payload.edition = edition.id;
     const task = await api("jobs", "POST", payload);
     if ($("delivery-dialog").open) $("delivery-dialog").close();
@@ -1565,7 +1739,7 @@ $("env-button").onclick = attempt(async () => {
     el.append(card);
   }
   $("rt-model").value = rt.magpie_model || "";
-  $("rt-effort").value = rt.magpie_reasoning_effort || "low";
+  $("rt-effort").value = rt.magpie_reasoning_effort || "off";
   $("rt-encoder").value = rt.video_encoder || "auto";
   $("rt-skip-hosts").value = rt.capture_skip_hosts || "";
   $("rt-magpie-status").textContent = rt.magpie_key_configured
@@ -1700,12 +1874,40 @@ document.addEventListener("keydown", (e) => {
 
 /* ===== Boot ===== */
 attempt(async () => {
-  const state = await api("library");
+  let state = await api("library");
+  channels = state.channels || [];
+  channelActive = state.channel_active || {};
+  const saved = (() => {
+    try {
+      return localStorage.getItem("videofactory.channel.v1") || "";
+    } catch {
+      return "";
+    }
+  })();
+  if (
+    !urlChannel &&
+    state.default_channel === "ai" &&
+    saved &&
+    saved !== state.channel &&
+    channels.some((c) => c.id === saved)
+  ) {
+    currentChannel = saved;
+    state = await api("library");
+    channelActive = state.channel_active || channelActive;
+  } else {
+    currentChannel = state.channel || state.default_channel || "ai";
+  }
+  try {
+    localStorage.setItem("videofactory.channel.v1", currentChannel);
+  } catch {}
   library = state.editions;
   targets = state.targets;
+  paintChannelSwitch();
   buildTargetChoices();
+  syncUrlChannel();
   if (library.length) await reload(library[0].id);
   else {
+    clearEmptyEdition();
     setMode(mode);
   }
   refreshControls();

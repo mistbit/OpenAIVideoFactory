@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from channels import channel_for_brief
 from editorial import save_json
 from hexnews import ROOT, write_script
 from job_progress import report, stage
@@ -177,6 +178,11 @@ def tts_spoken_text(text: str, lang: str = "zh") -> str:
     s = re.sub(r"百\s*GB(?![A-Za-z])", "上百G", s, flags=re.I)
     s = re.sub(r"(\d+(?:\.\d+)?)\s*GB(?![A-Za-z])", r"\1 G", s, flags=re.I)
     s = re.sub(r"(\d+(?:\.\d+)?)\s*TB(?![A-Za-z])", r"\1 T", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*mAh(?![A-Za-z])", r"\1 毫安时", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*kWh(?![A-Za-z])", r"\1 千瓦时", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*Wh(?![A-Za-z])", r"\1 瓦时", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*GHz(?![A-Za-z])", r"\1 吉赫兹", s, flags=re.I)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*nm(?![A-Za-z])", r"\1 纳米", s, flags=re.I)
     s = re.sub(r"([A-Za-z])[:/_]([A-Za-z0-9])", r"\1 \2", s)
     s = re.sub(r"([A-Za-z0-9])-([A-Za-z])", r"\1 \2", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
@@ -333,7 +339,7 @@ def screenshots(brief, folder):
         timeout_ms = 12000
     spec = {
         "snapshot": (folder / "issue.html").as_uri(),
-        "issue": str(brief.digest_url),
+        "issue": str(brief.digest_url) if brief.digest_url else "",
         "skipHosts": skip_hosts,
         "timeoutMs": timeout_ms,
         "items": [
@@ -400,7 +406,11 @@ def screenshots(brief, folder):
     rows, _ = json.JSONDecoder().raw_decode(result.split("### Result", 1)[1].lstrip())
     for index, row in enumerate(rows):
         old = previous.get(row["id"])
-        if old and old["type"] != "日报转述" and row["type"] == "日报转述":
+        if (
+            old
+            and old["type"] not in ("日报转述", "资讯摘要")
+            and row["type"] in ("日报转述", "资讯摘要")
+        ):
             row = rows[index] = {**old, "file": str(folder / old["file"])}
         p = Path(row["file"])
         with Image.open(p) as im:
@@ -450,14 +460,22 @@ def watch_page(brief, folder, chapters, evidence, *, lang: str = "zh"):
                 f'<a href="{original}">日报所引链接</a> · <a href="{captured}">{escape(record["type"])}</a> · <a href="{image}">查看截图</a>'
                 "</small></div></li>"
             )
+    ch = channel_for_brief(brief)
     html_lang = "en" if is_en else "zh-CN"
-    page_title = "AI Daily · Watch Replay" if is_en else "AI 快讯 · 本期回看"
-    heading = f"{brief.date} AI Daily Briefing" if is_en else f"{brief.date} AI 快讯"
-    meta_line = (
-        f'{len(brief.stories)} stories · <a href="{brief.digest_url}">Hex2077 Daily Digest</a>'
-        if is_en
-        else f'{len(brief.stories)} 条 · <a href="{brief.digest_url}">何夕2077 当期日报</a>'
-    )
+    page_title = f"{ch.label_en} · Watch Replay" if is_en else f"{ch.label_zh} · 本期回看"
+    heading = f"{brief.date} {ch.bookend_title_en}" if is_en else f"{brief.date} {ch.label_zh}"
+    if brief.digest_url:
+        meta_line = (
+            f'{len(brief.stories)} stories · <a href="{brief.digest_url}">{escape(ch.source_label_en)}</a>'
+            if is_en
+            else f'{len(brief.stories)} 条 · <a href="{brief.digest_url}">{escape(ch.source_label_zh)}</a>'
+        )
+    else:
+        meta_line = (
+            f"{len(brief.stories)} stories · {escape(ch.source_label_en)}"
+            if is_en
+            else f"{len(brief.stories)} 条 · {escape(ch.source_label_zh)}"
+        )
     page = f"""<!doctype html><html lang="{html_lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{page_title}</title><style>
 *{{box-sizing:border-box}}body{{font:17px/1.55 system-ui,sans-serif;color:#191b21;max-width:980px;margin:auto;padding:32px 20px}}
@@ -570,7 +588,7 @@ def prepare_edition(brief, folder, *, languages=()):
         story.evidence_page = HttpUrl(record["url"])
         story.image_credit = record["type"]
         story.evidence_text = record["excerpt"]
-        if record["type"] != "日报转述":
+        if brief.digest_url and record["type"] not in ("日报转述", "资讯摘要"):
             story.related_urls = [brief.digest_url]
             story.supporting_image = f"screens/{story.id}-digest.png"
     save_json(

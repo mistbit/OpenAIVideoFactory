@@ -6,19 +6,22 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#f0f4f8" />
     <link rel="icon" href="data:," />
-    <title>Video Factory · AI 新闻编辑室</title>
+    <title>Video Factory · 新闻编辑室</title>
     <link rel="stylesheet" href="/studio.css" />
     <script type="module" src="/studio.js"></script>
   </head>
   <body>
     <header class="top">
       <div class="top-inner">
-        <a class="brand" href="/" aria-label="Video Factory 首页">
-          <span class="brand-mark" aria-hidden="true">
-            <i></i><i></i><i></i><i></i><i></i>
-          </span>
-          <span class="brand-name">Video Factory</span>
-        </a>
+        <div class="brand-cluster">
+          <a class="brand" href="/" aria-label="Video Factory 首页">
+            <span class="brand-mark" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i>
+            </span>
+            <span class="brand-name">Video Factory</span>
+          </a>
+          <div id="channel-switch" class="channel-switch" role="group" aria-label="频道切换" hidden></div>
+        </div>
         <nav class="segmented-nav" aria-label="工作区">
           <button class="nav active" id="film-tab" type="button" aria-current="page">出片台</button>
           <button class="nav" id="edit-tab" type="button">审稿台</button>
@@ -51,6 +54,7 @@
               <button type="button" class="lang-pill active" data-lang="zh" aria-pressed="true">中文稿</button>
               <button type="button" class="lang-pill" data-lang="en" aria-pressed="false">英文稿</button>
             </div>
+            <button id="coverage-pill" class="coverage-pill" type="button" hidden aria-haspopup="dialog"></button>
           </div>
           <div class="summary" id="summary"></div>
         </div>
@@ -121,6 +125,7 @@
           <div class="story-meta">
             <div class="story-meta-left">
               <span class="section-tag"><i></i><span id="section"></span></span>
+              <span id="story-source" class="source-tag" hidden></span>
               <span id="sequence" class="seq-num"></span>
             </div>
             <div class="story-toolbar">
@@ -366,7 +371,10 @@
     <dialog id="delivery-dialog" class="modal modal-sm" aria-labelledby="delivery-title">
       <div class="dialog-top">
         <div>
-          <h2 id="delivery-title">制作成片</h2>
+          <div class="dialog-title-line">
+            <h2 id="delivery-title">制作成片</h2>
+            <span class="channel-badge" data-channel-badge hidden></span>
+          </div>
           <p class="dialog-sub">选择日期和要制作的平台。不会自动上传。</p>
         </div>
         <button class="close-btn" type="button" data-close aria-label="关闭"><span data-icon="close"></span></button>
@@ -397,7 +405,10 @@
     <!-- 选择期号 -->
     <dialog id="edition-dialog" class="modal modal-sm">
       <div class="dialog-top">
-        <h2>切换期号</h2>
+        <div class="dialog-title-line">
+          <h2>切换期号</h2>
+          <span class="channel-badge" data-channel-badge hidden></span>
+        </div>
         <button class="close-btn" type="button" data-close aria-label="关闭">
           <span data-icon="close"></span>
         </button>
@@ -405,7 +416,7 @@
       <div class="dialog-body">
         <div class="edition-list" id="edition-list"></div>
         <form id="load-form" class="settings-group">
-          <label class="group-label-title" for="day">载入指定日期的何夕 2077 日报</label>
+          <label id="load-day-label" class="group-label-title" for="day">载入指定日期的资讯日报</label>
           <div class="date-load-row">
             <input type="date" id="day" required />
             <button class="btn primary compact" type="submit">载入日报</button>
@@ -418,7 +429,10 @@
     <dialog id="program-dialog" class="modal modal-md" aria-labelledby="program-title">
       <div class="dialog-top">
         <div>
-          <h2 id="program-title">节目设置</h2>
+          <div class="dialog-title-line">
+            <h2 id="program-title">节目设置</h2>
+            <span class="channel-badge" data-channel-badge hidden></span>
+          </div>
           <p class="dialog-sub">开场先报本期的完整日期；中文两版共用开场和收尾，YouTube 使用英文。留空可跳过相应口播。</p>
         </div>
         <button class="close-btn" type="button" data-close aria-label="关闭">
@@ -564,10 +578,10 @@
               <div class="field-row">
                 <label for="rt-effort">写稿思考强度</label>
                 <select id="rt-effort" class="select-input">
-                  <option value="low">low（快速，推荐）</option>
+                  <option value="off">关闭（推荐，防网关超时）</option>
+                  <option value="low">low（轻量思考）</option>
                   <option value="medium">medium（均衡）</option>
                   <option value="high">high（深度）</option>
-                  <option value="off">关闭该参数</option>
                 </select>
               </div>
               <div class="field-row">
@@ -587,7 +601,10 @@
 
           <div class="settings-group">
             <div class="group-head">
-              <h3>磁盘空间与缓存清理</h3>
+              <div class="dialog-title-line">
+                <h3>磁盘空间与缓存清理</h3>
+                <span class="channel-badge" data-channel-badge hidden></span>
+              </div>
               <button id="cleanup-btn" class="btn secondary compact" type="button">清理旧缓存</button>
             </div>
             <div id="disk-metrics" class="disk-metrics">
@@ -618,6 +635,25 @@
       </div>
       <div class="dialog-body">
         <pre id="worker-logs" class="log-viewer">暂无日志</pre>
+      </div>
+    </dialog>
+
+    <!-- 多源采集状态 -->
+    <dialog id="coverage-dialog" class="modal modal-md" aria-labelledby="coverage-title">
+      <div class="dialog-top">
+        <div>
+          <div class="dialog-title-line">
+            <h2 id="coverage-title">多源采集状态</h2>
+            <span class="channel-badge" data-channel-badge hidden></span>
+          </div>
+          <p class="dialog-sub" id="coverage-sub"></p>
+        </div>
+        <button class="close-btn" type="button" data-close aria-label="关闭">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div id="coverage-list" class="coverage-list"></div>
       </div>
     </dialog>
 

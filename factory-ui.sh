@@ -160,14 +160,20 @@ find_running_pid() {
   return 1
 }
 
-find_worker_pid() {
-  local pid
-  pid="$(read_pid "$WORKER_PID_FILE" || true)"
-  if [[ -n "$pid" ]] && is_pid_running "$pid" && is_worker_pid "$pid"; then
-    echo "$pid"
-    return 0
-  fi
-  return 1
+find_worker_pids() {
+  local seen=""
+  local pid_file
+  for pid_file in "$WORKER_PID_FILE" "$ROOT"/output/*/.tasks/worker.pid; do
+    [[ -f "$pid_file" ]] || continue
+    local pid
+    pid="$(read_pid "$pid_file" || true)"
+    if [[ -n "$pid" ]] && is_pid_running "$pid" && is_worker_pid "$pid"; then
+      if [[ " $seen " != *" $pid "* ]]; then
+        seen="$seen $pid"
+        echo "${pid}:${pid_file}"
+      fi
+    fi
+  done
 }
 
 check_health() {
@@ -317,14 +323,25 @@ do_stop() {
     echo "OpenAIVideoFactory 编辑室已停止。"
   fi
 
-  local worker_pid
-  if worker_pid="$(find_worker_pid)"; then
+  local worker_entries=()
+  local entry
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] && worker_entries+=("$entry")
+  done < <(find_worker_pids)
+
+  if [[ ${#worker_entries[@]} -gt 0 ]]; then
     if [[ "$INCLUDE_WORKER" -eq 1 ]]; then
-      stop_pids "后台任务 Worker" "$worker_pid"
-      rm -f "$WORKER_PID_FILE"
+      local w_pids=()
+      for entry in "${worker_entries[@]}"; do
+        w_pids+=("${entry%%:*}")
+      done
+      stop_pids "后台任务 Worker" "${w_pids[@]}"
+      for entry in "${worker_entries[@]}"; do
+        rm -f "${entry#*:}"
+      done
       echo "后台任务 Worker 已停止。"
     else
-      echo "提示: 后台任务 Worker 仍在运行 (PID: $worker_pid)。如需一并停止，请执行 ./factory-ui.sh stop --all"
+      echo "提示: 仍有后台任务 Worker 运行中。如需一并停止，请执行 ./factory-ui.sh stop --all"
     fi
   fi
 }
@@ -346,10 +363,20 @@ do_status() {
     echo "OpenAIVideoFactory 编辑室: STOPPED"
   fi
 
-  local worker_pid
-  if worker_pid="$(find_worker_pid)"; then
-    echo "后台任务 Worker: RUNNING (PID: $worker_pid)"
-    echo "  任务日志: $WORKER_LOG_FILE"
+  local worker_entries=()
+  local entry
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] && worker_entries+=("$entry")
+  done < <(find_worker_pids)
+
+  if [[ ${#worker_entries[@]} -gt 0 ]]; then
+    for entry in "${worker_entries[@]}"; do
+      local w_pid="${entry%%:*}"
+      local w_file="${entry#*:}"
+      local w_log="${w_file%.pid}.log"
+      echo "后台任务 Worker: RUNNING (PID: $w_pid)"
+      echo "  任务日志: $w_log"
+    done
   else
     echo "后台任务 Worker: IDLE / STOPPED"
   fi

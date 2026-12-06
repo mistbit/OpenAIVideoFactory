@@ -307,7 +307,13 @@ def master_filter(ff, wav):
 def chapter_groups(brief, script, program, *, lang: str | None = None):
     effective_lang = lang or (program.language if program else "zh")
     is_en = effective_lang == "en"
-    opening = program.opening_text(script, lang=effective_lang, issue_date=brief.date) if program else ""
+    opening = (
+        program.opening_text(
+            script, lang=effective_lang, issue_date=brief.date, channel=brief.channel
+        )
+        if program
+        else ""
+    )
     if opening:
         yield (
             "opening",
@@ -382,7 +388,10 @@ def export_broadcast(
     # Build localized section names aligned with story order.
     story_sections = [
         (
-            (getattr(st, "section", "") or localize_section(src.section, effective_lang))
+            (
+                getattr(st, "section", "")
+                or localize_section(src.section, effective_lang, channel=brief.channel)
+            )
             if is_en
             else (src.section or "要闻")
         )
@@ -395,7 +404,7 @@ def export_broadcast(
     want_section_cards = bool(
         program
         and program.section_cards
-        and brief.digest_url
+        and brief.is_daily
         and len(unique_sections) >= 2
     )
     seen_section = None
@@ -617,7 +626,7 @@ def export_broadcast(
             "+faststart",
             str(video),
         ]
-        if brief.digest_url:
+        if brief.is_daily:
             metadata = [";FFMETADATA1"]
             index = []
             ends = [entry[0] for entry in chapters[1:]] + [cursor / rate]
@@ -635,7 +644,13 @@ def export_broadcast(
                     ]
                 )
                 sec_name = (
-                    (localize_section(source.section, effective_lang) if is_en else source.section)
+                    (
+                        localize_section(
+                            source.section, effective_lang, channel=brief.channel
+                        )
+                        if is_en
+                        else source.section
+                    )
                     if source
                     else ("Program" if is_en else "节目")
                 )
@@ -722,7 +737,7 @@ def export_broadcast(
             if proc.wait() != 0:
                 raise RuntimeError("动态画面编码失败")
         video.replace(folder / "video.mp4")
-        if brief.digest_url:
+        if brief.is_daily:
             from editorial import save_json
             save_json(folder / "chapters.json", index)
             if program is not None:
@@ -730,9 +745,19 @@ def export_broadcast(
                     folder / "program.json",
                     {
                         "settings": program.model_dump(),
-                        "opening_text": program.opening_text(script, lang=effective_lang, issue_date=brief.date),
+                        "opening_text": program.opening_text(
+                            script,
+                            lang=effective_lang,
+                            issue_date=brief.date,
+                            channel=brief.channel,
+                        ),
                         "closing_text": program.closing_text(lang=effective_lang),
-                        "render_key": program.render_key(script, lang=effective_lang, issue_date=brief.date),
+                        "render_key": program.render_key(
+                            script,
+                            lang=effective_lang,
+                            issue_date=brief.date,
+                            channel=brief.channel,
+                        ),
                         "lang": effective_lang,
                         "page_turns": [
                             {"start": start / rate, "end": (start + len(turn)) / rate}

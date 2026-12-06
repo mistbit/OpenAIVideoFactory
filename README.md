@@ -103,6 +103,9 @@ cp -n .env.example .env
 | 命令 | 说明 |
 | :--- | :--- |
 | `./factory hex` | 完整执行当日何夕 2077 日报流水线，默认生成 B 站、YouTube、抖音三版。 |
+| `./factory edition --channel hardtech` | 完整执行当日「硬核科技」频道多源精选流水线（芯片、消费电子、新能源与智驾、机器人航天），输出至 `output/hardtech/`。 |
+| `./factory edition --channel hardtech --topics-only` | 仅采集并编审「硬核科技」今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
+| `./factory edition --channel hardtech --prepare` | 准备「硬核科技」今日中文、英文口播稿及共享证据截图待审。 |
 | `./factory hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本，参数可重复。 |
 | `./factory hex --topics-only` | 仅抓取今日选题、栏目与来源链接。 |
 | `./factory hex --date 2026-12-03 --prepare` | 仅准备指定日期的中文、英文口播稿及共享证据截图。 |
@@ -126,11 +129,12 @@ cp -n .env.example .env
 通过 [`./factory-schedule.sh`](factory-schedule.sh) 注册系统级每日定时任务：
 
 ```sh
-./factory-schedule.sh install --hour 9 --minute 30 --mode prepare  # 每天 09:30 自动备好稿件与截图待审
-./factory-schedule.sh install --hour 9 --minute 30 --mode daily    # 或每天 09:30 全自动产出三平台成片
-./factory-schedule.sh status                                       # 查看定时任务状态
-./factory-schedule.sh run-now                                      # 立即触发执行一次
-./factory-schedule.sh uninstall                                    # 卸载定时任务
+./factory-schedule.sh install --hour 9 --minute 30 --mode prepare                      # 每天 09:30 自动备好 AI 日报稿件与截图待审
+./factory-schedule.sh install --channel hardtech --hour 10 --minute 00 --mode prepare  # 每天 10:00 自动备好硬核科技频道稿件与截图
+./factory-schedule.sh install --hour 9 --minute 30 --mode daily                        # 或每天 09:30 全自动产出 AI 三平台成片
+./factory-schedule.sh status                                                           # 查看定时任务状态
+./factory-schedule.sh run-now                                                          # 立即触发执行一次
+./factory-schedule.sh uninstall                                                        # 卸载定时任务
 ```
 
 ### 自动清理与缓存隔离

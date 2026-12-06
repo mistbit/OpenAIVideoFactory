@@ -22,6 +22,7 @@ from artwork import PALETTES, caption_frame, card
 from editorial import Brief, Script, draft, save_json
 from narration import perform, read_pcm
 from broadcast import export_broadcast, video_encoder_args
+from channels import CHANNELS, get_channel
 from video_targets import TARGETS, daily_targets
 
 ROOT = Path(__file__).resolve().parent
@@ -91,17 +92,30 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     local = sub.add_parser("ui", help="启动本地新闻编辑室")
     local.add_argument("--port", type=int, default=8740)
-    local.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    local.add_argument("--channel", choices=list(CHANNELS), default="ai", help="默认打开的频道目录")
+    local.add_argument("--output-dir", type=Path, default=None)
     clean = sub.add_parser("cleanup", help="清理旧成片版本、无引用配音缓存并轮转大日志")
     clean.add_argument("--keep-renders", type=int, default=2, help="每期保留的最新渲染版本数")
     clean.add_argument("--no-prune-audio", action="store_true", help="跳过无引用音频缓存清理")
     clean.add_argument("--max-log-mb", type=float, default=10.0, help="日志超过多少 MB 时自动轮转")
-    clean.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    clean.add_argument("--channel", choices=list(CHANNELS), default="ai", help="清理指定频道输出目录")
+    clean.add_argument("--output-dir", type=Path, default=None)
     titler = sub.add_parser("titles", help="为指定期号（默认最新一期）生成 5 个高点击率发布标题与标签")
     titler.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
     titler.add_argument("--lang", choices=["zh", "en"], default="zh", help="发布文案语言：zh（中文）或 en（英文 YouTube）")
     titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、YouTube tech deep-dive")
-    titler.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    titler.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    titler.add_argument("--output-dir", type=Path, default=None)
+    edition_cmd = sub.add_parser("edition", help="按频道制作日报（支持 ai / hardtech 等多频道）")
+    edition_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="选择资讯频道（默认 ai）")
+    edition_cmd.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
+    edition_cmd.add_argument("--html", type=Path, help="回放已保存的原始日报网页（仅适用于 ai 频道）")
+    ed_dest = edition_cmd.add_mutually_exclusive_group()
+    ed_dest.add_argument("--target", action="append", choices=TARGETS, help="指定出片平台（可重复）；默认制作 B 站、YouTube、抖音三版")
+    ed_stage = edition_cmd.add_mutually_exclusive_group()
+    ed_stage.add_argument("--topics-only", action="store_true", help="只导出完整选题单和全部来源链接")
+    ed_stage.add_argument("--prepare", action="store_true", help="准备编辑所需的稿件和证据截图")
+    edition_cmd.add_argument("--output-dir", type=Path, default=None)
     hexi = sub.add_parser("hex", help="何夕2077 全量日报，从选题、截图到配音和 MP4")
     hexi.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
     hexi.add_argument("--html", type=Path, help="回放已保存的原始日报网页")
@@ -150,14 +164,19 @@ def main():
             cmd.add_argument("--classic", action="store_true", help="使用第一版静态新闻卡片")
             cmd.add_argument("--output-dir", type=Path, default=OUTPUT, help="成片输出根目录")
     args = parser.parse_args()
+    def resolve_channel_dir(channel_id, out_dir):
+        if out_dir is not None:
+            return out_dir
+        return OUTPUT / get_channel(channel_id).storage_subdir
+
     if args.command == "ui":
         from local_editor import serve
-        return serve(args.output_dir, args.port)
+        return serve(resolve_channel_dir(args.channel, args.output_dir), args.port)
     if args.command == "cleanup":
         from maintenance import cleanup_storage
 
         result = cleanup_storage(
-            args.output_dir,
+            resolve_channel_dir(args.channel, args.output_dir),
             ROOT,
             keep_renders=args.keep_renders,
             prune_audio=not args.no_prune_audio,
@@ -174,11 +193,12 @@ def main():
         from hexnews import write_script
         from local_editor import apply_plan, editions, load_copy, load_plan, script_path_for, titles_path_for
 
+        out_dir = resolve_channel_dir(args.channel, args.output_dir)
         folder = args.edition.resolve() if args.edition else None
         if folder is None:
-            found = editions(args.output_dir.resolve())
+            found = editions(out_dir.resolve())
             if not found:
-                raise ValueError("尚未找到已生成的期号，请先运行 ./factory hex --prepare")
+                raise ValueError("尚未找到已生成的期号，请先运行 ./factory edition --prepare")
             folder = found[0]
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
         if not script_path_for(folder, args.lang).is_file():
@@ -203,6 +223,47 @@ def main():
         if pack.get("tags"):
             print("\n标签: " + " ".join(f"#{t}" for t in pack["tags"]))
         return
+    if args.command == "edition":
+        out_dir = resolve_channel_dir(args.channel, args.output_dir)
+        selected = daily_targets({"targets": args.target})
+        languages = tuple(dict.fromkeys(TARGETS[key].lang for key in selected))
+        if args.channel == "ai":
+            from hexnews import run_edition
+
+            args.output_dir = out_dir
+            folder = run_edition(args, languages=languages if args.prepare else ())
+        else:
+            if args.html:
+                raise ValueError("--html 仅适用于 ai 频道")
+            from curated_news import run_channel_edition
+
+            folder = run_channel_edition(
+                args.channel,
+                day=args.date,
+                output_dir=out_dir,
+                topics_only=args.topics_only,
+                languages=languages if args.prepare else (),
+            )
+        if args.topics_only or args.prepare:
+            return
+        from local_editor import render_dir
+        from pipeline_tasks import DeliveryError, render_deliveries
+        from program_audio import load_program
+
+        try:
+            result = render_deliveries(
+                folder,
+                selected,
+                load_program(out_dir, channel=args.channel),
+                channel=args.channel,
+            )
+        except DeliveryError as exc:
+            result = exc.result
+        for key, film in result["deliveries"].items():
+            print(f"{TARGETS[key].label} 成片：{render_dir(folder, film['version']) / 'video.mp4'}", flush=True)
+        if result["failures"]:
+            raise SystemExit("未完成：" + "、".join(TARGETS[key].label for key in result["failures"]))
+        return
     if args.command == "hex":
         from hexnews import run_edition
         selected = daily_targets({"targets": args.target, "lang": args.lang})
@@ -215,7 +276,7 @@ def main():
         from program_audio import load_program
 
         try:
-            result = render_deliveries(folder, selected, load_program(args.output_dir))
+            result = render_deliveries(folder, selected, load_program(args.output_dir, channel="ai"))
         except DeliveryError as exc:
             result = exc.result
         for key, film in result["deliveries"].items():

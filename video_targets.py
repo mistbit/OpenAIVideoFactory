@@ -46,7 +46,13 @@ class VideoTarget:
             brief,
             script,
             program,
-            program.render_key(script, extra_key=plan_key, lang=self.lang, issue_date=brief.date),
+            program.render_key(
+                script,
+                extra_key=plan_key,
+                lang=self.lang,
+                issue_date=brief.date,
+                channel=brief.channel,
+            ),
         )
 
 

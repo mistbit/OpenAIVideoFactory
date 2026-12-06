@@ -7,6 +7,7 @@ import re
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
 from artwork import W, H, paragraph, font, has_cjk, spaced_text
+from channels import channel_for_brief, get_channel
 from paper import label, display, subtitle
 
 INK = "#181a21"
@@ -38,6 +39,7 @@ _SECTION_EN = {
 _CREDIT_EN = {
     "引用页正文": "Source Article",
     "日报转述": "Daily Digest",
+    "资讯摘要": "Curated Summary",
     "X 原帖": "X Post",
     "论文摘要": "Paper Abstract",
     "GitHub 仓库": "GitHub Repo",
@@ -45,15 +47,18 @@ _CREDIT_EN = {
 }
 
 
-def localize_section(name: str, lang: str = "zh") -> str:
+def localize_section(name: str, lang: str = "zh", channel: str = "ai") -> str:
+    ch = get_channel(channel)
     clean = (name or "").strip()
     if lang != "en":
         return clean or "要闻"
     if not clean:
-        return "AI News"
+        return ch.label_en
+    if clean in ch.section_en:
+        return ch.section_en[clean]
     if clean in _SECTION_EN:
         return _SECTION_EN[clean]
-    return clean if not has_cjk(clean) else "AI News"
+    return clean if not has_cjk(clean) else ch.label_en
 
 
 def localize_credit(credit: str, host: str, lang: str = "zh") -> str:
@@ -89,6 +94,9 @@ def extract_metric_callout(text: str, lang: str = "zh") -> str:
             (r"(\d+(?:\.\d+)?)\s*tokens?\s*(?:per\s+second|/s|/sec)", lambda m: f"{m.group(1)} tok/s"),
             (r"(\d+(?:\.\d+)?)\s*(trillion|billion|million)\s+(parameters?|tokens?|users?|plugins?)", lambda m: f"{m.group(1)}{m.group(2)[0].upper()} {m.group(3)}"),
             (r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\b", lambda m: f"{m.group(1)}s latency" if "latenc" in text.lower() or "delay" in text.lower() else f"{m.group(1)} sec"),
+            (r"(\d+(?:\.\d+)?)\s*(?:nm|nanometers?)\b", lambda m: f"{m.group(1)}nm"),
+            (r"(\d+(?:\.\d+)?)\s*(?:km|kilometers?|miles)\b", lambda m: m.group(0).strip()),
+            (r"(\d+(?:\.\d+)?)\s*(?:kWh|GWh|MWh|TOPS|GHz|TFLOPS|GB/s|TB/s|W)\b", lambda m: m.group(0).strip()),
             (r"(\d+(?:\.\d+)?)\s*x\b", lambda m: f"{m.group(1)}×"),
             (r"(\d+(?:\.\d+)?%)", lambda m: m.group(1)),
             (r"(\d{1,3}(?:,\d{3})+)\+?\s*(plugins?|apps?|users?|tools?|languages?)", lambda m: f"{m.group(1)}+ {m.group(2)}"),
@@ -118,6 +126,11 @@ def extract_metric_callout(text: str, lang: str = "zh") -> str:
         (r"前\s*(\d+(?:\.\d+)?%)", lambda m: f"前 {m.group(1)}"),
         (r"(?:降|升|涨|达|约|占|率)?\s*(\d+(?:\.\d+)?%)", lambda m: spaced_text(m.group(0).strip())),
         (r"(\d+(?:\.\d+)?)\s*倍", lambda m: f"{m.group(1)} 倍"),
+        (r"(\d+(?:\.\d+)?)\s*(?:纳米|nm(?![A-Za-z]))", lambda m: f"{m.group(1)} 纳米"),
+        (r"(\d+(?:\.\d+)?)\s*(?:公里|km(?![A-Za-z]))", lambda m: f"{m.group(1)} 公里"),
+        (r"(\d+(?:\.\d+)?)\s*(?:万辆|万台|万颗)", lambda m: spaced_text(m.group(0))),
+        (r"(\d+(?:\.\d+)?)\s*(?:亿元|万元)", lambda m: spaced_text(m.group(0))),
+        (r"(\d+(?:\.\d+)?)\s*(?:(?:TOPS|GHz|kWh|GWh)(?![A-Za-z])|度电|瓦)", lambda m: spaced_text(m.group(0))),
         (r"(\d+)\s*个国家和地区", lambda m: f"{m.group(1)} 国家/地区"),
     )
     for pat, fmt in patterns:
@@ -314,7 +327,7 @@ def evidence_plate(path, publisher, host, color, marked=False, readable_crop=Fal
 
 def _is_cjk_heavy_evidence(source) -> bool:
     """Detect when a captured source screenshot is primarily Chinese (e.g. digest fallback or CN article)."""
-    if (source.image_credit or "").strip() == "日报转述":
+    if (source.image_credit or "").strip() in ("日报转述", "资讯摘要"):
         return True
     excerpt = (source.evidence_text or "").strip()
     if not excerpt:
@@ -363,21 +376,22 @@ def english_brief_plate(
 
 class BookendShot:
     def __init__(self, brief, kind, lang="zh"):
-        self.base = haze(COLORS[0]).copy()
+        ch = channel_for_brief(brief)
+        self.base = haze(ch.palette[0]).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
-        label(d, (110, 74), "AI Daily" if is_en else "AI 快讯", 41, INK, True, lang=lang)
+        label(d, (110, 74), ch.label_en if is_en else ch.label_zh, 41, INK, True, lang=lang)
         display(
             d, (1810, 77), str(brief.date).replace("-", "."), 36, SECOND, anchor="rt"
         )
         d.line((110, 145, 1810, 145), fill=HAIR, width=2)
-        label(d, (111, 355), "DAILY BRIEFING" if is_en else "每日播报", 36 if is_en else 40, COLORS[0], True, lang=lang)
+        label(d, (111, 355), "DAILY BRIEFING" if is_en else "每日播报", 36 if is_en else 40, ch.palette[0], True, lang=lang)
         if is_en:
-            headline = "AI News Briefing" if kind == "opening" else "End of Briefing"
+            headline = ch.bookend_title_en if kind == "opening" else "End of Briefing"
             count_word = "Story" if len(brief.stories) == 1 else "Stories"
             sub = f"{brief.date.strftime('%b %d, %Y')}   /   {len(brief.stories)} {count_word}"
         else:
-            headline = "AI 新闻速报" if kind == "opening" else "本期播报完毕"
+            headline = ch.bookend_title_zh if kind == "opening" else "本期播报完毕"
             sub = f"{brief.date.month} 月 {brief.date.day} 日   /   {len(brief.stories)} 条资讯"
         label(d, (104, 445), headline, 102 if is_en else 112, INK, True, lang=lang)
         label(d, (111, 645), sub, 40 if is_en else 43, SECOND, lang=lang)
@@ -396,11 +410,12 @@ class SectionCardShot:
     """Clean 1.15s Apple-minimalist section interlude card (16:9)."""
 
     def __init__(self, brief, section_name: str, section_num: int, total_sections: int, story_count: int, lang: str = "zh"):
-        self.color = COLORS[(section_num - 1) % len(COLORS)]
+        ch = channel_for_brief(brief)
+        self.color = ch.palette[(section_num - 1) % len(ch.palette)]
         self.base = haze(self.color).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
-        label(d, (110, 74), "AI Daily" if is_en else "AI 快讯", 41, INK, True, lang=lang)
+        label(d, (110, 74), ch.label_en if is_en else ch.label_zh, 41, INK, True, lang=lang)
         display(
             d, (1810, 77), str(brief.date).replace("-", "."), 36, SECOND, anchor="rt"
         )
@@ -420,7 +435,7 @@ class SectionCardShot:
             width=2,
         )
         d.text((132, 372), pill_text, font=face, fill=self.color, anchor="lm")
-        disp_sec = localize_section(section_name, lang)
+        disp_sec = localize_section(section_name, lang, channel=ch.id)
         paragraph(d, 108, 435, disp_sec if is_en else spaced_text(disp_sec), 1600, 150, 100 if is_en else 106, INK, True, lang=lang)
         sub = (
             f"{story_count} {'Story' if story_count == 1 else 'Stories'} in This Section"
@@ -459,11 +474,12 @@ class DigestShot:
         lang: str = "zh",
         sections_override: list[str] | None = None,
     ):
+        ch = channel_for_brief(brief)
         self.brief, self.source, self.beat = brief, source, beat
         self.index, self.current, self.count = index, current, count
         self.lang = lang
         self.secs = max(0.1, len(samples) / rate)
-        self.color = COLORS[index % len(COLORS)]
+        self.color = ch.palette[index % len(ch.palette)]
         self.voice_energy = _voice_energy_curve(samples, rate, fps=25)
         self.kind = beat.graphic
         if self.kind not in {"globe", "agenda", "evidence", "recap", "layers", "selector", "sound", "gauge"}:
@@ -474,11 +490,11 @@ class DigestShot:
         # Keep the top-left icon background clean for live voice-reactive equalizer bars.
         self._icon_box = (102, 58, 144, 110)
         self._icon_bg = np.array(self.base.crop(self._icon_box), dtype=np.uint8)
-        brand = "AI Daily" if is_en else "AI 快讯"
+        brand = ch.label_en if is_en else ch.label_zh
         label(d, (158, 63), brand, 40, INK, True, lang=lang)
         display(d, (383, 73), str(brief.date).replace("-", "."), 31, SECOND)
         story_section = (
-            (getattr(story, "section", "") or localize_section(source.section, lang))
+            (getattr(story, "section", "") or localize_section(source.section, lang, channel=ch.id))
             if is_en
             else (source.section or "要闻")
         )
@@ -493,22 +509,16 @@ class DigestShot:
         sections = (
             list(dict.fromkeys(sections_override))
             if sections_override
-            else list(dict.fromkeys(localize_section(s.section, lang) for s in brief.stories))
+            else list(dict.fromkeys(localize_section(s.section, lang, channel=ch.id) for s in brief.stories))
         )
-        if brief.digest_url:
+        is_daily = getattr(brief, "is_daily", bool(brief.digest_url))
+        if is_daily:
             display(d, (595, 73), f"{index + 1:02}  /  {len(brief.stories):02}", 30, SECOND)
         # Fit all unique sections cleanly in the top-right masthead (shorten only if needed).
-        max_nav_w = 1010 if brief.digest_url else 1180
+        max_nav_w = 1010 if is_daily else 1180
         nav_sz = 25 if is_en and len(sections) >= 4 else (27 if len(sections) >= 4 else 30)
         nav_gap = 28 if is_en and len(sections) >= 4 else (34 if len(sections) >= 4 else 52)
-        short_map = {
-            "产品与功能更新": "产品更新",
-            "行业展望与社会影响": "行业展望",
-            "开源TOP项目": "开源项目",
-            "Product Updates": "Products",
-            "Industry & Policy": "Industry",
-            "AI Research": "Research",
-        }
+        short_map = {**ch.section_short}
         labels = list(sections)
         total_w = sum(math.ceil(d.textlength(n, font=font(nav_sz, True, lang))) for n in labels) + nav_gap * max(0, len(labels) - 1)
         if total_w > max_nav_w:
@@ -559,7 +569,7 @@ class DigestShot:
                     host,
                     self.color,
                     bool(source.evidence_terms),
-                    readable_crop=bool(brief.digest_url),
+                    readable_crop=is_daily,
                     lang=lang,
                 )
             self.supporting = None
@@ -845,21 +855,22 @@ def portrait_evidence_plate(path, publisher, host, color, lang="zh", plate_h: in
 
 class PortraitBookendShot:
     def __init__(self, brief, kind, lang="zh"):
-        self.base = haze(COLORS[0], (PW, PH)).copy()
+        ch = channel_for_brief(brief)
+        self.base = haze(ch.palette[0], (PW, PH)).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
-        label(d, (72, 110), "AI Daily" if is_en else "AI 快讯", 44, INK, True, lang=lang)
+        label(d, (72, 110), ch.label_en if is_en else ch.label_zh, 44, INK, True, lang=lang)
         display(
             d, (PW - 72, 116), str(brief.date).replace("-", "."), 34, SECOND, anchor="rt"
         )
         d.line((72, 186, PW - 72, 186), fill=HAIR, width=2)
-        label(d, (PW / 2, 290), "DAILY BRIEFING" if is_en else "每日播报", 36 if is_en else 40, COLORS[0], True, anchor="mt", lang=lang)
+        label(d, (PW / 2, 290), "DAILY BRIEFING" if is_en else "每日播报", 36 if is_en else 40, ch.palette[0], True, anchor="mt", lang=lang)
         if is_en:
-            headline = "AI News Briefing" if kind == "opening" else "End of Briefing"
+            headline = ch.bookend_title_en if kind == "opening" else "End of Briefing"
             count_word = "Story" if len(brief.stories) == 1 else "Stories"
             sub = f"{brief.date.strftime('%b %d, %Y')}   /   {len(brief.stories)} {count_word}"
         else:
-            headline = "AI 新闻速报" if kind == "opening" else "本期播报完毕"
+            headline = ch.bookend_title_zh if kind == "opening" else "本期播报完毕"
             sub = f"{brief.date.month} 月 {brief.date.day} 日   /   {len(brief.stories)} 条资讯"
         label(d, (PW / 2, 370), headline, 86 if is_en else 96, INK, True, anchor="mt", lang=lang)
         label(d, (PW / 2, 515), sub, 36 if is_en else 38, SECOND, anchor="mt", lang=lang)
@@ -878,11 +889,12 @@ class PortraitSectionCardShot:
     """Clean 1.15s section interlude card (9:16 portrait)."""
 
     def __init__(self, brief, section_name: str, section_num: int, total_sections: int, story_count: int, lang: str = "zh"):
-        self.color = COLORS[(section_num - 1) % len(COLORS)]
+        ch = channel_for_brief(brief)
+        self.color = ch.palette[(section_num - 1) % len(ch.palette)]
         self.base = haze(self.color, (PW, PH)).copy()
         d = ImageDraw.Draw(self.base)
         is_en = lang == "en"
-        label(d, (72, 110), "AI Daily" if is_en else "AI 快讯", 44, INK, True, lang=lang)
+        label(d, (72, 110), ch.label_en if is_en else ch.label_zh, 44, INK, True, lang=lang)
         display(
             d, (PW - 72, 116), str(brief.date).replace("-", "."), 34, SECOND, anchor="rt"
         )
@@ -903,7 +915,7 @@ class PortraitSectionCardShot:
             width=2,
         )
         d.text((PW / 2, 749), pill_text, font=face, fill=self.color, anchor="mm")
-        disp_sec = localize_section(section_name, lang)
+        disp_sec = localize_section(section_name, lang, channel=ch.id)
         paragraph(d, 80, 825, disp_sec if is_en else spaced_text(disp_sec), PW - 160, 220, 84 if is_en else 92, INK, True, center=True, lang=lang)
         sub = (
             f"{story_count} {'Story' if story_count == 1 else 'Stories'} in This Section"
@@ -942,11 +954,12 @@ class PortraitDigestShot:
         lang: str = "zh",
         sections_override: list[str] | None = None,
     ):
+        ch = channel_for_brief(brief)
         self.brief, self.source, self.beat = brief, source, beat
         self.index, self.current, self.count = index, current, count
         self.lang = lang
         self.secs = max(0.1, len(samples) / rate)
-        self.color = COLORS[index % len(COLORS)]
+        self.color = ch.palette[index % len(ch.palette)]
         self.voice_energy = _voice_energy_curve(samples, rate, fps=25)
         self.base = haze(self.color, (PW, PH)).copy()
         d = ImageDraw.Draw(self.base)
@@ -956,13 +969,13 @@ class PortraitDigestShot:
         self._plate_h = 600
         self._icon_box = (68, 102, 112, 154)
         self._icon_bg = np.array(self.base.crop(self._icon_box), dtype=np.uint8)
-        label(d, (124, 108), "AI Daily" if is_en else "AI 快讯", 40, INK, True, lang=lang)
+        label(d, (124, 108), ch.label_en if is_en else ch.label_zh, 40, INK, True, lang=lang)
         counter = f"{index + 1:02}  /  {len(brief.stories):02}"
         display(d, (PORTRAIT_RIGHT, 114), counter, 34, SECOND, anchor="rt")
         d.line((PORTRAIT_LEFT, 184, PORTRAIT_RIGHT, 184), fill=HAIR, width=2)
 
         story_section = (
-            (getattr(story, "section", "") or localize_section(source.section, lang))
+            (getattr(story, "section", "") or localize_section(source.section, lang, channel=ch.id))
             if is_en
             else (source.section or "要闻")
         )

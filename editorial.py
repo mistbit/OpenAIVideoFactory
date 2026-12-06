@@ -10,6 +10,8 @@ from typing import Annotated, Literal
 from openai import BadRequestError, OpenAI
 from pydantic import BaseModel, Field, HttpUrl, StringConstraints, model_validator
 
+from channels import channel_for_brief
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 class Chart(BaseModel):
@@ -69,16 +71,22 @@ class Source(BaseModel):
 
 class Brief(BaseModel):
     date: date
+    channel: str = "ai"
+    curated: bool = False
     digest_url: HttpUrl | None = None
     edition_style: Literal["paper", "studio", "briefing"] | None = None
     date_basis: str = ""
     stories: list[Source] = Field(min_length=1)
 
+    @property
+    def is_daily(self) -> bool:
+        return bool(self.digest_url) or self.curated
+
     @model_validator(mode="after")
     def unique_ids(self):
         if len({s.id for s in self.stories}) != len(self.stories):
             raise ValueError("素材 id 重复")
-        if self.date_basis and not self.digest_url and any(s.publication_date != self.date for s in self.stories):
+        if self.date_basis and not self.is_daily and any(s.publication_date != self.date for s in self.stories):
             raise ValueError("单日稿每条原文的发布日期须与期号一致")
         return self
 
@@ -193,7 +201,7 @@ highlights（三条短语，每条不超过 16 字，写具体变化或条件）
         max_tokens = max(5000, int(os.getenv("MAGPIE_MAX_TOKENS", "6000")))
     except ValueError:
         max_tokens = 6000
-    effort = os.getenv("MAGPIE_REASONING_EFFORT", "low").strip().lower()
+    effort = os.getenv("MAGPIE_REASONING_EFFORT", "").strip().lower()
     extra_kwargs = (
         {"reasoning_effort": effort}
         if effort and effort not in ("off", "none", "default")
@@ -240,18 +248,20 @@ def generate_edition_titles(
     if not key:
         raise ValueError("请在 .env 中设置 MAGPIE_API_KEY")
     model = os.environ.get("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017")
-    effort = os.getenv("MAGPIE_REASONING_EFFORT", "low").strip().lower()
+    effort = os.getenv("MAGPIE_REASONING_EFFORT", "").strip().lower()
     extra_kwargs = (
         {"reasoning_effort": effort}
         if effort and effort not in ("off", "none", "default")
         else {}
     )
+    ch = channel_for_brief(brief)
     digest_lines = [
         f"{i}. [{copy.section or src.section}] {copy.headline}: {copy.narration[0] if copy.narration else ''}"
         for i, (src, copy) in enumerate(zip(brief.stories, script.stories, strict=True), 1)
     ]
     if lang == "en":
-        prompt = """You are a top YouTube tech & AI channel strategist crafting high-CTR English metadata.
+        if ch.id == "ai":
+            prompt = """You are a top YouTube tech & AI channel strategist crafting high-CTR English metadata.
 Return strictly valid JSON:
 {
   "titles": [
@@ -267,6 +277,24 @@ Rules:
 3. Strictly factual — preserve attributions ("reportedly", "according to...", "under review") and never fabricate claims or use cheap ALL-CAPS clickbait ("INSANE!", "SHOCKING!").
 4. Leverage real numbers, major AI lab contrasts, and clear developer/user impact.
 5. tags: 6-10 high-intent English YouTube SEO tags (without #)."""
+        else:
+            tags_json = json.dumps(list(ch.example_tags_en) + ["..."], ensure_ascii=False)
+            prompt = f"""You are {ch.title_role_en} crafting high-CTR English metadata.
+Return strictly valid JSON:
+{{
+  "titles": [
+    {{"style": "Style Name", "title": "YouTube Video Title", "reason": "Why it hooks viewers (<= 14 words)"}}
+  ],
+  "description_long": "YouTube description (130-240 words): 1 punchy hook line + blank line + 4-5 bullet highlights starting with '• ' covering the biggest stories with real numbers/impact + 1 natural closing CTA asking a specific question for the comments.",
+  "description_short": "Concise YouTube description (35-65 words): summarize 2-3 key stories and their practical impact.",
+  "tags": {tags_json}
+}}
+Rules:
+1. Generate exactly 5 distinct English titles with styles in order: "Numbers", "Roundup", "Curiosity", "Builder", "Short".
+2. First 4 titles: 44-68 characters (never truncated awkwardly on YouTube). "Short" title: 26-48 characters.
+3. Strictly factual — preserve attributions ("reportedly", "according to...", "under review") and never fabricate claims or use cheap ALL-CAPS clickbait ("INSANE!", "SHOCKING!").
+4. Leverage concrete specs, shipments, financials, or launch milestones and clear industry/consumer impact.
+5. tags: 6-10 high-intent English YouTube SEO tags (without #)."""
         user_lines = [f"Edition Date: {brief.date} ({len(digest_lines)} stories)", *digest_lines]
         if previous:
             user_lines.append("Avoid repeating these earlier titles: " + " / ".join(previous[:8]))
@@ -274,7 +302,8 @@ Rules:
             user_lines.append("Additional style preference: " + style_hint.strip()[:100])
         retry_msg = "Return strictly valid JSON with titles (5 items), description_long, description_short, and tags."
     else:
-        prompt = """你为 B 站的中文科技日报撰写准确、易读的发布标题与简介。
+        if ch.id == "ai":
+            prompt = """你为 B 站的中文科技日报撰写准确、易读的发布标题与简介。
 严格返回 JSON 对象：
 {
   "titles": [
@@ -289,6 +318,24 @@ Rules:
 2. 前 4 个标题 18-32 字，「短平快」12-18 字。
 3. 严禁虚构事实或夸大未证实结论（未证实/预测保留「据称/预计/审查」），严禁低俗震惊体（不用「震惊！」「炸裂！」）。
 4. 善用真实数字、大厂同框反差和清晰看点；中英文与数字之间留空格。
+5. tags 提供 5-7 个精准标签（不带 # 号）。"""
+        else:
+            tags_json = json.dumps(list(ch.example_tags_zh) + ["..."], ensure_ascii=False)
+            prompt = f"""你为{ch.title_role_zh}撰写准确、易读的发布标题与简介。
+严格返回 JSON 对象：
+{{
+  "titles": [
+    {{"style": "风格名", "title": "视频主标题", "reason": "16字内说明抓手"}}
+  ],
+  "description_long": "适合 B 站的详细版简介（180至380字）：1句吸引人的开篇导语 + 换行后用「·」列出本期最重磅的 4-5 条核心看点（每条1句带关键数字/影响）+ 末尾1句自然互动引导（如欢迎评论区讨论）",
+  "description_short": "适合 B 站的精简版简介（75至135字）：简要串联 2-3 条核心新闻和实际影响",
+  "tags": {tags_json}
+}}
+要求：
+1. titles 生成 5 个不同风格的高点击率中文标题，风格依次为：「数字冲击」「头条合集」「悬念反差」「极客聚焦」「短平快」。
+2. 前 4 个标题 18-32 字，「短平快」12-18 字。
+3. 严禁虚构事实或夸大未证实结论（未证实/预测保留「据称/预计/审查」），严禁低俗震惊体（不用「震惊！」「炸裂！」）。
+4. 善用真实规格参数、出货/销量、大厂同框反差和清晰看点；中英文与数字之间留空格。
 5. tags 提供 5-7 个精准标签（不带 # 号）。"""
         user_lines = [f"期号：{brief.date}（共 {len(digest_lines)} 条资讯）", *digest_lines]
         if previous:

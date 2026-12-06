@@ -25,7 +25,7 @@ async page => {
     const story=spec.items[i];
     if(!matches[i].includes(story.topic)) throw Error('条目标题与网页不同 '+story.id);
     await page.locator('[data-issue-row="'+i+'"]').screenshot({path:story.fallback,animations:'disabled',timeout:6000});
-    result[i]={id:story.id, type:'日报转述',url:spec.issue,file:story.fallback,excerpt:matches[i]};
+    result[i]={id:story.id, type:spec.issue?'日报转述':'资讯摘要',url:spec.issue||story.url,file:story.fallback,excerpt:matches[i]};
   }
   let next=0;
   const skipHosts = Array.isArray(spec.skipHosts) ? spec.skipHosts : ['weixin.sogou.com'];
@@ -46,9 +46,19 @@ async page => {
           if(!resp || !resp.ok()) throw Error('来源 HTTP '+resp?.status());
           let el=post?source.locator('[data-testid="tweetText"]:visible').first()
             :paper?source.locator('blockquote.abstract:visible').first()
-            :source.locator('article p:visible,main article p:visible,#js_content p:visible,main p:visible').filter({hasText:/.{60}/}).first();
+            :source.locator('article p:visible,main article p:visible,#js_content p:visible,#paragraph p:visible,.post_content p:visible,.entry-content p:visible,main p:visible').filter({hasText:/.{60}|[\u4e00-\u9fff].{24,}/}).first();
           await el.waitFor({timeout:5000});
-          if (post) {
+          if (!post) {
+            // Hide fixed cookie/consent overlays so evidence paragraphs are clean.
+            await source.evaluate(() => {
+              for (const node of document.querySelectorAll('[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="onetrust" i],[class*="gdpr" i]')) {
+                const st = getComputedStyle(node);
+                if (st.position === 'fixed' || st.position === 'sticky') {
+                  node.style.display = 'none';
+                }
+              }
+            }).catch(() => {});
+          } else {
             await source.evaluate(() => {
               for (const node of document.querySelectorAll('a, button, span')) {
                 const t = (node.textContent || '').trim();
@@ -82,9 +92,16 @@ async page => {
           }
           if(citedPost) {result[i]=citedPost;continue;}
           if(txt.length<12 || /enable javascript|verify you are human|consent to|cookies to continue|验证后继续/i.test(txt)) throw Error('正文不可读');
+          await el.scrollIntoViewIfNeeded().catch(()=>{});
           const bounds=await el.boundingBox();
           if(!bounds || bounds.width<160 || bounds.height>1800) throw Error('正文截图尺寸异常');
-          await el.screenshot({path:story.original,animations:'disabled',timeout:5000});
+          if(!post && bounds.height<=690) {
+            const x=Math.max(0,bounds.x-10), y=Math.max(0,bounds.y-8);
+            const w=Math.min(1000-x,bounds.width+20), h=Math.min(740-y,bounds.height+16);
+            await source.screenshot({path:story.original,clip:{x,y,width:w,height:h},animations:'disabled',timeout:8000});
+          } else {
+            await el.screenshot({path:story.original,animations:'disabled',timeout:8000});
+          }
           result[i]={id:story.id,type:post?'X 原帖':paper?'论文摘要':'引用页正文',url:source.url(),file:story.original,excerpt:txt};
         } catch(err) {result[i].detail=String(err).split('\n')[0].slice(0,180);}
       }

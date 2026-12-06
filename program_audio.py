@@ -11,6 +11,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from scipy.signal import resample_poly
 
+from channels import channel_for_root, get_channel
 from narration import read_pcm
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
@@ -97,10 +98,17 @@ class ProgramSettings(BaseModel):
     def single_paragraph(cls, value):
         return " ".join(value.split())
 
-    def opening_text(self, script=None, lang: str | None = None, *, issue_date: date) -> str:
+    def opening_text(
+        self,
+        script=None,
+        lang: str | None = None,
+        *,
+        issue_date: date,
+        channel: str = "ai",
+    ) -> str:
         """The dateline belongs to the issue, not the machine clock or render time."""
         target = lang or self.language
-        copy = self._opening_copy(script, target)
+        copy = self._opening_copy(script, target, channel=channel)
         if not copy:
             return ""
         if target == "en":
@@ -108,25 +116,27 @@ class ProgramSettings(BaseModel):
             return f"It's {month} {issue_date.day}, {issue_date.year}. {copy}"
         return f"今天是{issue_date.year:04d}年{issue_date.month}月{issue_date.day}日。{copy}"
 
-    def _opening_copy(self, script, lang: str) -> str:
+    def _opening_copy(self, script, lang: str, *, channel: str = "ai") -> str:
         """The configurable line (or optional highlights) after the date."""
+        ch = get_channel(channel)
         if lang == "en":
             if not self.opening_en:
                 return ""
             if self.dynamic_opening and script is not None and getattr(script, "stories", None):
                 titles = [s.headline.strip(".!? ") for s in script.stories[:2] if s.headline.strip()]
                 total = len(script.stories)
+                topic_en = ch.dynamic_topic_en
                 if len(titles) >= 2 and total > 2:
-                    candidate = f"Today in AI: {titles[0]}, {titles[1]}, and {total - 2} more stories."
+                    candidate = f"Today in {topic_en}: {titles[0]}, {titles[1]}, and {total - 2} more stories."
                     if len(candidate) <= 210:
                         return candidate
                 if len(titles) >= 2:
-                    candidate = f"Today in AI: {titles[0]} and {titles[1]}."
+                    candidate = f"Today in {topic_en}: {titles[0]} and {titles[1]}."
                     if len(candidate) <= 210:
                         return candidate
                 if titles:
                     more = f", plus {total - 1} more stories" if total > 1 else ""
-                    candidate = f"Today in AI: {titles[0]}{more}."
+                    candidate = f"Today in {topic_en}: {titles[0]}{more}."
                     if len(candidate) <= 210:
                         return candidate
             return self.opening_en
@@ -135,12 +145,13 @@ class ProgramSettings(BaseModel):
         if self.dynamic_opening and script is not None and getattr(script, "stories", None):
             titles = [s.headline.strip("。！？ ") for s in script.stories[:2] if s.headline.strip()]
             total = len(script.stories)
+            topic_zh = ch.dynamic_topic_zh
             if len(titles) >= 2:
-                candidate = f"今天带你关注{titles[0]}、{titles[1]}等{total}条AI资讯。"
+                candidate = f"今天带你关注{titles[0]}、{titles[1]}等{total}条{topic_zh}。"
                 if len(candidate) <= 88:
                     return candidate
             if titles:
-                candidate = f"今天带你关注{titles[0]}等{total}条AI资讯。"
+                candidate = f"今天带你关注{titles[0]}等{total}条{topic_zh}。"
                 if len(candidate) <= 88:
                     return candidate
         return self.opening
@@ -149,8 +160,18 @@ class ProgramSettings(BaseModel):
         target = lang or self.language
         return self.closing_en if target == "en" else self.closing
 
-    def narration(self, lines, script=None, lang: str | None = None, *, issue_date: date):
-        opening = self.opening_text(script, lang=lang, issue_date=issue_date)
+    def narration(
+        self,
+        lines,
+        script=None,
+        lang: str | None = None,
+        *,
+        issue_date: date,
+        channel: str = "ai",
+    ):
+        opening = self.opening_text(
+            script, lang=lang, issue_date=issue_date, channel=channel
+        )
         closing = self.closing_text(lang=lang)
         return (
             ([opening] if opening else [])
@@ -158,7 +179,15 @@ class ProgramSettings(BaseModel):
             + ([closing] if closing else [])
         )
 
-    def render_key(self, script, extra_key: str = "", lang: str | None = None, *, issue_date: date):
+    def render_key(
+        self,
+        script,
+        extra_key: str = "",
+        lang: str | None = None,
+        *,
+        issue_date: date,
+        channel: str = "ai",
+    ):
         target = lang or self.language
         # The actual dateline is part of the film as well as the cached voice take.
         base_settings = self.model_dump_json(
@@ -169,9 +198,13 @@ class ProgramSettings(BaseModel):
             + script.model_dump_json().encode()
             + base_settings.encode()
         )
-        opening = self.opening_text(script, lang=target, issue_date=issue_date)
+        opening = self.opening_text(
+            script, lang=target, issue_date=issue_date, channel=channel
+        )
         if opening:
             content += b"\0dated-opening-v1\0" + opening.encode()
+        if channel != "ai":
+            content += b"\0channel\0" + channel.encode()
         if self.page_turn and self.volume:
             content += hashlib.sha256(TURN_FILE.read_bytes()).digest()
         has_new = (
@@ -247,10 +280,21 @@ class ProgramSettings(BaseModel):
         return bed * ((self.bgm_volume / 100.0) * 0.45)
 
 
-def load_program(root):
-    path = root / ".program-settings.json"
-    return (
-        ProgramSettings.model_validate_json(path.read_bytes())
-        if path.is_file()
-        else ProgramSettings()
+def default_program_for_channel(channel_id: str | None = None) -> ProgramSettings:
+    """Return channel-specific default sound and bookend settings."""
+    ch = get_channel(channel_id)
+    return ProgramSettings(
+        opening=ch.default_opening,
+        closing=ch.default_closing,
+        opening_en=ch.default_opening_en,
+        closing_en=ch.default_closing_en,
+        en_voice=ch.default_en_voice,
     )
+
+
+def load_program(root, *, channel: str | None = None):
+    path = Path(root) / ".program-settings.json"
+    if path.is_file():
+        return ProgramSettings.model_validate_json(path.read_bytes())
+    resolved = channel or channel_for_root(root).id
+    return default_program_for_channel(resolved)

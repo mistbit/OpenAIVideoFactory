@@ -332,16 +332,17 @@ def delivery_stage(target):
             job_progress.observer = observer
 
 
-def film_result(eid, target, version):
+def film_result(eid, target, version, channel="ai"):
+    suffix = f"?channel={channel}" if channel != "ai" else ""
     return {
         "target": target,
         "lang": TARGETS[target].lang,
-        "film": f"/media/{eid}/film/{version}/video.mp4",
+        "film": f"/media/{eid}/film/{version}/video.mp4{suffix}",
         "version": version,
     }
 
 
-def render_deliveries(folder, targets, program, versions=None):
+def render_deliveries(folder, targets, program, versions=None, *, channel="ai"):
     """Attempt each selected destination independently using the same edition and snapshots."""
     from editorial import Brief
     from hexmedia import ensure_script
@@ -349,6 +350,7 @@ def render_deliveries(folder, targets, program, versions=None):
 
     eid = f"{folder.parent.name}_{folder.name}"
     brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+    resolved_channel = brief.channel or channel
     versions = dict(versions or {})
     result = {"edition": eid, "deliveries": {}, "failures": {}, "versions": versions}
     for target in targets:
@@ -360,7 +362,7 @@ def render_deliveries(folder, targets, program, versions=None):
                     versions[lang] = snapshot_copy(folder, brief, lang)
                 snapshot = folder / ".editor" / "scripts" / (versions[lang] + ".json")
                 version = worker("render", folder, snapshot, "", program=program, target=target)
-                result["deliveries"][target] = film_result(eid, target, version)
+                result["deliveries"][target] = film_result(eid, target, version, resolved_channel)
         except Exception as exc:
             # Report this destination but continue with the other selected versions.
             traceback.print_tb(exc.__traceback__)
@@ -376,6 +378,8 @@ def execute(root, task):
     from datetime import date
     from types import SimpleNamespace
 
+    from channels import channel_for_root
+    from curated_news import run_channel_edition
     from editorial import Brief
     from hexmedia import ensure_script
     from hexnews import run_edition
@@ -386,21 +390,30 @@ def execute(root, task):
     if kind not in STAGES:
         raise ValueError("此任务类型已停用")
     lang = task.get("lang", "zh")
+    channel = task.get("channel") or channel_for_root(root).id
     if kind in ("daily", "prepare"):
         if eid := task.get("edition"):
             day, key = eid.split("_")
             folder = root / day / key
         else:
             langs = ("zh", "en") if lang == "both" else (lang,)
-            folder = run_edition(
-                SimpleNamespace(date=date.fromisoformat(task["day"]), output_dir=root, html=None, topics_only=False),
-                languages=langs if kind == "prepare" else (),
-            )
+            if channel == "ai":
+                folder = run_edition(
+                    SimpleNamespace(date=date.fromisoformat(task["day"]), output_dir=root, html=None, topics_only=False),
+                    languages=langs if kind == "prepare" else (),
+                )
+            else:
+                folder = run_channel_edition(
+                    channel,
+                    day=date.fromisoformat(task["day"]),
+                    output_dir=root,
+                    languages=langs if kind == "prepare" else (),
+                )
             eid = f"{folder.parent.name}_{folder.name}"
         if kind == "prepare":
-            return {"edition": eid, "lang": "en" if lang == "en" else "zh"}
-        program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root)
-        return render_deliveries(folder, daily_targets(task), program, versions=task.get("versions"))
+            return {"edition": eid, "lang": "en" if lang == "en" else "zh", "channel": channel}
+        program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root, channel=channel)
+        return render_deliveries(folder, daily_targets(task), program, versions=task.get("versions"), channel=channel)
 
     eid = task["edition"]
     day, key = eid.split("_")
@@ -409,16 +422,17 @@ def execute(root, task):
     if kind == "translate":
         brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
         ensure_script(brief, folder, lang=target_lang)
-        return {"edition": eid, "lang": target_lang}
+        return {"edition": eid, "lang": target_lang, "channel": channel}
 
     snapshot = folder / ".editor" / "scripts" / (task["version"] + ".json")
-    program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root)
+    program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root, channel=channel)
     if kind == "voice":
         audio = worker(kind, folder, snapshot, task["story"], program=program, lang=target_lang)
+        suffix = f"?channel={channel}" if channel != "ai" else ""
         return {
             "edition": eid,
             "lang": target_lang,
-            "audio": f"/media/{eid}/audio/{audio.name}",
+            "audio": f"/media/{eid}/audio/{audio.name}{suffix}",
             "story": task["story"],
         }
     if kind == "voice_all":
@@ -426,7 +440,7 @@ def execute(root, task):
         return {"edition": eid, "lang": target_lang, "voiced": count}
     target = task.get("target") or full_target(target_lang)
     version = worker("render", folder, snapshot, "", program=program, target=target)
-    return {"edition": eid, **film_result(eid, target, version)}
+    return {"edition": eid, **film_result(eid, target, version, channel)}
 
 
 def drain(root, *, idle_seconds: float = 0.0):

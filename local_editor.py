@@ -23,6 +23,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from channels import (
+    CHANNELS,
+    DEFAULT_CHANNEL,
+    channel_for_brief,
+    channel_for_root,
+    channel_metadata,
+    get_channel,
+)
 from digest import localize_section
 from editorial import Brief, Script, generate_edition_titles, save_json
 from hexmedia import (
@@ -205,7 +213,7 @@ def snapshot_copy(folder, brief, lang, *, expected_version=None):
         return version
 
 
-def delivery_info(folder, eid, target, program, inputs):
+def delivery_info(folder, eid, target, program, inputs, *, channel: str = DEFAULT_CHANNEL):
     info = {"has_script": inputs is not None, "story_count": 0, "film": None}
     if inputs is None:
         return info
@@ -223,6 +231,7 @@ def delivery_info(folder, eid, target, program, inputs):
         versions.append(read(latest).get("version"))
     if target.id == "bilibili":
         versions.append("original")
+    suffix = f"?channel={channel}" if channel != DEFAULT_CHANNEL else ""
     for version in dict.fromkeys(versions):
         if not version or (version != "original" and not re.fullmatch(r"[a-f0-9]{24}", version)):
             continue
@@ -236,9 +245,9 @@ def delivery_info(folder, eid, target, program, inputs):
             continue
         base = f"/media/{eid}/film/{version}"
         info["film"] = {
-            "url": base + "/video.mp4",
-            "srt_url": base + "/captions.srt" if (place / "captions.srt").is_file() else None,
-            "cover_url": base + "/cover.jpg" if (place / "cover.jpg").is_file() else None,
+            "url": base + "/video.mp4" + suffix,
+            "srt_url": (base + "/captions.srt" + suffix) if (place / "captions.srt").is_file() else None,
+            "cover_url": (base + "/cover.jpg" + suffix) if (place / "cover.jpg").is_file() else None,
             "current": (original_key if version == "original" else version) == key,
             "seconds": quality["duration_seconds"],
             "chapters": read(place / "chapters.json"),
@@ -312,6 +321,7 @@ class Task(BaseModel):
     lang: Literal["zh", "en", "both"] | None = None
     target: TargetId | None = None
     targets: list[TargetId] | None = Field(default=None, min_length=1, max_length=3)
+    channel: str = DEFAULT_CHANNEL
 
 
 class RuntimeSettingsUpdate(BaseModel):
@@ -339,16 +349,72 @@ class TitleSelectRequest(BaseModel):
     lang: Literal["zh", "en"] = "zh"
 
 
-def create_app(root):
+def create_app(root, *, channel_roots: dict[str, Path] | None = None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    default_ch = channel_for_root(root)
+    if channel_roots is not None:
+        roots = {cid: Path(p).resolve() for cid, p in channel_roots.items()}
+        roots.setdefault(default_ch.id, root)
+    else:
+        roots = {default_ch.id: root}
+        for cid, ch_obj in CHANNELS.items():
+            if cid in roots:
+                continue
+            if root.name == default_ch.storage_subdir:
+                roots[cid] = (root.parent / ch_obj.storage_subdir).resolve()
+            else:
+                roots[cid] = (root / ".channels" / cid).resolve()
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
     )
     lock = threading.RLock()
-    store = TaskStore(root)
-    store.recover_if_needed()
+    stores: dict[str, TaskStore] = {default_ch.id: TaskStore(roots[default_ch.id])}
+    stores[default_ch.id].recover_if_needed()
+    for cid, ch_root in roots.items():
+        if cid not in stores and (ch_root / ".tasks" / "history.sqlite3").is_file():
+            stores[cid] = TaskStore(ch_root)
+            stores[cid].recover_if_needed()
+
+    def ctx(channel: str | None = None):
+        try:
+            ch_obj = get_channel(channel or DEFAULT_CHANNEL)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        ch_root = roots.get(ch_obj.id) or (root / ".channels" / ch_obj.id).resolve()
+        ch_root.mkdir(parents=True, exist_ok=True)
+        with lock:
+            if ch_obj.id not in stores:
+                stores[ch_obj.id] = TaskStore(ch_root)
+                stores[ch_obj.id].recover_if_needed()
+            ch_store = stores[ch_obj.id]
+        return ch_obj, ch_root, ch_store
+
+    def media_suffix(ch_obj):
+        return f"?channel={ch_obj.id}" if ch_obj.id != DEFAULT_CHANNEL else ""
+
+    def channel_active_counts() -> dict[str, int]:
+        counts: dict[str, int] = {}
+        with lock:
+            for cid in CHANNELS:
+                store = stores.get(cid)
+                if store is None:
+                    ch_root = roots.get(cid) or (root / ".channels" / cid).resolve()
+                    if (ch_root / ".tasks" / "history.sqlite3").is_file():
+                        store = TaskStore(ch_root)
+                        store.recover_if_needed()
+                        stores[cid] = store
+                if store is not None:
+                    n = sum(
+                        1
+                        for t in store.history()
+                        if t.get("state") in ("running", "queued")
+                    )
+                    if n:
+                        counts[cid] = n
+        return counts
 
     @app.middleware("http")
     async def local_writes(request: Request, call_next):
@@ -359,24 +425,29 @@ def create_app(root):
             return JSONResponse({"detail": "请从本地编辑室操作"}, status_code=403)
         return await call_next(request)
 
-    def folder_for(eid):
+    def folder_for(ch_root: Path, eid: str):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_[a-f0-9]{12}", eid):
             raise HTTPException(404, "找不到这一期")
         day, key = eid.split("_")
-        folder = root / day / key
+        folder = ch_root / day / key
         if not (folder / "brief.json").is_file():
             raise HTTPException(404, "本期素材尚未就绪")
         return folder
 
     @app.get("/api/library")
-    def library():
+    def library(channel: str | None = None):
+        ch_obj, ch_root, ch_store = ctx(channel or default_ch.id)
         with lock:
             return {
+                "channel": ch_obj.id,
+                "default_channel": default_ch.id,
+                "channels": [channel_metadata(c) for c in CHANNELS.values()],
+                "channel_active": channel_active_counts(),
                 "editions": [
                     {"id": p.parent.name + "_" + p.name, "date": p.parent.name}
-                    for p in editions(root)
+                    for p in editions(ch_root)
                 ],
-                "job": current_job(),
+                "job": current_job(ch_store),
                 "today": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
                 "targets": [
                     {"id": p.id, "label": p.label, "lang": p.lang, "aspect": p.aspect,
@@ -386,17 +457,20 @@ def create_app(root):
             }
 
     @app.get("/api/edition/{eid}")
-    def edition(eid: str, lang: str = "zh"):
+    def edition(eid: str, lang: str = "zh", channel: str = DEFAULT_CHANNEL):
         target_lang = norm_lang(lang)
-        folder = folder_for(eid)
+        ch_obj, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        brief_ch = channel_for_brief(raw_brief)
         available_langs = [
             code
             for code in ("zh", "en")
             if script_path_for(folder, code).is_file()
         ]
-        program = load_program(root)
+        program = load_program(ch_root, channel=ch_obj.id)
         base = f"/media/{eid}"
+        suffix = media_suffix(ch_obj)
         default_order = [s.id for s in raw_brief.stories]
         copies = {}
         publishes = {}
@@ -410,7 +484,9 @@ def create_app(root):
         for key, target in TARGETS.items():
             content = copies.get(target.lang)
             inputs = (raw_brief, content[0], content[2], default_order) if content else None
-            deliveries[key] = delivery_info(folder, eid, target, program, inputs)
+            deliveries[key] = delivery_info(
+                folder, eid, target, program, inputs, channel=ch_obj.id
+            )
             if target.story_limit is None:
                 deliveries[key]["publish"] = publishes.get(target.lang)
 
@@ -419,22 +495,48 @@ def create_app(root):
                 [
                     {
                         "label": s.image_credit or "原文截图",
-                        "image": f"{base}/evidence/{s.id}/main",
+                        "image": f"{base}/evidence/{s.id}/main{suffix}",
                         "url": str(s.evidence_page or s.url),
                     }
                 ]
                 if s.evidence_image
                 else []
             )
-            if s.supporting_image:
+            if s.supporting_image and raw_brief.digest_url:
                 items.append(
                     {
                         "label": "日报摘录",
-                        "image": f"{base}/evidence/{s.id}/digest",
+                        "image": f"{base}/evidence/{s.id}/digest{suffix}",
                         "url": str(raw_brief.digest_url),
                     }
                 )
             return items
+
+        source_desc = (
+            str(raw_brief.digest_url)
+            if raw_brief.digest_url
+            else brief_ch.source_label_zh
+        )
+        coverage_data = None
+        cov_file = folder / "coverage.json"
+        if cov_file.is_file():
+            try:
+                raw_cov = read(cov_file)
+                srcs = raw_cov.get("sources") if isinstance(raw_cov, dict) else None
+                if isinstance(srcs, list) and srcs:
+                    ok_count = sum(
+                        1
+                        for item in srcs
+                        if isinstance(item, dict) and item.get("state") == "ok"
+                    )
+                    coverage_data = {
+                        "total": len(srcs),
+                        "ok": ok_count,
+                        "failed": len(srcs) - ok_count,
+                        "sources": srcs,
+                    }
+            except (OSError, ValueError):
+                coverage_data = None
 
         if not script_path_for(folder, target_lang).is_file():
             preview_rows = [
@@ -442,7 +544,11 @@ def create_app(root):
                     "id": s.id,
                     "title": s.topic,
                     "topic": s.topic,
-                    "section": localize_section(s.section, target_lang) if target_lang == "en" else s.section,
+                    "section": (
+                        localize_section(s.section, target_lang, channel=brief_ch.id)
+                        if target_lang == "en"
+                        else s.section
+                    ),
                     "text": "",
                     "edited": False,
                     "excluded": False,
@@ -455,12 +561,15 @@ def create_app(root):
             ]
             return {
                 "id": eid,
+                "channel": ch_obj.id,
+                "channel_info": channel_metadata(ch_obj),
                 "lang": target_lang,
                 "available_langs": available_langs,
                 "has_script": False,
                 "en_voice": program.en_voice,
                 "date": str(raw_brief.date),
-                "source": str(raw_brief.digest_url),
+                "source": source_desc,
+                "coverage": coverage_data,
                 "stories": preview_rows,
                 "version": "",
                 "film": None,
@@ -479,14 +588,14 @@ def create_app(root):
                 lang=target_lang,
                 voice=program.en_voice if target_lang == "en" else None,
             )
-            ready = (root / ".audio" / name).is_file()
+            ready = (ch_root / ".audio" / name).is_file()
             rows.append(
                 {
                     "id": s.id,
                     "title": c.headline,
                     "topic": s.topic,
                     "section": (
-                        (c.section or localize_section(s.section, "en"))
+                        (c.section or localize_section(s.section, "en", channel=brief_ch.id))
                         if target_lang == "en"
                         else s.section
                     ),
@@ -495,7 +604,7 @@ def create_app(root):
                     "excluded": s.id in excluded_set,
                     "source": (c.source_label or s.source) if target_lang == "en" else s.source,
                     "source_url": str(s.url),
-                    "audio": f"{base}/audio/{name}" if ready else None,
+                    "audio": f"{base}/audio/{name}{suffix}" if ready else None,
                     "evidence": evidence_items(s),
                 }
             )
@@ -503,12 +612,15 @@ def create_app(root):
         delivery = deliveries[full_target(target_lang)]
         return {
             "id": eid,
+            "channel": ch_obj.id,
+            "channel_info": channel_metadata(ch_obj),
             "lang": target_lang,
             "available_langs": available_langs,
             "has_script": True,
             "en_voice": program.en_voice,
             "date": str(brief.date),
-            "source": str(brief.digest_url),
+            "source": source_desc,
+            "coverage": coverage_data,
             "stories": rows,
             "version": key,
             "film": delivery["film"],
@@ -517,8 +629,13 @@ def create_app(root):
         }
 
     @app.post("/api/edition/{eid}/titles")
-    def create_titles(eid: str, body: TitleGenerateRequest | None = None):
-        folder = folder_for(eid)
+    def create_titles(
+        eid: str,
+        body: TitleGenerateRequest | None = None,
+        channel: str = DEFAULT_CHANNEL,
+    ):
+        _, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         req = body or TitleGenerateRequest()
         target_lang = norm_lang(req.lang)
         if not script_path_for(folder, target_lang).is_file():
@@ -557,8 +674,9 @@ def create_app(root):
         return pack
 
     @app.put("/api/edition/{eid}/titles")
-    def select_title(eid: str, body: TitleSelectRequest):
-        folder = folder_for(eid)
+    def select_title(eid: str, body: TitleSelectRequest, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         target_lang = norm_lang(body.lang)
         titles_path = titles_path_for(folder, target_lang)
         data = (
@@ -577,8 +695,9 @@ def create_app(root):
         return data
 
     @app.put("/api/edition/{eid}/plan")
-    def update_plan(eid: str, body: PlanUpdate):
-        folder = folder_for(eid)
+    def update_plan(eid: str, body: PlanUpdate, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         target_lang = norm_lang(body.lang)
         state_dir = folder / ".editor"
         state_dir.mkdir(exist_ok=True)
@@ -608,8 +727,9 @@ def create_app(root):
         return {"ok": True}
 
     @app.put("/api/edition/{eid}/{sid}")
-    def edit(eid: str, sid: str, body: Edit):
-        folder = folder_for(eid)
+    def edit(eid: str, sid: str, body: Edit, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         target_lang = norm_lang(body.lang)
         text = body.text.strip()
         if not text:
@@ -655,8 +775,9 @@ def create_app(root):
         return {"ok": True}
 
     @app.get("/media/{eid}/evidence/{sid}/{kind}")
-    def evidence(eid: str, sid: str, kind: str):
-        folder = folder_for(eid)
+    def evidence(eid: str, sid: str, kind: str, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        folder = folder_for(ch_root, eid)
         for s in read(folder / "brief.json")["stories"]:
             if s["id"] == sid:
                 image = s.get(
@@ -671,11 +792,12 @@ def create_app(root):
         raise HTTPException(404, "找不到截图")
 
     @app.get("/media/{eid}/audio/{name}")
-    def audio(eid: str, name: str, peaks: bool = False):
-        folder_for(eid)
+    def audio(eid: str, name: str, peaks: bool = False, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        folder_for(ch_root, eid)
         if not re.fullmatch(r"[0-9a-f]{64}\.wav", name):
             raise HTTPException(404, "找不到配音")
-        path = root / ".audio" / name
+        path = ch_root / ".audio" / name
         if not path.is_file():
             raise HTTPException(404, "当前稿件还没有配音")
         if peaks:
@@ -683,40 +805,49 @@ def create_app(root):
         return FileResponse(path, media_type="audio/wav")
 
     @app.get("/media/{eid}/film/{version}/{asset}")
-    def film(eid: str, version: str, asset: str):
+    def film(eid: str, version: str, asset: str, channel: str = DEFAULT_CHANNEL):
         if asset not in ("video.mp4", "captions.srt", "cover.jpg"):
             raise HTTPException(404)
-        place = render_dir(folder_for(eid), version)
+        _, ch_root, _ = ctx(channel)
+        place = render_dir(folder_for(ch_root, eid), version)
         if not (place / asset).is_file():
             raise HTTPException(404, "成片尚未生成")
         return FileResponse(place / asset)
 
-    def current_job():
-        tasks = store.history()
+    def current_job(ch_store):
+        tasks = ch_store.history()
         return next(
             (t for t in tasks if t["state"] == "running"), tasks[0] if tasks else {}
         )
 
-    def submit(payload, retry_of=None):
+    def submit(payload, retry_of=None, *, channel: str = DEFAULT_CHANNEL):
         if payload["kind"] not in STAGES:
             raise ValueError("此任务类型已停用，无法重试")
+        ch_obj, ch_root, ch_store = ctx(channel)
+        if ch_obj.id != DEFAULT_CHANNEL and "channel" not in payload:
+            payload = {**payload, "channel": ch_obj.id}
         if payload["kind"] in ("daily", "render", "voice", "voice_all") and "program" not in payload:
-            payload = {**payload, "program": load_program(root).model_dump()}
-        task = store.enqueue(payload, retry_of)
-        store.wake()
+            payload = {**payload, "program": load_program(ch_root, channel=ch_obj.id).model_dump()}
+        task = ch_store.enqueue(payload, retry_of)
+        ch_store.wake()
         return task
 
     @app.post("/api/jobs")
-    def start(body: Task):
+    def start(body: Task, channel: str | None = None):
+        ch_obj, ch_root, _ = ctx(channel or body.channel or DEFAULT_CHANNEL)
         day = body.day or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        base_extra = {"channel": ch_obj.id} if ch_obj.id != DEFAULT_CHANNEL else {}
         if body.kind == "prepare":
-            return submit({"kind": "prepare", "day": str(day), "lang": body.lang or "zh"})
+            return submit(
+                {"kind": "prepare", "day": str(day), "lang": body.lang or "zh", **base_extra},
+                channel=ch_obj.id,
+            )
         if body.kind == "daily":
             requested = {"targets": body.targets} if body.targets else {"lang": body.lang}
             targets = daily_targets(requested)
-            payload = {"kind": "daily", "day": str(day), "targets": targets}
+            payload = {"kind": "daily", "day": str(day), "targets": targets, **base_extra}
             if body.edition:
-                folder = folder_for(body.edition)
+                folder = folder_for(ch_root, body.edition)
                 brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
                 versions = {
                     lang: snapshot_copy(folder, brief, lang)
@@ -724,13 +855,13 @@ def create_app(root):
                     if script_path_for(folder, lang).is_file()
                 }
                 payload.update(edition=body.edition, day=folder.parent.name, versions=versions)
-            return submit(payload)
+            return submit(payload, channel=ch_obj.id)
         if body.kind not in ("translate", "voice", "voice_all", "render"):
             raise HTTPException(422, "请选择有效操作")
-        folder = folder_for(body.edition)
-        payload = {"kind": body.kind, "day": folder.parent.name, "edition": body.edition}
+        folder = folder_for(ch_root, body.edition)
+        payload = {"kind": body.kind, "day": folder.parent.name, "edition": body.edition, **base_extra}
         if body.kind == "translate":
-            return submit({**payload, "lang": norm_lang(body.lang or "en")})
+            return submit({**payload, "lang": norm_lang(body.lang or "en")}, channel=ch_obj.id)
         target = body.target or full_target(norm_lang(body.lang))
         lang = TARGETS[target].lang if body.kind == "render" else norm_lang(body.lang)
         if not script_path_for(folder, lang).is_file():
@@ -747,49 +878,59 @@ def create_app(root):
             payload["target"] = target
         elif body.kind == "voice":
             payload["story"] = body.story
-        return submit(payload)
+        return submit(payload, channel=ch_obj.id)
 
     @app.get("/api/jobs")
-    def status():
-        return current_job()
+    def status(channel: str = DEFAULT_CHANNEL):
+        _, _, ch_store = ctx(channel)
+        return current_job(ch_store)
+
+    @app.get("/api/channels/activity")
+    def channels_activity():
+        return channel_active_counts()
 
     @app.get("/api/tasks")
-    def history():
-        return store.history()
+    def history(channel: str = DEFAULT_CHANNEL):
+        _, _, ch_store = ctx(channel)
+        return ch_store.history()
 
     @app.get("/api/tasks/logs")
-    def task_logs(lines: int = 80):
-        return {"logs": read_worker_logs(root, lines=lines)}
+    def task_logs(lines: int = 80, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        return {"logs": read_worker_logs(ch_root, lines=lines)}
 
     @app.post("/api/tasks/{tid}/{action}")
-    def change(tid: str, action: str):
+    def change(tid: str, action: str, channel: str = DEFAULT_CHANNEL):
+        ch_obj, _, ch_store = ctx(channel)
         try:
             if action == "cancel":
-                return store.cancel(tid)
-            old = store.get(tid)
+                return ch_store.cancel(tid)
+            old = ch_store.get(tid)
             if action != "retry" or old["state"] not in ("failed", "cancelled"):
                 raise ValueError("当前任务无法执行此操作")
             payload = {
                 k: old[k]
-                for k in ("kind", "day", "edition", "version", "versions", "story", "program", "lang", "target", "targets")
+                for k in ("kind", "day", "edition", "version", "versions", "story", "program", "lang", "target", "targets", "channel")
                 if k in old
             }
             result = old.get("result") or {}
             if old["kind"] == "daily" and result.get("failures"):
                 payload.update(edition=result["edition"], versions=result["versions"], targets=list(result["failures"]))
-            return submit(payload, tid)
+            return submit(payload, tid, channel=old.get("channel") or ch_obj.id)
         except KeyError as exc:
             raise HTTPException(404, "任务不存在") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
     @app.get("/api/program")
-    def program_settings():
-        return load_program(root)
+    def program_settings(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        return load_program(ch_root, channel=ch_obj.id)
 
     @app.put("/api/program")
-    def save_program(settings: ProgramSettings):
-        save_json(root / ".program-settings.json", settings.model_dump())
+    def save_program(settings: ProgramSettings, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        save_json(ch_root / ".program-settings.json", settings.model_dump())
         return settings
 
     @app.get("/media/page-turn.wav")
@@ -866,7 +1007,7 @@ def create_app(root):
             "magpie_base_url": os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
             "magpie_model": os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017"),
             "magpie_key_configured": bool(os.getenv("MAGPIE_API_KEY")),
-            "magpie_reasoning_effort": os.getenv("MAGPIE_REASONING_EFFORT", "low"),
+            "magpie_reasoning_effort": os.getenv("MAGPIE_REASONING_EFFORT", "").strip().lower() or "off",
             "video_encoder": os.getenv("FACTORY_VIDEO_ENCODER", "auto"),
             "videotoolbox_available": vt_ok,
             "capture_skip_hosts": os.getenv("FACTORY_CAPTURE_SKIP_HOSTS", ""),
@@ -921,16 +1062,18 @@ def create_app(root):
         return runtime_settings()
 
     @app.get("/api/maintenance/disk")
-    def maintenance_disk():
-        return disk_summary(root, ROOT)
+    def maintenance_disk(channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        return disk_summary(ch_root, ROOT)
 
     @app.post("/api/maintenance/cleanup")
-    def maintenance_cleanup(body: CleanupRequest | None = None):
-        if any(t["state"] in ("running", "queued") for t in store.history()):
+    def maintenance_cleanup(body: CleanupRequest | None = None, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, ch_store = ctx(channel)
+        if any(t["state"] in ("running", "queued") for t in ch_store.history()):
             raise HTTPException(409, "有任务正在执行或排队中，请等待完成后再清理缓存")
         req = body or CleanupRequest()
         return cleanup_storage(
-            root, ROOT, keep_renders=req.keep_renders, prune_audio=req.prune_audio
+            ch_root, ROOT, keep_renders=req.keep_renders, prune_audio=req.prune_audio
         )
 
     app.mount("/", StaticFiles(directory=WEB, html=True), name="editor")
@@ -954,7 +1097,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
     brief, script = apply_plan(raw_brief, script, plan, drop_excluded=False)
     script.check_sources(brief)
     cache = folder.parents[1] / ".audio"
-    program = program or load_program(folder.parents[1])
+    program = program or load_program(folder.parents[1], channel=raw_brief.channel)
     en_voice = program.en_voice if target_lang == "en" else None
     if kind == "voice":
         story = next(s for s in script.stories if s.id == sid)
@@ -983,6 +1126,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
                     script=active_script,
                     lang=target_lang,
                     issue_date=active_brief.date,
+                    channel=active_brief.channel,
                 ),
                 cache,
                 lang=target_lang,
@@ -1005,7 +1149,7 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
         else:
             count = len(program.narration(
                 (line for s in active_script.stories for line in s.narration),
-                script=active_script, lang=target_lang, issue_date=active_brief.date,
+                script=active_script, lang=target_lang, issue_date=active_brief.date, channel=active_brief.channel,
             ))
             report("voice", "done", done=count, total=count, reused=count)
             report("render", "done", done=count, total=count, reused=count)
