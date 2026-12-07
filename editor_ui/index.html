@@ -471,6 +471,15 @@
             <div class="toggle-block">
               <label class="switch-row">
                 <span class="switch-copy">
+                  <strong>片头全量目录墙</strong>
+                  <small>开场一屏展示本期全部选题与精确跳转时间码，追光高亮重点后推镜切入首条</small>
+                </span>
+                <input id="program-opening-toc" class="switch-input" type="checkbox" role="switch" checked />
+              </label>
+            </div>
+            <div class="toggle-block">
+              <label class="switch-row">
+                <span class="switch-copy">
                   <strong>动态今日看点开场</strong>
                   <small>横屏版报完日期后，用前几条新闻的看点替代固定开场白，不改变新闻顺序</small>
                 </span>
@@ -490,6 +499,14 @@
 
           <div class="settings-group">
             <p class="field-hint">画幅由平台固定：B 站和 YouTube 为横屏，抖音为竖屏。</p>
+            <div class="speed-row">
+              <span class="speed-label">画面视觉风格</span>
+              <input type="hidden" id="program-theme" value="cyber" />
+              <div class="speed-pills" role="radiogroup" aria-label="画面视觉风格">
+                <button type="button" class="theme-pill speed-pill active" data-theme="cyber">炫酷深空（极光毛玻璃）</button>
+                <button type="button" class="theme-pill speed-pill" data-theme="paper">极简白昼（纸张留白）</button>
+              </div>
+            </div>
             <div class="speed-row">
               <span class="speed-label">播报语速</span>
               <input type="hidden" id="program-speed" value="1" />

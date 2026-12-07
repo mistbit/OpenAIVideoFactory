@@ -26,7 +26,8 @@ def label(d, xy, value, size=32, fill=INK, bold=False, anchor="lt", lang="zh"):
 
 
 def display(d, xy, value, size, fill=INK, anchor="lt"):
-    d.text(xy, value, font=latin(size), fill=fill, anchor=anchor, stroke_width=0)
+    from artwork import metric_font
+    d.text(xy, value, font=metric_font(size), fill=fill, anchor=anchor, stroke_width=0)
 
 
 def subtitle(value, lang="zh"):
@@ -34,10 +35,10 @@ def subtitle(value, lang="zh"):
     d = ImageDraw.Draw(layer)
     clean = value.strip() if lang == "en" else spaced_text(value)
     eff = "zh" if (lang == "en" and has_cjk(clean)) else lang
-    face = font(46 if eff == "en" else 47, eff == "en", eff)
+    face = font(45 if eff == "en" else 46, True, eff)
     rows = wrap(d, clean, face, 1640)
     if len(rows) > 2:
-        face = font(40, eff == "en", eff)
+        face = font(39 if eff == "en" else 40, True, eff)
         rows = wrap(d, clean, face, 1660)
     pitch = round(face.size * 1.32)
     y = max(8, (155 - pitch * len(rows)) / 2)

@@ -24,31 +24,34 @@ _EN_MONTHS = (
 
 
 def _synthesize_studio_bgm(total_samples: int, rate: int) -> np.ndarray:
-    """Generate a subtle, seamless warm ambient pad for news briefings."""
+    """Generate a subtle, modern tech-ambient pad with gentle rhythmic pulse for briefings."""
     loop_sec = 16.0
     loop_len = max(rate, round(loop_sec * rate))
     t = np.arange(loop_len, dtype=np.float32) / rate
-    # Four gentle 4-second chords in C major9 / Am9 / Fmaj7 / G6 — warm & unobtrusive.
+    # Four 4-second suspended tech chords (Cmaj9 / Am11 / Fmaj9 / G6) with warm low-passed harmonics
     chords = (
-        (130.81, 196.00, 246.94, 293.66),
-        (110.00, 164.81, 220.00, 246.94),
-        (174.61, 220.00, 261.63, 329.63),
-        (196.00, 246.94, 293.66, 329.63),
+        (130.81, 196.00, 246.94, 293.66, 392.00),
+        (110.00, 164.81, 220.00, 261.63, 329.63),
+        (87.31, 174.61, 220.00, 261.63, 329.63),
+        (98.00, 196.00, 246.94, 293.66, 329.63),
     )
     pad = np.zeros(loop_len, dtype=np.float32)
     seg = loop_len // len(chords)
-    fade = min(seg // 4, int(rate * 0.6))
+    fade = min(seg // 4, int(rate * 0.65))
     for idx, freqs in enumerate(chords):
         start = idx * seg
         end = loop_len if idx == len(chords) - 1 else (idx + 1) * seg
         tt = t[start:end]
         chord = np.zeros(len(tt), dtype=np.float32)
         for j, f in enumerate(freqs):
-            weight = 0.36 if j == 0 else 0.20
+            weight = 0.34 if j == 0 else (0.20 if j < 4 else 0.10)
+            detune = 1.0015 if j % 2 else 0.9985
             chord += weight * np.sin(2 * np.pi * f * tt)
-            chord += (weight * 0.14) * np.sin(2 * np.pi * (f * 2.0) * tt)
-        # Gentle slow breathing modulation
-        chord *= 0.85 + 0.15 * np.sin(2 * np.pi * 0.25 * tt)
+            chord += (weight * 0.35) * np.sin(2 * np.pi * (f * detune) * tt)
+            chord += (weight * 0.11) * np.sin(2 * np.pi * (f * 2.0) * tt)
+        # Subtle 120 BPM soft electronic pulse (4 Hz gentle eighth-note shimmer, unobtrusive under speech)
+        pulse_env = 0.86 + 0.14 * (0.5 + 0.5 * np.sin(2 * np.pi * 4.0 * tt - np.pi / 2)) ** 2
+        chord *= pulse_env
         env = np.ones(len(tt), dtype=np.float32)
         if fade > 0 and len(tt) > 2 * fade:
             env[:fade] = np.linspace(0.0, 1.0, fade, dtype=np.float32)
@@ -92,6 +95,8 @@ class ProgramSettings(BaseModel):
     speech_rate: float = Field(default=1.0, ge=0.85, le=1.25)
     dynamic_opening: bool = False
     section_cards: bool = False
+    visual_theme: Literal["cyber", "paper"] = "cyber"
+    opening_toc: bool = True
 
     @field_validator("opening", "closing", "opening_en", "closing_en")
     @classmethod
@@ -214,6 +219,8 @@ class ProgramSettings(BaseModel):
             or abs(self.speech_rate - 1.0) > 1e-4
             or self.dynamic_opening
             or self.section_cards
+            or self.visual_theme != "cyber"
+            or not self.opening_toc
         )
         if has_new:
             extra = {
@@ -224,6 +231,10 @@ class ProgramSettings(BaseModel):
                 "dynamic_opening": self.dynamic_opening,
                 "section_cards": self.section_cards,
             }
+            if self.visual_theme != "cyber":
+                extra["visual_theme"] = self.visual_theme
+            if not self.opening_toc:
+                extra["opening_toc"] = False
             if target != "zh":
                 extra.update(
                     {
@@ -257,17 +268,27 @@ class ProgramSettings(BaseModel):
             return np.empty(0, dtype=np.float32)
         bed = _load_bgm_loop(total_samples, rate).copy()
         if voice is not None and len(voice) == total_samples:
-            # Compute coarse 50ms RMS envelope for smooth ducking during speech.
-            hop = max(1, int(rate * 0.05))
+            # Asymmetric envelope ducking: fast 20ms attack, 100ms hold, smooth 400ms release
+            hop = max(1, int(rate * 0.02))
             n_blocks = max(1, (total_samples + hop - 1) // hop)
             padded = np.zeros(n_blocks * hop, dtype=np.float32)
             padded[:total_samples] = voice
             rms = np.sqrt(np.mean(padded.reshape(n_blocks, hop) ** 2, axis=1))
-            active = np.clip((rms - 0.008) / 0.04, 0.0, 1.0)
-            # Smooth attack/release over ~350ms
-            kernel = np.ones(7, dtype=np.float32) / 7.0
-            smooth = np.convolve(active, kernel, mode="same")
-            duck_blocks = 1.0 - 0.65 * smooth  # 0.35x under speech, 1.0x in pauses
+            active = np.clip((rms - 0.007) / 0.035, 0.0, 1.0)
+            # Hold active speech mask for 5 blocks (100ms) so brief consonant dips don't pump BGM
+            held = active.copy()
+            for shift in range(1, 6):
+                if len(active) > shift:
+                    held[shift:] = np.maximum(held[shift:], active[:-shift])
+            env_blocks = np.zeros_like(held)
+            cur = 0.0
+            att_coef = 0.65   # ~25ms fast attack
+            rel_coef = 0.085  # ~400ms smooth release
+            for i, val in enumerate(held):
+                coef = att_coef if val > cur else rel_coef
+                cur += coef * (float(val) - cur)
+                env_blocks[i] = cur
+            duck_blocks = 1.0 - 0.68 * env_blocks  # 0.32x (-10 dB) under speech, 1.0x in pauses
             block_centers = np.linspace(0, total_samples - 1, n_blocks)
             duck = np.interp(np.arange(total_samples), block_centers, duck_blocks).astype(np.float32)
             bed *= duck

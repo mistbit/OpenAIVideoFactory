@@ -26,7 +26,7 @@ from job_progress import report, stage
 from narration import CUSTOM_VOICE, CUSTOM_REVISION, read_pcm
 from studio import W, H, Shot, envelope, text_bitmap
 
-FPS = 25
+FPS = 30
 
 
 @lru_cache(maxsize=8)
@@ -45,28 +45,44 @@ def _supports_videotoolbox(ff: str) -> bool:
         return False
 
 
-def video_encoder_args(ff: str, *, crf: str = "18") -> list[str]:
-    """Return FFmpeg H.264 encoder flags honoring FACTORY_VIDEO_ENCODER (auto|videotoolbox|libx264)."""
+def video_encoder_args(ff: str, *, crf: str = "17") -> list[str]:
+    """Return FFmpeg H.264 encoder flags with explicit BT.709 HD color signaling."""
+    color_flags = [
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+    ]
     choice = os.getenv("FACTORY_VIDEO_ENCODER", "auto").strip().lower()
     if choice in ("auto", "videotoolbox", "h264_videotoolbox") and _supports_videotoolbox(ff):
-        quality = os.getenv("FACTORY_VT_QUALITY", "68").strip() or "68"
+        quality = os.getenv("FACTORY_VT_QUALITY", "76").strip() or "76"
         return [
             "-c:v",
             "h264_videotoolbox",
+            "-profile:v",
+            "high",
             "-q:v",
             quality,
             "-pix_fmt",
             "yuv420p",
+            *color_flags,
         ]
     return [
         "-c:v",
         "libx264",
+        "-profile:v",
+        "high",
         "-preset",
         "veryfast",
         "-crf",
         crf,
         "-pix_fmt",
         "yuv420p",
+        *color_flags,
     ]
 
 
@@ -262,6 +278,61 @@ def chapter_sound(length, rate):
     )
 
 
+def _level_voice_clip(samples: np.ndarray, target_rms: float = 0.096) -> np.ndarray:
+    """Normalize per-sentence voice loudness to eliminate TTS take-to-take volume jumps."""
+    if len(samples) == 0:
+        return samples
+    active = samples[np.abs(samples) > 0.012]
+    if len(active) < 64:
+        return samples
+    cur_rms = float(np.sqrt(np.mean(active * active)))
+    if cur_rms < 0.004:
+        return samples
+    gain = float(np.clip(target_rms / cur_rms, 0.42, 3.2))
+    leveled = samples * gain
+    peak = float(np.max(np.abs(leveled)))
+    if peak > 0.89:
+        leveled = np.tanh(leveled / 0.85) * 0.85
+    return leveled.astype(np.float32, copy=False)
+
+
+def _opening_toc_sfx(duration_samples: int, rate: int, card_count: int) -> np.ndarray:
+    """Subtle crystalline UI cascade ticks + smooth zoom-through sub-whoosh for the opening TOC wall."""
+    out = np.zeros(duration_samples, dtype=np.float32)
+    if duration_samples < rate:
+        return out
+    # 1. Crystalline glass ticks during 0.06s..0.95s wave charge-in
+    n_ticks = min(max(3, card_count), 8)
+    tick_len = min(int(rate * 0.032), duration_samples // 4)
+    if tick_len > 8:
+        tt = np.arange(tick_len, dtype=np.float32) / rate
+        ping = (
+            0.022
+            * np.exp(-tt * 135.0)
+            * np.sin(np.pi * np.minimum(tt / 0.003, 1.0) / 2.0) ** 2
+            * (np.sin(2 * np.pi * 2180.0 * tt) + 0.5 * np.sin(2 * np.pi * 3270.0 * tt))
+        ).astype(np.float32)
+        span = min(0.88, (duration_samples / rate) * 0.25)
+        for i in range(n_ticks):
+            pos = int((0.06 + (span * i / max(1, n_ticks - 1))) * rate)
+            end = min(duration_samples, pos + tick_len)
+            if end > pos:
+                out[pos:end] += ping[: end - pos] * (0.72 + 0.28 * (i / max(1, n_ticks)))
+
+    # 2. Soft low-mid transition whoosh during the final 0.55s Zoom-Through into Story #01
+    whoosh_len = min(int(rate * 0.52), duration_samples // 3)
+    if whoosh_len > 32:
+        wt = np.arange(whoosh_len, dtype=np.float32) / rate
+        dur_w = whoosh_len / rate
+        env = np.sin(np.pi * (wt / dur_w)) ** 1.8
+        # Smooth frequency glide 115 Hz -> 275 Hz
+        phase = 2 * np.pi * (115.0 * wt + (160.0 / (2.0 * dur_w)) * (wt * wt))
+        whoosh = (0.028 * env * (np.sin(phase) + 0.35 * np.sin(phase * 1.5))).astype(np.float32)
+        w_start = max(0, duration_samples - whoosh_len - int(rate * 0.06))
+        out[w_start : w_start + whoosh_len] += whoosh
+    return out
+
+
 def internal_quiet(samples, rate):
     """Longest interior low-energy run, on a 10 ms grid at about -38 dBFS."""
     step = round(rate * 0.01)
@@ -278,8 +349,8 @@ def internal_quiet(samples, rate):
     return [round(int(n) * step / rate, 3) for n in (start, end)]
 
 
-def master_filter(ff, wav):
-    """Apply one program gain and limit only the peaks that need extra headroom."""
+def master_filter(ff, wav, *, portrait: bool = False):
+    """Apply broadcast vocal polish, platform target LUFS (-14 landscape / -13 Douyin), and -1 dBTP peak limiting."""
     result = subprocess.run(
         [
             ff,
@@ -287,7 +358,7 @@ def master_filter(ff, wav):
             "-i",
             str(wav),
             "-af",
-            "loudnorm=print_format=json",
+            "highpass=f=70,loudnorm=print_format=json",
             "-f",
             "null",
             "-",
@@ -297,10 +368,11 @@ def master_filter(ff, wav):
         check=True,
     )
     measurement, _ = json.JSONDecoder().raw_decode(result.stderr[result.stderr.rindex("{") :])
-    gain = min(12, -16 - float(measurement["input_i"]))
-    chain = f"aresample=48000,volume={gain:.3f}dB"
-    if float(measurement["input_tp"]) + gain > -1.5:
-        chain += ",alimiter=limit=0.8414:attack=5:release=60:level=0:latency=1"
+    target_lufs = -13.2 if portrait else -14.2
+    gain = min(14.0, target_lufs - float(measurement["input_i"]))
+    chain = f"aresample=48000,highpass=f=70,equalizer=f=3200:t=q:w=1.2:g=1.2,volume={gain:.3f}dB"
+    if float(measurement["input_tp"]) + gain > -1.1:
+        chain += ",alimiter=limit=0.8810:attack=5:release=60:level=0:latency=1"
     return chain
 
 
@@ -348,7 +420,12 @@ def export_broadcast(
     program=None,
     lang: str | None = None,
 ):
-    from digest import localize_section
+    from digest import (
+        canonical_masthead_section,
+        extract_metric_callout,
+        localize_section,
+        render_cover_image,
+    )
 
     folder = folder.resolve()
     ff = resolve_ffmpeg()
@@ -385,12 +462,14 @@ def export_broadcast(
     speech_rate = float(program.speech_rate) if program else 1.0
     use_tempo = abs(speech_rate - 1.0) > 1e-3
 
-    # Build localized section names aligned with story order.
+    # Build localized canonical section names aligned with story order.
     story_sections = [
         (
-            (
+            canonical_masthead_section(
                 getattr(st, "section", "")
-                or localize_section(src.section, effective_lang, channel=brief.channel)
+                or localize_section(src.section, effective_lang, channel=brief.channel),
+                effective_lang,
+                channel=brief.channel,
             )
             if is_en
             else (src.section or "要闻")
@@ -407,7 +486,7 @@ def export_broadcast(
         and brief.is_daily
         and len(unique_sections) >= 2
     )
-    seen_section = None
+    seen_sections: set[str] = set()
     audio_idx = 0
 
     with tempfile.TemporaryDirectory(dir=folder) as tempo_tmp:
@@ -421,9 +500,9 @@ def export_broadcast(
                 and kind == "story"
                 and source is not None
                 and cur_section
-                and cur_section != seen_section
+                and cur_section not in seen_sections
             ):
-                seen_section = cur_section
+                seen_sections.add(cur_section)
                 sec_num = unique_sections.index(cur_section) + 1
                 sec_samples = round(rate * 1.15)
                 sec_prefix = "Section" if is_en else "板块"
@@ -461,6 +540,8 @@ def export_broadcast(
                 if sr != rate:
                     raise ValueError("本期语音采样率不一致")
                 samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+                if not beat.take:
+                    samples = _level_voice_clip(samples)
                 sec = len(samples) / rate
                 last_line = j + 1 == len(lines)
                 hold = max(beat.hold, 0.48) if kind == "story" and last_line else beat.hold
@@ -517,8 +598,18 @@ def export_broadcast(
         if c.kind != "section":
             voice[c.start : c.start + len(c.samples)] = c.samples
     write_audio(folder / "narration.wav", rate, voice)
+    visual_theme = getattr(program, "visual_theme", "cyber") if program else "cyber"
+    use_opening_toc = bool(
+        (getattr(program, "opening_toc", True) if program else True)
+        and visual_theme == "cyber"
+        and len(brief.stories) >= 2
+    )
     mixed = voice.copy()
     if program is not None:
+        if use_opening_toc and clips and clips[0].kind == "opening":
+            c0 = clips[0]
+            toc_len = c0.stop - c0.start
+            mixed[c0.start : c0.stop] += _opening_toc_sfx(toc_len, rate, len(brief.stories))
         for start in turns:
             mixed[start : start + len(turn)] += turn
         for chime_start in section_chimes:
@@ -579,18 +670,49 @@ def export_broadcast(
     portrait = bool(program and program.aspect == "9:16" and is_briefing)
     frame_w, frame_h = (1080, 1920) if portrait else (W, H)
     if is_briefing:
-        from digest import DigestShot, PortraitDigestShot
+        from channels import channel_for_brief
+        from digest import DigestShot, PortraitDigestShot, _section_cyber_color
 
+        ch_prof = channel_for_brief(brief)
         if portrait:
             shot_class = PortraitDigestShot
-            make_caption = lambda txt: PortraitDigestShot.caption_bitmap(txt, lang=effective_lang)
+            make_caption = lambda txt, acc="#38bdf8": PortraitDigestShot.caption_bitmap(
+                txt, lang=effective_lang, theme=visual_theme, accent=acc
+            )
         else:
             shot_class = DigestShot
-            make_caption = lambda txt: DigestShot.caption_bitmap(txt, lang=effective_lang)
+            make_caption = lambda txt, acc="#38bdf8": DigestShot.caption_bitmap(
+                txt, lang=effective_lang, theme=visual_theme, accent=acc
+            )
+
+    # Pre-compute frame-accurate story directory entries (exact MM:SS timestamps) for Opening TOC Wall
+    story_first_start: dict[int, float] = {}
+    for c_item in clips:
+        if c_item.kind == "story" and c_item.story_index is not None and c_item.story_index not in story_first_start:
+            story_first_start[c_item.story_index] = c_item.start / rate
+    story_entries = []
+    if is_briefing:
+        from channels import channel_for_brief
+        ch_for_toc = channel_for_brief(brief)
+        for idx_s, (src_s, cp_s) in enumerate(zip(brief.stories, script.stories, strict=True)):
+            sec_s = story_sections[idx_s]
+            narr_s = cp_s.narration[0] if cp_s.narration else ""
+            story_entries.append(
+                {
+                    "index": idx_s,
+                    "id": src_s.id,
+                    "headline": cp_s.headline,
+                    "section": sec_s,
+                    "section_short": ch_for_toc.section_short.get(sec_s, sec_s),
+                    "start_sec": story_first_start.get(idx_s, 0.0),
+                    "metric": extract_metric_callout(narr_s, lang=effective_lang),
+                }
+            )
+
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         scratch = Path(scratch)
         write_audio(scratch / "mix.wav", rate, mixed)
-        audio_filter = master_filter(ff, scratch / "mix.wav")
+        audio_filter = master_filter(ff, scratch / "mix.wav", portrait=portrait)
         video = scratch / "video.mp4"
         cmd = [
             ff,
@@ -613,15 +735,19 @@ def export_broadcast(
             "0:v",
             "-map",
             "1:a",
-            *video_encoder_args(ff, crf="18"),
+            "-vf",
+            "scale=in_color_matrix=bt709:out_color_matrix=bt709",
+            *video_encoder_args(ff, crf="17"),
             "-af",
             audio_filter,
             "-ar",
             "48000",
+            "-ac",
+            "2",
             "-c:a",
             "aac",
             "-b:a",
-            "160k",
+            "192k",
             "-movflags",
             "+faststart",
             str(video),
@@ -668,21 +794,44 @@ def export_broadcast(
             chapter_file.write_text("\n".join(metadata) + "\n", encoding="utf-8")
             pos = cmd.index("-map")
             cmd[pos:pos] = ["-f", "ffmetadata", "-i", str(chapter_file), "-map_chapters", "2"]
+        if is_briefing and brief.stories and script.stories:
+            render_cover_image(
+                brief,
+                script,
+                portrait=portrait,
+                lang=effective_lang,
+                theme=visual_theme,
+            ).save(folder / "cover.jpg", quality=95)
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
             try:
                 for idx, c in enumerate(clips):
+                    clip_accent = "#38bdf8"
                     if c.kind == "section" and c.section_meta:
                         from digest import PortraitSectionCardShot, SectionCardShot
 
                         sec_cls = PortraitSectionCardShot if portrait else SectionCardShot
-                        shot = sec_cls(brief, *c.section_meta, lang=effective_lang)
+                        shot = sec_cls(
+                            brief,
+                            *c.section_meta,
+                            lang=effective_lang,
+                            theme=visual_theme,
+                        )
                     elif c.kind != "story" and not portrait:
                         from digest import BookendShot
 
-                        shot = BookendShot(brief, c.kind, lang=effective_lang)
+                        shot = BookendShot(
+                            brief,
+                            c.kind,
+                            lang=effective_lang,
+                            theme=visual_theme,
+                            story_entries=story_entries if (use_opening_toc and c.kind == "opening") else None,
+                            secs=max(0.2, (c.stop - c.start) / rate),
+                            samples=c.samples,
+                            rate=rate,
+                        )
                     else:
                         # In a short bulletin the voice opens/closes over the first/last
-                        # story artwork. Keep news takes separate for reuse with Bilibili.
+                        # story artwork (or vertical full-directory stack on opening).
                         story_index, beat = c.story_index, c.beat
                         if c.kind in ("opening", "closing"):
                             story_index = 0 if c.kind == "opening" else len(brief.stories) - 1
@@ -690,14 +839,20 @@ def export_broadcast(
                         story = script.stories[story_index]
                         if c.kind in ("opening", "closing"):
                             beat = story.production_beats(source)[0 if c.kind == "opening" else -1]
-                        shot_kwargs = (
-                            {
+                        if is_briefing:
+                            clip_accent = _section_cyber_color(story_sections[story_index], ch_prof.id)
+                            shot_kwargs = {
                                 "lang": effective_lang,
                                 "sections_override": unique_sections,
+                                "theme": visual_theme,
+                                "fps": FPS,
                             }
-                            if is_briefing
-                            else {}
-                        )
+                            if portrait:
+                                shot_kwargs["clip_kind"] = c.kind
+                                if use_opening_toc and c.kind == "opening":
+                                    shot_kwargs["story_entries"] = story_entries
+                        else:
+                            shot_kwargs = {}
                         shot = shot_class(
                             brief,
                             source,
@@ -714,8 +869,11 @@ def export_broadcast(
                         )
                     start, stop = frame_at(c.start), frame_at(c.stop)
                     times = [x[0] for x in c.captions]
-                    layers = [make_caption(x[1]) for x in c.captions]
-                    if idx == 0:
+                    if is_briefing:
+                        layers = [make_caption(x[1], clip_accent) for x in c.captions]
+                    else:
+                        layers = [make_caption(x[1]) for x in c.captions]
+                    if idx == 0 and not (is_briefing and brief.stories and script.stories):
                         shot.frame(1.0, None).save(folder / "cover.jpg", quality=94)
                     fast_render = getattr(shot, "frame_bytes", None)
                     for f in range(start, stop):

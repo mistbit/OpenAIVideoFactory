@@ -69,6 +69,156 @@ class ContentAndVideoTests(unittest.TestCase):
             extract_metric_callout("12月1日实测单流输出每秒137.9词元。"),
             "137.9 词元/秒",
         )
+        # Spoken Chinese numeral metrics written for TTS friendliness
+        self.assertEqual(
+            extract_metric_callout("在长文智能体测试里最高提速四点二倍。"),
+            "4.2 倍",
+        )
+        self.assertEqual(
+            extract_metric_callout("在十一次对比里全部赢下。"),
+            "11 轮全胜",
+        )
+        self.assertEqual(
+            extract_metric_callout("英伟达占两家厂商营收近两成。"),
+            "近20%",
+        )
+
+    def test_proper_noun_line_wrap_agenda_wall_and_cyber_bt709_mastering(self):
+        from artwork import balanced_title, font, wrap
+        from broadcast import _level_voice_clip
+        from digest import (
+            AgendaOpeningShot,
+            BookendShot,
+            PortraitDigestShot,
+            canonical_masthead_section,
+            render_cover_image,
+        )
+
+        # 1. Brand names like "SK 海力士" must never be torn into "SK 海力" / "士..."
+        canvas = Image.new("RGB", (1080, 400))
+        pen = ImageDraw.Draw(canvas)
+        face = font(68, True, "zh")
+        headline = "英伟达占 SK 海力士台积电营收近两成"
+        raw_rows = wrap(pen, headline, face, 856)
+        rows = balanced_title(pen, headline, face, 856, raw_rows)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertFalse(row.endswith("海力"), rows)
+            self.assertFalse(row.startswith("士"), rows)
+
+        # 2. Free-form English LLM sections collapse into canonical pillars
+        self.assertEqual(canonical_masthead_section("Math AI", "en", "ai"), "AI Research")
+        self.assertEqual(canonical_masthead_section("Rumor Watch", "en", "ai"), "Industry & Policy")
+        self.assertEqual(canonical_masthead_section("Voice AI", "en", "ai"), "Product Updates")
+
+        # 3. Per-clip loudness leveling pulls quiet & loud takes toward uniform RMS
+        t_axis = np.linspace(0, 1.0, 24000, dtype=np.float32)
+        quiet = 0.035 * np.sin(2 * np.pi * 260 * t_axis)
+        loud = 0.24 * np.sin(2 * np.pi * 260 * t_axis)
+        q_lvl = _level_voice_clip(quiet)
+        l_lvl = _level_voice_clip(loud)
+        q_rms = float(np.sqrt(np.mean(q_lvl * q_lvl)))
+        l_rms = float(np.sqrt(np.mean(l_lvl * l_lvl)))
+        self.assertAlmostEqual(q_rms, l_rms, delta=0.03)
+
+        # 4. Option A 29-story single-screen Full Matrix Wall + Zoom-Through + Covers
+        entries_29 = [
+            {
+                "index": i,
+                "id": f"news-{i + 1:03d}",
+                "headline": f"前沿科技动态第 {i + 1} 条测试标题",
+                "section": ("产品与功能更新", "前沿研究", "开源TOP项目", "行业展望与社会影响")[i % 4],
+                "section_short": ("产品更新", "前沿研究", "开源项目", "行业展望")[i % 4],
+                "start_sec": 6.5 + i * 12.8,
+                "metric": "4.2 倍" if i in (0, 3, 7) else "",
+            }
+            for i in range(29)
+        ]
+        brief_29 = Brief.model_validate(
+            {
+                "date": "2026-12-06",
+                "digest_url": "https://hex2077.dev/docs/2026-12/2026-12-06/",
+                "edition_style": "briefing",
+                "stories": [
+                    {
+                        "id": e["id"],
+                        "topic": e["headline"],
+                        "section": e["section"],
+                        "source": "测试信源",
+                        "url": f"https://example.org/{e['id']}",
+                        "facts": ["测试事实内容。"],
+                        "evidence_text": "测试原文核验引文段落，推理速度最高提速 4.2 倍。",
+                        "image_credit": "日报转述",
+                    }
+                    for e in entries_29
+                ],
+            }
+        )
+        script_29 = Script.model_validate(
+            {
+                "stories": [
+                    {
+                        "id": e["id"],
+                        "headline": e["headline"],
+                        "deck": e["headline"],
+                        "highlights": [e["headline"]],
+                        "narration": ["测试口播句子，最高提速四点二倍。"],
+                    }
+                    for e in entries_29
+                ]
+            }
+        )
+        wall = AgendaOpeningShot(brief_29, entries_29, secs=6.0)
+        self.assertFalse(wall.large_mode)
+        self.assertEqual(len(wall.cards), 29)
+        self.assertEqual(wall.frame(0.4, None).size, (1920, 1080))   # Wave charge-in
+        self.assertEqual(wall.frame(2.5, None).size, (1920, 1080))   # Settled spotlight hold
+        self.assertEqual(wall.frame(5.75, None).size, (1920, 1080))  # OpenCV Zoom-Through
+
+        bk = BookendShot(brief_29, "opening", theme="cyber", story_entries=entries_29[:12], secs=5.8)
+        self.assertIsNotNone(bk._delegate)
+        self.assertTrue(bk._delegate.large_mode)
+        self.assertEqual(bk.frame(2.0, None).size, (1920, 1080))
+
+        # Portrait 3-card opening TOC stack
+        beat0 = script_29.stories[0].production_beats(brief_29.stories[0])[0]
+        p_toc = PortraitDigestShot(
+            brief_29,
+            brief_29.stories[0],
+            script_29.stories[0],
+            beat0,
+            0,
+            Path("."),
+            np.zeros(24000, dtype=np.float32),
+            24000,
+            {},
+            0,
+            5,
+            theme="cyber",
+            clip_kind="opening",
+            story_entries=entries_29[:3],
+        )
+        self.assertEqual(len(p_toc._toc_cards), 3)
+        self.assertEqual(p_toc.frame(1.2, None).size, (1080, 1920))
+        self.assertEqual(p_toc.frame(0.95, None).size, (1080, 1920))
+
+        # Dedicated covers
+        self.assertEqual(render_cover_image(brief_29, script_29, portrait=False).size, (1920, 1080))
+        self.assertEqual(render_cover_image(brief_29, script_29, portrait=True).size, (1080, 1920))
+        # Paper theme switch changes render_key
+        p_cyber = ProgramSettings(visual_theme="cyber", opening_toc=True)
+        p_paper = ProgramSettings(visual_theme="paper", opening_toc=True)
+        p_notoc = ProgramSettings(visual_theme="cyber", opening_toc=False)
+        self.assertEqual(
+            len(
+                {
+                    p_cyber.render_key(script_29, issue_date=brief_29.date),
+                    p_paper.render_key(script_29, issue_date=brief_29.date),
+                    p_notoc.render_key(script_29, issue_date=brief_29.date),
+                }
+            ),
+            3,
+        )
 
     def test_dynamic_opening_section_cards_and_speech_rate_e2e(self):
         with tempfile.TemporaryDirectory() as tmp:

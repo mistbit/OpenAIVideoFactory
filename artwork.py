@@ -3,12 +3,43 @@
 import math
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 W, H = 1920, 1080
 PAPER, INK, TEXT = "#f5f3e9", "#142724", "#40554d"
 PALETTES = [("#143f39", "#d7fa72"), ("#30283e", "#d9c2fa"), ("#442e26", "#ffc59d")]
+
+_AVENIR_TTC = Path("/System/Library/Fonts/Avenir Next.ttc")
+_HELVETICA_TTC = Path("/System/Library/Fonts/HelveticaNeue.ttc")
+_HIRAGINO_TTC = Path("/System/Library/Fonts/Hiragino Sans GB.ttc")
+_HEITI_TTC = Path("/System/Library/Fonts/STHeiti Medium.ttc")
+_MENLO_TTC = Path("/System/Library/Fonts/Menlo.ttc")
+_DIN_ALT_TTF = Path("/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf")
+
+# Indivisible Chinese tech proper nouns and numeral-unit compounds so titles
+# never tear brand names like "SK 海力士" -> "SK 海力 / 士" across lines.
+_CJK_PROPER_TERMS = (
+    "大语言模型|视觉语言模型|世界模型|草稿模型|推理模型|基础模型|开源模型|"
+    "庞加莱猜想|投机采样|强化学习|思维链|多模态|智能体|上下文|注意力|"
+    "海力士|台积电|英伟达|英特尔|特斯拉|擎天柱|马斯克|比亚迪|寒武纪|"
+    "光刻机|半导体|机器人|灵巧手|无人机|折叠屏|固态电池|自动驾驶|"
+    "字节跳动|阿里云|腾讯云|豆包|飞书|千问|混元|通义|智谱|百川|月之暗面"
+)
+_CJK_NUM_UNIT = (
+    r"[近约超逾达破第]?"
+    r"[零一二三四五六七八九十百千万亿两半点]+"
+    r"(?:余|多)?"
+    r"(?:个百分点|万台|万辆|万颗|万行|亿元|万元|美元|纳米|公里|毫安时|千瓦时|瓦时|词元|"
+    r"[倍成轮篇款项条台颗家国年天秒代步%GMBT])"
+)
+_WRAP_TOKEN_RE = re.compile(
+    rf"(?:[A-Za-z0-9$]+\s+)?(?:{_CJK_PROPER_TERMS})"
+    rf"|{_CJK_NUM_UNIT}"
+    r"|[A-Za-z0-9$]+(?:[.\-',:/%×+][A-Za-z0-9%×+]+)*[%.,!?;:)'\"”’×+]*"
+    r"|.[\-㍿，。、！？：；）》」』”’%]*"
+)
 
 
 def has_cjk(text: str) -> bool:
@@ -24,17 +55,50 @@ def spaced_text(text: str) -> str:
     return s
 
 
-@lru_cache(maxsize=160)
+@lru_cache(maxsize=240)
 def font(size, bold=False, lang="zh"):
     if lang == "en":
-        return ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", size, index=1 if bold else 0)
-    return ImageFont.truetype("/System/Library/Fonts/Hiragino Sans GB.ttc", size, index=2 if bold else 0)
+        if _AVENIR_TTC.is_file():
+            # Avenir Next: 0=Bold, 2=Demi Bold, 5=Medium
+            return ImageFont.truetype(str(_AVENIR_TTC), size, index=0 if bold else 5)
+        return ImageFont.truetype(str(_HELVETICA_TTC), size, index=1 if bold else 0)
+    if not bold and _HEITI_TTC.is_file() and size <= 24:
+        return ImageFont.truetype(str(_HEITI_TTC), size, index=1)
+    return ImageFont.truetype(str(_HIRAGINO_TTC), size, index=2 if bold else 0)
+
+
+@lru_cache(maxsize=128)
+def mono_font(size, bold=True):
+    if _MENLO_TTC.is_file():
+        return ImageFont.truetype(str(_MENLO_TTC), size, index=1 if bold else 0)
+    return font(size, bold=bold, lang="en")
+
+
+@lru_cache(maxsize=128)
+def metric_font(size):
+    if _DIN_ALT_TTF.is_file():
+        return ImageFont.truetype(str(_DIN_ALT_TTF), size)
+    return font(size, bold=True, lang="en")
+
+
+def tokenize_for_wrap(text: str) -> list[str]:
+    if not text:
+        return []
+    return _WRAP_TOKEN_RE.findall(text)
 
 
 def wrap(pen, text, face, width):
     rows, line = [], ""
-    for token in re.findall(r"[A-Za-z0-9$]+(?:[.\-',:/%][A-Za-z0-9]+)*[%.,!?;:)'\"”’]*|.", text):
+    for token in tokenize_for_wrap(text):
         if line and pen.textlength(line + token, font=face) > width:
+            if not line.strip() and len(token) > 1:
+                # Fallback character split only if a single gigantic token exceeds line width.
+                for ch in token:
+                    if line and pen.textlength(line + ch, font=face) > width:
+                        rows.append(line.rstrip())
+                        line = ""
+                    line = (line + ch) if line else ch.lstrip()
+                continue
             rows.append(line.rstrip())
             line = ""
         line = (line + token) if line else token.lstrip()
@@ -44,17 +108,22 @@ def wrap(pen, text, face, width):
 def balanced_title(pen, text, face, width, rows):
     if len(rows) != 2:
         return rows
+    tokens = tokenize_for_wrap(text)
+    if len(tokens) < 2:
+        return rows
     candidates = []
-    for pos in range(1, len(text)):
+    pos = 0
+    for idx in range(1, len(tokens)):
+        pos += len(tokens[idx - 1])
         left, right = text[:pos].rstrip(), text[pos:].lstrip()
         if not left or not right or right[0] in "，。、！？：）,.;:!?)]":
             continue
-        if text[pos-1].isascii() and text[pos-1].isalnum() and text[pos].isascii() and text[pos].isalnum():
+        if text[pos - 1].isascii() and text[pos - 1].isalnum() and text[pos].isascii() and text[pos].isalnum():
             continue
         a, b = pen.textlength(left, font=face), pen.textlength(right, font=face)
         if max(a, b) <= width:
-            natural = right[0] in "与和在让可用" or text[pos-1].isspace() or text[pos].isspace()
-            candidates.append((abs(a-b) - (face.size*1.5 if natural else 0), [left, right]))
+            natural = right[0] in "与和在让可用向把为对将" or text[pos - 1].isspace() or text[pos].isspace()
+            candidates.append((abs(a - b) - (face.size * 1.5 if natural else 0), [left, right]))
     return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else rows
 
 

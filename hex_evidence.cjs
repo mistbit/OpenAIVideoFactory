@@ -32,22 +32,50 @@ async page => {
   const navTimeout = Number(spec.timeoutMs) > 0 ? Number(spec.timeoutMs) : 12000;
   const isSkippedHost = (host) => skipHosts.some((h) => host === h || host.endsWith('.' + h));
   const worker=async()=>{
-    const source=await page.context().newPage();
+    const ctx=await page.context().browser().newContext({
+      viewport:{width:1040,height:780},
+      deviceScaleFactor:2,
+      userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    }).catch(()=>null);
+    const source=ctx ? await ctx.newPage() : await page.context().newPage();
     try {
-      await source.setViewportSize({width:1000,height:740});
+      if(!ctx) await source.setViewportSize({width:1040,height:780});
       while(next<matches.length) {
         const i=next++, story=spec.items[i], parsed=new URL(story.url);
         const post=parsed.hostname==='x.com' && parsed.pathname.match(/\/status\/(\d+)/);
         if(story.url===spec.issue || isSkippedHost(parsed.hostname)) continue;
         const paper=parsed.hostname==='arxiv.org';
+        const weixin=parsed.hostname==='mp.weixin.qq.com';
         const target=post?'https://platform.twitter.com/embed/Tweet.html?id='+post[1]:story.url;
         try {
           const resp=await source.goto(target,{waitUntil:'domcontentloaded',timeout:navTimeout});
           if(!resp || !resp.ok()) throw Error('来源 HTTP '+resp?.status());
+          if (weixin) {
+            await source.evaluate(() => {
+              for (const img of document.querySelectorAll('#js_content img[data-src]')) {
+                if (!img.getAttribute('src')) img.setAttribute('src', img.getAttribute('data-src'));
+              }
+            }).catch(() => {});
+          }
+          const bodySel = weixin
+            ? '#js_content p:visible, #js_content section:visible'
+            : 'article p:visible,main article p:visible,#js_content p:visible,#paragraph p:visible,.post_content p:visible,.entry-content p:visible,main p:visible';
+          const candLoc = source.locator(bodySel).filter({hasText:/.{60}|[\u4e00-\u9fff].{24,}/});
           let el=post?source.locator('[data-testid="tweetText"]:visible').first()
             :paper?source.locator('blockquote.abstract:visible').first()
-            :source.locator('article p:visible,main article p:visible,#js_content p:visible,#paragraph p:visible,.post_content p:visible,.entry-content p:visible,main p:visible').filter({hasText:/.{60}|[\u4e00-\u9fff].{24,}/}).first();
-          await el.waitFor({timeout:5000});
+            :candLoc.first();
+          await el.waitFor({timeout:6500});
+          if (!post && !paper) {
+            // Skip pure media dateline boilerplate ("IT之家 12 月 6 日消息...") when a richer 2nd paragraph exists.
+            const firstTxt = ((await el.innerText().catch(() => '')) || '').trim();
+            if (/^(?:IT之家|量子位|机器之心|快科技).{0,18}消息/.test(firstTxt) && firstTxt.length < 95) {
+              const second = candLoc.nth(1);
+              if (await second.count().catch(() => 0)) {
+                const secTxt = ((await second.innerText().catch(() => '')) || '').trim();
+                if (secTxt.length >= 32) el = second;
+              }
+            }
+          }
           if (!post) {
             // Hide fixed cookie/consent overlays so evidence paragraphs are clean.
             await source.evaluate(() => {
@@ -105,7 +133,10 @@ async page => {
           result[i]={id:story.id,type:post?'X 原帖':paper?'论文摘要':'引用页正文',url:source.url(),file:story.original,excerpt:txt};
         } catch(err) {result[i].detail=String(err).split('\n')[0].slice(0,180);}
       }
-    } finally {await source.close();}
+    } finally {
+      await source.close().catch(()=>{});
+      if(ctx) await ctx.close().catch(()=>{});
+    }
   };
   await Promise.all([worker(),worker(),worker()]);
   return result;

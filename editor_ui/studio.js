@@ -1794,6 +1794,20 @@ document.querySelectorAll(".en-voice-pill").forEach((pill) => {
   pill.onclick = () => selectEnVoice(pill.dataset.enVoice);
 });
 
+function selectVisualTheme(value) {
+  const theme = value === "paper" ? "paper" : "cyber";
+  $("program-theme").value = theme;
+  document.querySelectorAll(".theme-pill").forEach((pill) => {
+    const active = pill.dataset.theme === theme;
+    pill.classList.toggle("active", active);
+    pill.setAttribute("aria-checked", String(active));
+  });
+}
+
+document.querySelectorAll(".theme-pill").forEach((pill) => {
+  pill.onclick = () => selectVisualTheme(pill.dataset.theme);
+});
+
 $("program-button").onclick = attempt(async () => {
   const settings = await api("program");
   $("program-opening").value = settings.opening;
@@ -1805,6 +1819,8 @@ $("program-button").onclick = attempt(async () => {
   $("program-volume").value = settings.volume;
   selectSpeed(settings.speech_rate ?? 1);
   $("program-dynamic-opening").checked = Boolean(settings.dynamic_opening);
+  $("program-opening-toc").checked = settings.opening_toc !== false;
+  selectVisualTheme(settings.visual_theme || "cyber");
   $("program-section-cards").checked = Boolean(settings.section_cards);
   $("program-bgm").checked = Boolean(settings.bgm);
   $("program-bgm-volume").value = settings.bgm_volume ?? 12;
@@ -1838,6 +1854,8 @@ $("program-form").onsubmit = attempt(async (event) => {
     volume: Number($("program-volume").value),
     speech_rate: Number($("program-speed").value),
     dynamic_opening: $("program-dynamic-opening").checked,
+    opening_toc: $("program-opening-toc").checked,
+    visual_theme: $("program-theme").value,
     section_cards: $("program-section-cards").checked,
     bgm: $("program-bgm").checked,
     bgm_volume: Number($("program-bgm-volume").value),
