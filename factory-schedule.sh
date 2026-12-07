@@ -20,7 +20,7 @@ Commands:
   run-now     Trigger the scheduled job once immediately
 
 Options:
-  --channel <id>    Channel ID: ai (default) | hardtech
+  --channel <id>    Channel ID: ai (default) | hardtech | dev | auto
   --hour <0-23>     Hour to run daily in local time (default: 9)
   --minute <0-59>   Minute to run daily (default: 30)
   --mode <mode>     prepare (draft + screenshots only, default) | daily (Bilibili, YouTube and Douyin MP4s)
@@ -71,12 +71,12 @@ case "$CHANNEL" in
     LABEL="com.openaivideofactory.daily"
     LOG_FILE="$ROOT/.cache/logs/schedule.log"
     ;;
-  hardtech)
-    LABEL="com.openaivideofactory.daily.hardtech"
-    LOG_FILE="$ROOT/.cache/logs/schedule-hardtech.log"
+  hardtech|dev|auto)
+    LABEL="com.openaivideofactory.daily.${CHANNEL}"
+    LOG_FILE="$ROOT/.cache/logs/schedule-${CHANNEL}.log"
     ;;
   *)
-    echo "Invalid --channel: $CHANNEL (use ai or hardtech)" >&2
+    echo "Invalid --channel: $CHANNEL (use ai, hardtech, dev, or auto)" >&2
     exit 2
     ;;
 esac

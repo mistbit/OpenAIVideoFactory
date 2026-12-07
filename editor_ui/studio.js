@@ -80,14 +80,40 @@ const keepDrafts = () => {
   } catch {}
 };
 
+const CHANNEL_FALLBACKS = {
+  ai: {
+    id: "ai",
+    label: "AI 快讯",
+    source_label: "何夕 2077 日报",
+    accent: "#0071e3",
+    douyin_tags: "#AI快讯 #科技资讯",
+  },
+  hardtech: {
+    id: "hardtech",
+    label: "硬核科技",
+    source_label: "多源精选科技日报",
+    accent: "#0f766e",
+    douyin_tags: "#硬核科技 #芯片半导体 #新能源汽车 #机器人",
+  },
+  dev: {
+    id: "dev",
+    label: "开发者资讯",
+    source_label: "多源开源与开发者日报",
+    accent: "#6d28d9",
+    douyin_tags: "#程序员 #开源项目 #GitHub #软件开发",
+  },
+  auto: {
+    id: "auto",
+    label: "汽车资讯",
+    source_label: "多源精选汽车日报",
+    accent: "#c2410c",
+    douyin_tags: "#汽车资讯 #新能源汽车 #新车发布 #智能驾驶",
+  },
+};
+
 const activeChannel = () => {
   const id = currentChannel || "ai";
-  return channels.find((c) => c.id === id) || {
-    id,
-    label: id === "hardtech" ? "硬核科技" : "AI 快讯",
-    source_label: id === "hardtech" ? "多源精选科技日报" : "何夕 2077 日报",
-    douyin_tags: id === "hardtech" ? "#硬核科技 #芯片半导体 #新能源汽车 #机器人" : "#AI快讯 #科技资讯",
-  };
+  return channels.find((c) => c.id === id) || CHANNEL_FALLBACKS[id] || CHANNEL_FALLBACKS.ai;
 };
 const story = () => edition?.stories[selected];
 const keyFor = (s) => (currentChannel || "ai") + "/" + edition.id + "/" + currentLang + "/" + s.id;
@@ -210,11 +236,14 @@ function drawWave() {
     const bh = Math.max(3, shaped * (h - 6)),
       bw = Math.max(2.2, Math.min(3.2, step * 0.54));
     const played = ratio > 0 && i / count <= ratio;
-    const isTeal = currentChannel === "hardtech";
+    const accent = activeChannel().accent || "#0071e3";
+    const softAccent = /^#[0-9a-f]{6}$/i.test(accent)
+      ? accent + "47"
+      : "rgba(0, 113, 227, 0.28)";
     ctx.fillStyle = played
-      ? (isTeal ? "#0f766e" : "#0071e3")
+      ? accent
       : peaks.length
-        ? (isTeal ? "rgba(15, 118, 110, 0.28)" : "rgba(0, 113, 227, 0.28)")
+        ? softAccent
         : "rgba(0, 0, 0, 0.12)";
     ctx.beginPath();
     ctx.roundRect(i * step + (step - bw) / 2, (h - bh) / 2, bw, bh, bw / 2);
@@ -1674,7 +1703,7 @@ $("coverage-pill").onclick = () => {
   for (const s of cov.sources || []) {
     const row = node("div", "coverage-row" + (s.state === "ok" ? " ok" : " failed"));
     const left = node("div", "coverage-main");
-    left.append(node("strong", "", s.source || "-"), node("small", "", [s.section, s.kind === "spaceflight_api" ? "API" : "RSS"].filter(Boolean).join(" · ")));
+    left.append(node("strong", "", s.source || "-"), node("small", "", [s.section, s.kind && s.kind !== "rss" ? "API" : "RSS"].filter(Boolean).join(" · ")));
     if (s.error) left.append(node("span", "coverage-err", s.error));
     const right = node("div", "coverage-right");
     right.append(

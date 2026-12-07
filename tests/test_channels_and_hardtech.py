@@ -22,7 +22,7 @@ from curated_news import (
     render_issue_html,
     selection_page,
 )
-from digest import extract_metric_callout, localize_section
+from digest import canonical_masthead_section, extract_metric_callout, localize_section
 from editorial import Brief, Script, save_json
 from hexmedia import tts_spoken_text, verify_film
 from hexnews import write_script
@@ -398,7 +398,7 @@ class ChannelsAndHardTechTests(unittest.TestCase):
             self.assertEqual(ai_lib["editions"], [])
             self.assertEqual(ht_lib["channel"], "hardtech")
             self.assertEqual([e["id"] for e in ht_lib["editions"]], [eid])
-            self.assertEqual([c["id"] for c in ht_lib["channels"]], ["ai", "hardtech"])
+            self.assertEqual([c["id"] for c in ht_lib["channels"]], ["ai", "hardtech", "dev", "auto"])
 
             ed = client.get(f"/api/edition/{eid}?channel=hardtech").json()
             self.assertEqual(ed["channel"], "hardtech")
@@ -556,3 +556,134 @@ class ChannelsAndHardTechTests(unittest.TestCase):
                     mock_openai.return_value.__enter__.return_value.chat.completions.create.return_value = mismatched_reply
                     en_script = write_script(brief, Path(tmp), lang="en")
         self.assertEqual(en_script.stories[0].section, "EVs & Autonomy")
+
+    def test_dev_and_auto_channels_collection_filtering_and_units(self):
+        self.assertIn("dev", CHANNELS)
+        self.assertIn("auto", CHANNELS)
+        self.assertEqual(channel_for_root(Path("/tmp/output/dev")).id, "dev")
+        self.assertEqual(channel_for_root(Path("/tmp/output/auto")).id, "auto")
+        self.assertEqual(default_program_for_channel("dev").en_voice, "Vivian")
+        self.assertEqual(default_program_for_channel("auto").en_voice, "Aiden")
+
+        self.assertEqual(localize_section("开源与热门仓库", "en", channel="dev"), "Open Source")
+        self.assertEqual(localize_section("智驾与智能座舱", "en", channel="auto"), "Autonomy & Cockpit")
+        self.assertEqual(canonical_masthead_section("Rust Compiler", "en", channel="dev"), "Languages & Frameworks")
+        self.assertEqual(canonical_masthead_section("Robotaxi & FSD", "en", channel="auto"), "Autonomy & Cockpit")
+
+        self.assertEqual(extract_metric_callout("峰值功率达 580 千瓦，延迟仅 12 毫秒。", lang="zh"), "580 千瓦")
+        self.assertEqual(extract_metric_callout("Delivers 1,000 hp and 420 miles of range.", lang="en"), "420 miles")
+        self.assertEqual(extract_metric_callout("Surpassed 2,400 GitHub stars in two days.", lang="en"), "2,400 stars")
+        spoken = tts_spoken_text("电机功率 480kW，极速 250km/h，扭矩 650N·m，响应 8ms。")
+        for expected in ("480 千瓦", "250 公里每小时", "650 牛米", "8 毫秒"):
+            self.assertIn(expected, spoken)
+
+        day = date(2026, 12, 7)
+        now = datetime(2026, 12, 7, 20, 0, tzinfo=SHANGHAI)
+
+        gh_json = json.dumps(
+            {
+                "items": [
+                    {
+                        "full_name": "acme/fast-sql",
+                        "html_url": "https://github.com/acme/fast-sql",
+                        "description": "Embedded zero-copy SQL engine written in Rust",
+                        "stargazers_count": 1850,
+                        "language": "Rust",
+                        "created_at": "2026-12-06T09:00:00Z",
+                        "pushed_at": "2026-12-07T06:00:00Z",
+                    }
+                ]
+            }
+        )
+        hn_json = json.dumps(
+            {
+                "hits": [
+                    {
+                        "objectID": "420001",
+                        "title": "PostgreSQL 19 adds zero-downtime schema migration hooks",
+                        "url": "https://example.dev/postgres-19-hooks",
+                        "points": 320,
+                        "num_comments": 95,
+                        "created_at": "2026-12-07T04:00:00Z",
+                    },
+                    {
+                        "objectID": "420002",
+                        "title": "Why ancient Roman roads lasted two millennia",
+                        "url": "https://example.org/roman-roads",
+                        "points": 210,
+                        "num_comments": 64,
+                        "created_at": "2026-12-07T05:00:00Z",
+                    },
+                ]
+            }
+        )
+
+        def dev_handler(request: httpx.Request) -> httpx.Response:
+            u = str(request.url)
+            if "api.github.com/search/repositories" in u:
+                return httpx.Response(200, content=gh_json.encode())
+            if "hn.algolia.com" in u:
+                return httpx.Response(200, content=hn_json.encode())
+            return httpx.Response(
+                200,
+                content=b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>',
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(dev_handler)) as dev_client:
+            dev_cands, dev_cov = collect_candidates("dev", day, now=now, client=dev_client)
+        self.assertEqual(len(dev_cov), len(CHANNELS["dev"].feeds))
+        dev_urls = {c["url"] for c in dev_cands}
+        self.assertIn("https://github.com/acme/fast-sql", dev_urls)
+        self.assertIn("https://example.dev/postgres-19-hooks", dev_urls)
+        self.assertNotIn("https://example.org/roman-roads", dev_urls)
+
+        ithome_rss = """<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>ITHome</title>
+          <item>
+            <title>比亚迪发布新一代刀片电池与高阶智驾系统</title>
+            <link>https://www.ithome.com/0/801/100.htm</link>
+            <pubDate>Mon, 07 Dec 2026 03:00:00 +0000</pubDate>
+            <description>新车支持 800V 超充与城市领航辅助驾驶。</description>
+          </item>
+          <item>
+            <title>苹果为 iPhone 推送新固件，修复锁屏小组件闪烁</title>
+            <link>https://www.ithome.com/0/801/101.htm</link>
+            <pubDate>Mon, 07 Dec 2026 03:10:00 +0000</pubDate>
+            <description>面向手机终端的例行系统更新。</description>
+          </item>
+        </channel></rss>"""
+        electrek_rss = """<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>Electrek</title>
+          <item>
+            <title>Rivian R2 electric SUV enters trial production ahead of launch</title>
+            <link>https://electrek.co/2026/12/07/rivian-r2-trial/</link>
+            <pubDate>Mon, 07 Dec 2026 05:00:00 +0000</pubDate>
+            <description>Rivian confirmed new battery pack specs for the electric SUV.</description>
+          </item>
+          <item>
+            <title>New commuter electric bike launches with lightweight frame</title>
+            <link>https://electrek.co/2026/12/07/commuter-ebike/</link>
+            <pubDate>Mon, 07 Dec 2026 05:30:00 +0000</pubDate>
+            <description>Two-wheel e-bike for city cycling.</description>
+          </item>
+        </channel></rss>"""
+
+        def auto_handler(request: httpx.Request) -> httpx.Response:
+            u = str(request.url)
+            if "ithome.com" in u:
+                return httpx.Response(200, content=ithome_rss.encode())
+            if "electrek.co" in u:
+                return httpx.Response(200, content=electrek_rss.encode())
+            return httpx.Response(
+                200,
+                content=b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>',
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(auto_handler)) as auto_client:
+            auto_cands, auto_cov = collect_candidates("auto", day, now=now, client=auto_client)
+        self.assertEqual(len(auto_cov), len(CHANNELS["auto"].feeds))
+        auto_urls = {c["url"] for c in auto_cands}
+        self.assertIn("https://www.ithome.com/0/801/100.htm", auto_urls)
+        self.assertIn("https://electrek.co/2026/12/07/rivian-r2-trial/", auto_urls)
+        self.assertNotIn("https://www.ithome.com/0/801/101.htm", auto_urls)
+        self.assertNotIn("https://electrek.co/2026/12/07/commuter-ebike/", auto_urls)

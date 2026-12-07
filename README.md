@@ -104,8 +104,10 @@ cp -n .env.example .env
 | :--- | :--- |
 | `./factory hex` | 完整执行当日何夕 2077 日报流水线，默认生成 B 站、YouTube、抖音三版。 |
 | `./factory edition --channel hardtech` | 完整执行当日「硬核科技」频道多源精选流水线（芯片、消费电子、新能源与智驾、机器人航天），输出至 `output/hardtech/`。 |
-| `./factory edition --channel hardtech --topics-only` | 仅采集并编审「硬核科技」今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
-| `./factory edition --channel hardtech --prepare` | 准备「硬核科技」今日中文、英文口播稿及共享证据截图待审。 |
+| `./factory edition --channel dev` | 完整执行当日「开发者资讯」频道多源精选流水线（开源与热门仓库、语言与框架、云原生与基建、开发工具），输出至 `output/dev/`。 |
+| `./factory edition --channel auto` | 完整执行当日「汽车资讯」频道多源精选流水线（新车发布与评测、新能源与三电、智驾与座舱、车企与销量），输出至 `output/auto/`。 |
+| `./factory edition --channel <id> --topics-only` | 仅采集并编审指定频道（`hardtech` / `dev` / `auto`）今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
+| `./factory edition --channel <id> --prepare` | 准备指定频道今日中文、英文口播稿及共享证据截图待审。 |
 | `./factory hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本，参数可重复。 |
 | `./factory hex --topics-only` | 仅抓取今日选题、栏目与来源链接。 |
 | `./factory hex --date 2026-12-03 --prepare` | 仅准备指定日期的中文、英文口播稿及共享证据截图。 |
@@ -131,6 +133,8 @@ cp -n .env.example .env
 ```sh
 ./factory-schedule.sh install --hour 9 --minute 30 --mode prepare                      # 每天 09:30 自动备好 AI 日报稿件与截图待审
 ./factory-schedule.sh install --channel hardtech --hour 10 --minute 00 --mode prepare  # 每天 10:00 自动备好硬核科技频道稿件与截图
+./factory-schedule.sh install --channel dev --hour 10 --minute 15 --mode prepare       # 每天 10:15 自动备好开发者资讯稿件与截图
+./factory-schedule.sh install --channel auto --hour 10 --minute 30 --mode prepare      # 每天 10:30 自动备好汽车资讯稿件与截图
 ./factory-schedule.sh install --hour 9 --minute 30 --mode daily                        # 或每天 09:30 全自动产出 AI 三平台成片
 ./factory-schedule.sh status                                                           # 查看定时任务状态
 ./factory-schedule.sh run-now                                                          # 立即触发执行一次

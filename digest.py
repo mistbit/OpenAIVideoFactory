@@ -156,6 +156,24 @@ def canonical_masthead_section(name: str, lang: str = "zh", channel: str = "ai")
         if any(k in low for k in ("robot", "space", "orbit", "launch", "drone")):
             return "Robotics & Space"
         return "Consumer Hardware"
+    if channel == "dev":
+        if any(k in low for k in ("open", "github", "repo", "trending")):
+            return "Open Source"
+        if any(k in low for k in ("lang", "framework", "rust", "python", "node", "compiler", "web")):
+            return "Languages & Frameworks"
+        if any(k in low for k in ("cloud", "infra", "linux", "kernel", "k8s", "docker", "database")):
+            return "Cloud & Infra"
+        return "DevTools & Engineering"
+    if channel == "auto":
+        if any(k in low for k in ("ev", "battery", "powertrain", "hybrid", "charg")):
+            return "EVs & Powertrains"
+        if any(k in low for k in ("autonom", "cockpit", "adas", "fsd", "robotaxi", "lidar")):
+            return "Autonomy & Cockpit"
+        if any(k in low for k in ("industry", "market", "sale", "delivery", "recall", "factory")):
+            return "Industry & Market"
+        return "New Cars & Reviews"
+    if channel != "ai" and allowed:
+        return allowed[0]
     if any(k in low for k in ("research", "paper", "math", "eval", "bench", "vision", "science")):
         return "AI Research"
     if any(k in low for k in ("open", "github", "repo", "code", "sdk")):
@@ -203,7 +221,9 @@ def extract_metric_callout(text: str, lang: str = "zh") -> str:
             (r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\b", lambda m: f"{m.group(1)}s latency" if "latenc" in text.lower() or "delay" in text.lower() else f"{m.group(1)} sec"),
             (r"(\d+(?:\.\d+)?)\s*(?:nm|nanometers?)\b", lambda m: f"{m.group(1)}nm"),
             (r"(\d+(?:\.\d+)?)\s*(?:km|kilometers?|miles)\b", lambda m: m.group(0).strip()),
-            (r"(\d+(?:\.\d+)?)\s*(?:kWh|GWh|MWh|TOPS|GHz|TFLOPS|GB/s|TB/s|GB|TB|W)\b", lambda m: m.group(0).strip()),
+            (r"(\d+(?:\.\d+)?)\s*(?:kWh|GWh|MWh|kW|TOPS|GHz|TFLOPS|GB/s|TB/s|GB|TB|W|mph|km/h)\b", lambda m: m.group(0).strip()),
+            (r"(\d{1,3}(?:,\d{3})+|\d+)\s*(?:hp|horsepower)\b", lambda m: f"{m.group(1)} hp"),
+            (r"(\d{1,3}(?:,\d{3})+|\d{3,})\+?\s*(?:GitHub\s+)?stars?\b", lambda m: f"{m.group(1)} stars"),
             (r"(\d+(?:\.\d+)?)\s*x\b", lambda m: f"{m.group(1)}×"),
             (r"(\d+(?:\.\d+)?)\s*percent\b", lambda m: f"{m.group(1)}%"),
             (r"(\d+(?:\.\d+)?%)", lambda m: m.group(1)),
@@ -239,7 +259,8 @@ def extract_metric_callout(text: str, lang: str = "zh") -> str:
         (r"(\d+(?:\.\d+)?)\s*(?:公里|km(?![A-Za-z]))", lambda m: f"{m.group(1)} 公里"),
         (r"(\d+(?:\.\d+)?)\s*(?:万辆|万台|万颗)", lambda m: spaced_text(m.group(0))),
         (r"(\d+(?:\.\d+)?)\s*(?:亿元|万元)", lambda m: spaced_text(m.group(0))),
-        (r"(\d+(?:\.\d+)?)\s*(?:(?:TOPS|GHz|kWh|GWh|GB|TB)(?![A-Za-z])|度电|瓦)", lambda m: spaced_text(m.group(0))),
+        (r"(\d+(?:\.\d+)?)\s*(?:匹马力|马力|千瓦|牛米|毫秒|颗星|万星)", lambda m: spaced_text(m.group(0))),
+        (r"(\d+(?:\.\d+)?)\s*(?:(?:TOPS|GHz|kWh|GWh|kW|GB|TB)(?![A-Za-z])|度电|瓦)", lambda m: spaced_text(m.group(0))),
         (r"(\d+)\s*个国家和地区", lambda m: f"{m.group(1)} 国家/地区"),
         # Spoken Chinese numeral metrics written for TTS friendliness
         (r"([一二两三四五六七八九十]+(?:点[零一二三四五六七八九]+)?)\s*倍", lambda m: f"{_cn_num_to_str(m.group(1))} 倍"),
@@ -287,14 +308,21 @@ def _dark_tint(hex_color: str, amount: float = 0.22, base: tuple[int, int, int] 
 
 
 def _cyber_accent(index: int, channel: str = "ai") -> str:
-    if channel == "hardtech":
-        tones = ("#2dd4bf", "#38bdf8", "#fb923c", "#818cf8", "#34d399")
-        return tones[index % len(tones)]
+    ch = get_channel(channel)
+    if ch.cyber_palette:
+        return ch.cyber_palette[index % len(ch.cyber_palette)]
     return CYBER_PALETTE[index % len(CYBER_PALETTE)]
 
 
 def _section_cyber_color(section: str, channel: str = "ai") -> str:
-    s = (section or "").lower()
+    ch = get_channel(channel)
+    clean_sec = (section or "").strip()
+    if clean_sec in ch.section_colors:
+        return ch.section_colors[clean_sec]
+    mapped_en = ch.section_en.get(clean_sec, "")
+    if mapped_en in ch.section_colors:
+        return ch.section_colors[mapped_en]
+    s = clean_sec.lower()
     if channel == "hardtech":
         if any(k in s for k in ("芯片", "chip", "silicon", "硬件")):
             return "#2dd4bf"
@@ -302,6 +330,22 @@ def _section_cyber_color(section: str, channel: str = "ai") -> str:
             return "#38bdf8"
         if any(k in s for k in ("新能源", "ev", "autonomy", "智驾")):
             return "#34d399"
+        return "#fb923c"
+    if channel == "dev":
+        if any(k in s for k in ("开源", "open", "repo", "仓库")):
+            return "#34d399"
+        if any(k in s for k in ("语言", "框架", "language", "framework")):
+            return "#a78bfa"
+        if any(k in s for k in ("云", "基建", "cloud", "infra")):
+            return "#38bdf8"
+        return "#fbbf24"
+    if channel == "auto":
+        if any(k in s for k in ("新能源", "三电", "ev", "powertrain", "电池")):
+            return "#34d399"
+        if any(k in s for k in ("智驾", "座舱", "autonom", "cockpit")):
+            return "#38bdf8"
+        if any(k in s for k in ("车企", "市场", "销量", "industry", "market")):
+            return "#fbbf24"
         return "#fb923c"
     if any(k in s for k in ("研究", "research", "论文")):
         return "#a78bfa"
