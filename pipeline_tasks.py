@@ -361,7 +361,15 @@ def render_deliveries(folder, targets, program, versions=None, *, channel="ai"):
                     ensure_script(brief, folder, lang=lang)
                     versions[lang] = snapshot_copy(folder, brief, lang)
                 snapshot = folder / ".editor" / "scripts" / (versions[lang] + ".json")
-                version = worker("render", folder, snapshot, "", program=program, target=target)
+                version = worker(
+                    "render",
+                    folder,
+                    snapshot,
+                    "",
+                    program=program,
+                    target=target,
+                    report_titles=True,
+                )
                 result["deliveries"][target] = film_result(eid, target, version, resolved_channel)
         except Exception as exc:
             # Report this destination but continue with the other selected versions.

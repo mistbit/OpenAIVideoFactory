@@ -189,9 +189,15 @@ def main():
         )
         return
     if args.command == "titles":
-        from editorial import generate_edition_titles
         from hexnews import write_script
-        from local_editor import apply_plan, editions, load_copy, load_plan, script_path_for, titles_path_for
+        from local_editor import (
+            apply_plan,
+            editions,
+            ensure_publish_titles,
+            load_copy,
+            load_plan,
+            script_path_for,
+        )
 
         out_dir = resolve_channel_dir(args.channel, args.output_dir)
         folder = args.edition.resolve() if args.edition else None
@@ -206,10 +212,14 @@ def main():
         raw_script, _ = load_copy(folder, lang=args.lang)
         plan = load_plan(folder, [s.id for s in raw_brief.stories], lang=args.lang)
         active_brief, active_script = apply_plan(raw_brief, raw_script, plan, drop_excluded=True)
-        pack = generate_edition_titles(
-            active_brief, active_script, style_hint=args.style, lang=args.lang
+        pack = ensure_publish_titles(
+            folder,
+            active_brief,
+            active_script,
+            lang=args.lang,
+            refresh=True,
+            style_hint=args.style,
         )
-        save_json(titles_path_for(folder, args.lang), pack)
         lang_tag = "EN · YouTube" if args.lang == "en" else "ZH"
         print(f"=== {raw_brief.date} [{lang_tag}] 推荐发布标题 ===")
         for i, opt in enumerate(pack["titles"], 1):

@@ -703,6 +703,7 @@ async function reload(eid, retain = false) {
   if (!retain || edition?.id !== eid) {
     selected = 0;
     $("search").value = "";
+    $("title-style-hint").value = "";
   }
   edition = result;
   paintLangSwitch();
@@ -957,9 +958,98 @@ document.querySelectorAll(".desc-tab").forEach((tab) => {
   };
 });
 
+const publishInflight = new Map();
+const publishAutoError = new Map();
+const publishKey = (ch, eid, lang) => `${ch || "ai"}/${eid}/${lang}`;
+
+function clearPublishAutoErrorsFor(ch, eid) {
+  const prefix = `${ch || "ai"}/${eid}/`;
+  for (const key of [...publishAutoError.keys()]) {
+    if (key.startsWith(prefix)) publishAutoError.delete(key);
+  }
+}
+
+function generatePublishPack({ auto = false, refresh = false } = {}) {
+  const targetId = selectedTarget;
+  const p = profile(targetId);
+  const ed = edition;
+  const ch = currentChannel;
+  const info = ed?.deliveries?.[targetId];
+  if (!ed || !p || p.story_limit || !info?.film) return Promise.resolve();
+  const key = publishKey(ch, ed.id, p.lang);
+  const existing = publishInflight.get(key);
+  if (existing) return existing.promise;
+
+  const hadTitles = Boolean(info.publish?.titles?.length);
+  const hint = auto ? "" : $("title-style-hint").value.trim();
+  const shouldRefresh = !auto && (refresh || hadTitles);
+  publishAutoError.delete(key);
+
+  const request = api("edition/" + ed.id + "/titles", "POST", {
+    refresh: shouldRefresh,
+    style_hint: hint,
+    lang: p.lang,
+  });
+
+  const promise = request
+    .then((pack) => {
+      const currentInfo =
+        (currentChannel || "ai") === (ch || "ai") && edition?.id === ed.id
+          ? edition.deliveries?.[targetId]
+          : null;
+      if (currentInfo) {
+        currentInfo.publish = pack;
+        currentInfo.publish_stale = false;
+      }
+      if (info !== currentInfo) {
+        info.publish = pack;
+        info.publish_stale = false;
+      }
+      if (
+        mode === "film" &&
+        (currentChannel || "ai") === (ch || "ai") &&
+        edition?.id === ed.id &&
+        selectedTarget === targetId
+      ) {
+        notice(
+          auto
+            ? `已自动生成 ${p.label} 发布标题与简介`
+            : shouldRefresh
+              ? "已重新生成发布标题和简介"
+              : "已生成发布标题和简介",
+        );
+      }
+    })
+    .catch((err) => {
+      const msg = err?.message || "标题与简介生成失败";
+      publishAutoError.set(key, msg);
+      if (!auto) {
+        notice(msg);
+      }
+    })
+    .finally(() => {
+      if (publishInflight.get(key)?.promise === promise) {
+        publishInflight.delete(key);
+      }
+      if (
+        mode === "film" &&
+        (currentChannel || "ai") === (ch || "ai") &&
+        edition?.id === ed.id &&
+        selectedTarget === targetId
+      ) {
+        renderPublishPack();
+      }
+    });
+
+  publishInflight.set(key, { auto, promise });
+  renderPublishPack();
+  return promise;
+}
+
 function renderPublishPack() {
   const p = profile();
-  const pack = delivery()?.publish;
+  const info = delivery();
+  const pack = info?.publish;
   const activeTitle = pack?.selected || pack?.titles?.[0]?.title;
   if (edition && p) {
     const file = `${edition.date}-${p.id}${activeTitle ? "-" + safeFileName(activeTitle) : ""}`;
@@ -967,14 +1057,73 @@ function renderPublishPack() {
     $("download-srt").download = file + ".srt";
     $("download-cover").download = file + "-cover.jpg";
   }
+  const key = edition && p ? publishKey(currentChannel, edition.id, p.lang) : "";
+  const inflight = key ? publishInflight.get(key) : null;
+  const autoErr = key ? publishAutoError.get(key) : "";
   const hasTitles = Boolean(pack?.titles?.length);
+  const needsAuto = Boolean(
+    mode === "film" &&
+      edition &&
+      p &&
+      !p.story_limit &&
+      info?.film &&
+      !targetStatus(p).busy &&
+      (!hasTitles || (info.film.current && info.publish_stale)),
+  );
+  if (needsAuto && !inflight && !autoErr) {
+    generatePublishPack({ auto: true });
+    return;
+  }
+
+  $("publish-hint").textContent = p ? `${p.label}发布素材` : "";
+  $("title-style-hint").placeholder = p?.lang === "en" ? "风格偏好，如：concise tech briefing" : "风格偏好，如：偏技术解读";
   $("titles-empty").hidden = hasTitles;
   $("titles-content").hidden = !hasTitles;
   $("copy-desc-btn").hidden = !hasTitles;
-  $("gen-titles-btn").innerHTML = icon("sparkles") + (hasTitles ? "重新生成" : "生成标题与简介");
-  $("publish-hint").textContent = p ? `${p.label}发布素材` : "";
-  $("title-style-hint").placeholder = p?.lang === "en" ? "风格偏好，如：concise tech briefing" : "风格偏好，如：偏技术解读";
-  if (!hasTitles) return;
+
+  const btn = $("gen-titles-btn");
+  if (inflight) {
+    btn.disabled = true;
+    btn.innerHTML =
+      '<span class="spinner"></span>' +
+      (hasTitles
+        ? inflight.auto
+          ? "正在自动更新…"
+          : "正在重新构思…"
+        : inflight.auto
+          ? "自动生成中…"
+          : "正在构思标题与简介…");
+  } else {
+    btn.disabled = !info?.film;
+    btn.innerHTML =
+      icon("sparkles") +
+      (hasTitles ? "重新生成" : autoErr ? "重试生成" : "生成标题与简介");
+  }
+
+  if (!hasTitles) {
+    const emptyEl = $("titles-empty");
+    if (inflight) {
+      emptyEl.className = "publish-empty is-loading";
+      emptyEl.replaceChildren(
+        node("span", "spinner"),
+        node(
+          "span",
+          "",
+          inflight.auto
+            ? "正在自动生成标题候选、简介与话题标签，完成后可直接选用并复制…"
+            : "正在构思标题候选、简介与话题标签…",
+        ),
+      );
+    } else if (autoErr) {
+      emptyEl.className = "publish-empty is-error";
+      emptyEl.textContent = `自动生成标题与简介失败：${autoErr}。可点击右上角「重试生成」。`;
+    } else {
+      emptyEl.className = "publish-empty";
+      emptyEl.textContent =
+        "成片完成后将自动生成标题候选、简介与话题标签。选择标题后，可复制含章节的发布文案。";
+    }
+    return;
+  }
 
   const listEl = $("title-options");
   listEl.replaceChildren();
@@ -996,12 +1145,18 @@ function renderPublishPack() {
     });
 
     pickBtn.onclick = attempt(async () => {
-      const info = delivery();
-      info.publish = await api("edition/" + edition.id + "/titles", "PUT", {
+      const ed = edition,
+        ch = currentChannel,
+        targetId = selectedTarget,
+        curProfile = profile(targetId);
+      const updated = await api("edition/" + ed.id + "/titles", "PUT", {
         selected: opt.title,
-        lang: profile().lang,
+        lang: curProfile.lang,
       });
-      if (delivery() === info) renderPublishPack();
+      if ((currentChannel || "ai") === (ch || "ai") && edition?.id === ed.id && edition.deliveries?.[targetId]) {
+        edition.deliveries[targetId].publish = updated;
+        if (selectedTarget === targetId) renderPublishPack();
+      }
       notice("已选用此标题");
     });
     row.append(node("span", "title-style-chip", opt.style), pickBtn, copyBtn);
@@ -1024,15 +1179,22 @@ $("publish-desc").oninput = () => {
 };
 
 $("publish-desc").onchange = attempt(async () => {
-  const info = delivery();
-  if (!info?.publish) return;
+  const ed = edition,
+    ch = currentChannel,
+    targetId = selectedTarget,
+    curProfile = profile(targetId),
+    info = delivery(targetId);
+  if (!ed || !curProfile || !info?.publish) return;
   const val = $("publish-desc").value.trim();
   const patch =
     descMode === "short"
-      ? { description_short: val, lang: profile().lang }
-      : { description_long: val, lang: profile().lang };
-  info.publish = await api("edition/" + edition.id + "/titles", "PUT", patch);
-  if (delivery() === info) renderDescriptionBox();
+      ? { description_short: val, lang: curProfile.lang }
+      : { description_long: val, lang: curProfile.lang };
+  const updated = await api("edition/" + ed.id + "/titles", "PUT", patch);
+  if ((currentChannel || "ai") === (ch || "ai") && edition?.id === ed.id && edition.deliveries?.[targetId]) {
+    edition.deliveries[targetId].publish = updated;
+    if (selectedTarget === targetId) renderDescriptionBox();
+  }
   notice("简介修改已保存");
 });
 
@@ -1042,25 +1204,17 @@ $("copy-summary-only").onclick = attempt(async () => {
   await copyText(val, descMode === "short" ? "已复制精简版简介" : "已复制详细版简介");
 });
 
-$("gen-titles-btn").onclick = attempt(async () => {
-  if (!edition) return;
-  const btn = $("gen-titles-btn");
-  const info = delivery();
-  if (!info?.film || btn.disabled) return;
-  const hadTitles = Boolean(info.publish?.titles?.length);
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>正在构思标题与简介…';
-  try {
-    const hint = $("title-style-hint").value.trim();
-    info.publish = await api("edition/" + edition.id + "/titles", "POST", {
-      refresh: hadTitles,
-      style_hint: hint,
-      lang: profile().lang,
-    });
-    notice("已生成发布标题和简介");
-  } finally {
-    btn.disabled = false;
-    renderPublishPack();
+$("gen-titles-btn").onclick = attempt(() =>
+  generatePublishPack({
+    auto: false,
+    refresh: Boolean(delivery()?.publish?.titles?.length),
+  }),
+);
+
+$("title-style-hint").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    attempt(() => generatePublishPack({ auto: false, refresh: true }))();
   }
 });
 
@@ -1136,6 +1290,7 @@ const stepNames = {
   voice: "生成配音",
   render: "合成画面与字幕",
   verify: "校验成片",
+  titles: "生成发布标题与简介",
 };
 const states = {
   pending: "待执行",
@@ -1468,6 +1623,7 @@ async function syncTasks() {
     const result = finished.find((t) => t.result?.edition)?.result;
     const id = edition?.id || result?.edition || library[0]?.id;
     if (id && (exposed || !edition || finished.some((t) => t.result?.edition === id)) && library.some((e) => e.id === id)) {
+      clearPublishAutoErrorsFor(currentChannel, id);
       await reload(id, true);
     }
     if (finished.length) {

@@ -243,3 +243,158 @@ class ContentAndVideoTests(unittest.TestCase):
                 saved_pub = client.get(f"/api/edition/{eid}").json()["publish"]
                 self.assertEqual(saved_pub["selected"], fake_pack["titles"][1]["title"])
                 self.assertEqual(saved_pub["description_long"], "修改后的详细简介。")
+                self.assertTrue(saved_pub.get("content_hash"))
+
+    def test_auto_publish_titles_on_render_reuse_stale_and_best_effort(self):
+        import io
+        from contextlib import redirect_stderr
+
+        from fastapi.testclient import TestClient
+
+        from editorial import save_json
+        from local_editor import create_app, snapshot_copy, titles_path_for, worker
+        from pipeline_tasks import TaskStore
+
+        def make_pack(tag):
+            return {
+                "titles": [
+                    {"style": "数字冲击", "title": f"{tag} 标题 1", "reason": "抓手1"},
+                    {"style": "头条合集", "title": f"{tag} 标题 2", "reason": "抓手2"},
+                    {"style": "短平快", "title": f"{tag} 标题 3", "reason": "抓手3"},
+                ],
+                "tags": ["AI日报", "OpenAI"],
+                "description_long": f"{tag} 详细简介。",
+                "description_short": f"{tag} 精简简介。",
+                "summary": f"{tag} 精简简介。",
+                "lang": "zh",
+                "model": "test-model",
+                "selected": f"{tag} 标题 1",
+            }
+
+        def tone_audio(lines, cache, *, lang="zh", voice=None):
+            cache.mkdir(parents=True, exist_ok=True)
+            paths = []
+            for line in lines:
+                p = cache / voice_cache_name(line, lang=lang, voice=voice)
+                if not p.is_file():
+                    _write_tone(p, seconds=0.65, freq=330.0)
+                paths.append(p)
+            return paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eid = "2026-12-03_012345abcdef"
+            folder = root / "2026-12-03" / "012345abcdef"
+            folder.mkdir(parents=True)
+            Image.new("RGB", (900, 360), "white").save(folder / "ev.png")
+            brief_doc = {
+                "date": "2026-12-03",
+                "digest_url": "https://example.org/daily/",
+                "edition_style": "briefing",
+                "stories": [
+                    {
+                        "id": "news-001",
+                        "topic": "OpenAI 推出新安全模型",
+                        "section": "产品更新",
+                        "source": "OpenAI",
+                        "url": "https://example.org/1",
+                        "evidence_image": "ev.png",
+                        "facts": ["提供 2500 万美元额度"],
+                    }
+                ],
+            }
+            save_json(folder / "brief.json", brief_doc)
+            save_json(
+                folder / "script.json",
+                {
+                    "stories": [
+                        {
+                            "id": "news-001",
+                            "headline": "OpenAI 推新安全模型",
+                            "deck": "安全模型",
+                            "highlights": ["安全模型"],
+                            "narration": ["OpenAI 推出新安全模型。"],
+                            "beats": [{"shot": "source", "graphic": "evidence"}],
+                        }
+                    ]
+                },
+            )
+            brief = Brief.model_validate(brief_doc)
+            headers = {"X-Editor": "studio"}
+            program = ProgramSettings()
+            seen_calls = []
+
+            def fake_gen(b, s, *, previous=None, style_hint="", lang="zh"):
+                seen_calls.append((s.stories[0].headline, list(previous or []), style_hint))
+                return make_pack(f"v{len(seen_calls)}")
+
+            with (
+                patch.object(TaskStore, "wake"),
+                patch("local_editor.anchor_audio", side_effect=tone_audio),
+                patch("broadcast.try_to_load_from_cache", return_value=None),
+            ):
+                client = TestClient(create_app(root))
+                # 1. Best-effort: title failure never fails the video render itself.
+                v1 = snapshot_copy(folder, brief, "zh")
+                snap1 = folder / ".editor" / "scripts" / f"{v1}.json"
+                with (
+                    patch("local_editor.generate_edition_titles", side_effect=RuntimeError("gateway 502")),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    key1 = worker("render", folder, snap1, "", program=program, target="bilibili")
+                self.assertTrue((folder / ".editor" / "renders" / key1 / "video.mp4").is_file())
+                self.assertFalse(titles_path_for(folder, "zh").exists())
+
+                # 2. Rendering when titles are missing auto-generates titles.json even on cached video.
+                with patch("local_editor.generate_edition_titles", side_effect=fake_gen):
+                    worker("render", folder, snap1, "", program=program, target="bilibili")
+                self.assertEqual(len(seen_calls), 1)
+                pub1 = client.get(f"/api/edition/{eid}").json()["deliveries"]["bilibili"]
+                self.assertEqual(pub1["publish"]["selected"], "v1 标题 1")
+                self.assertFalse(pub1["publish_stale"])
+
+                # 3. User customizes selected title & description; re-rendering with only BGM change preserves them.
+                client.put(
+                    f"/api/edition/{eid}/titles",
+                    json={"selected": "v1 标题 2", "description_long": "我的自定义简介"},
+                    headers=headers,
+                )
+                with patch("local_editor.generate_edition_titles", side_effect=fake_gen):
+                    worker(
+                        "render",
+                        folder,
+                        snap1,
+                        "",
+                        program=program.model_copy(update={"bgm": True, "bgm_volume": 10}),
+                        target="bilibili",
+                    )
+                self.assertEqual(len(seen_calls), 1)
+                preserved = client.get(f"/api/edition/{eid}").json()["publish"]
+                self.assertEqual(preserved["selected"], "v1 标题 2")
+                self.assertEqual(preserved["description_long"], "我的自定义简介")
+
+                # 4. Editing story marks publish_stale=True, and re-rendering auto-refreshes titles with previous titles avoided.
+                ed_data = client.get(f"/api/edition/{eid}").json()
+                put_res = client.put(
+                    f"/api/edition/{eid}/news-001",
+                    json={
+                        "previous": ed_data["stories"][0]["text"],
+                        "text": "OpenAI 发布全新安全大模型并开放企业评测。",
+                        "title": "OpenAI 发新版安全大模型",
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(put_res.status_code, 200)
+                self.assertTrue(
+                    client.get(f"/api/edition/{eid}").json()["deliveries"]["bilibili"]["publish_stale"]
+                )
+                v2 = snapshot_copy(folder, brief, "zh")
+                snap2 = folder / ".editor" / "scripts" / f"{v2}.json"
+                with patch("local_editor.generate_edition_titles", side_effect=fake_gen):
+                    worker("render", folder, snap2, "", program=program, target="bilibili")
+                self.assertEqual(len(seen_calls), 2)
+                self.assertEqual(seen_calls[1][0], "OpenAI 发新版安全大模型")
+                self.assertIn("v1 标题 1", seen_calls[1][1])
+                refreshed = client.get(f"/api/edition/{eid}").json()["deliveries"]["bilibili"]
+                self.assertEqual(refreshed["publish"]["selected"], "v2 标题 1")
+                self.assertFalse(refreshed["publish_stale"])

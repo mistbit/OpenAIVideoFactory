@@ -145,15 +145,36 @@ class DeliveryTests(unittest.TestCase):
             portrait_sources.append(source.id)
             init_shot(shot, brief, source, *args, **kwargs)
 
+        title_calls = []
+
+        def fake_titles(brief, script, *, previous=None, style_hint="", lang="zh"):
+            title_calls.append((lang, [s.id for s in brief.stories]))
+            return {
+                "titles": [
+                    {"style": "Numbers" if lang == "en" else "数字冲击", "title": f"Auto {lang} title 1", "reason": "hook"},
+                    {"style": "Roundup" if lang == "en" else "头条合集", "title": f"Auto {lang} title 2", "reason": "roundup"},
+                    {"style": "Short" if lang == "en" else "短平快", "title": f"Auto {lang} title 3", "reason": "short"},
+                ],
+                "tags": ["AINews"] if lang == "en" else ["AI日报"],
+                "description_long": f"Long {lang} description",
+                "description_short": f"Short {lang} description",
+                "summary": f"Short {lang} description",
+                "lang": lang,
+                "model": "test-model",
+                "selected": f"Auto {lang} title 1",
+            }
+
         with (
             patch.object(PortraitDigestShot, "__init__", record_shot),
             patch("local_editor.anchor_audio", side_effect=tone_audio),
+            patch("local_editor.generate_edition_titles", side_effect=fake_titles),
             patch("broadcast.try_to_load_from_cache", return_value=None),
         ):
             result = render_deliveries(
                 self.folder, ["bilibili", "douyin", "youtube"], program
             )
         self.assertEqual([lang for lang, _ in calls], ["zh", "zh", "en"])
+        self.assertEqual(title_calls, [("zh", full), ("en", self.ids)])
         self.assertEqual(portrait_sources, [full[0], *full[:3], full[2]])
         # The portrait edition reuses the opening, its first three news takes and the closing.
         self.assertEqual(calls[1][1], calls[0][1][:4] + calls[0][1][-1:])
@@ -161,6 +182,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(calls[2][1][0].name, voice_cache_name("It's December 6, 2026. " + program.opening_en, lang="en", voice=program.en_voice))
         self.assertTrue(set(calls[0][1]).isdisjoint(calls[2][1]))
         deliveries = client.get(self.url).json()["deliveries"]
+        self.assertEqual(deliveries["bilibili"]["publish"]["selected"], "Auto zh title 1")
+        self.assertFalse(deliveries["bilibili"]["publish_stale"])
+        self.assertEqual(deliveries["youtube"]["publish"]["selected"], "Auto en title 1")
+        self.assertFalse(deliveries["youtube"]["publish_stale"])
         expected_ids = {"bilibili": full, "douyin": full[:3], "youtube": self.ids}
         for target in TARGETS.values():
             with self.subTest(target=target.id):
@@ -227,8 +252,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(edited.status_code, 200)
         updated = client.get(self.url).json()["deliveries"]
         self.assertFalse(updated["bilibili"]["film"]["current"])
+        self.assertTrue(updated["bilibili"]["publish_stale"])
         self.assertTrue(updated["douyin"]["film"]["current"])
         self.assertTrue(updated["youtube"]["film"]["current"])
+        self.assertFalse(updated["youtube"]["publish_stale"])
 
     def test_partial_failure_does_not_block_other_platforms_and_retry_is_scoped(self):
         client = TestClient(create_app(self.root))

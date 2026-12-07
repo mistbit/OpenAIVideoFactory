@@ -73,6 +73,101 @@ def titles_path_for(folder: Path, lang: str = "zh") -> Path:
     return folder / ".editor" / ("titles.en.json" if norm_lang(lang) == "en" else "titles.json")
 
 
+def title_pack_digest(brief: Brief, script: Script, *, lang: str = "zh") -> str:
+    ch = channel_for_brief(brief)
+    target_lang = norm_lang(lang)
+    lines = [
+        f"{src.id}|{copy.section or src.section}|{copy.headline}|{copy.narration[0] if copy.narration else ''}"
+        for src, copy in zip(brief.stories, script.stories, strict=True)
+    ]
+    payload = json.dumps(
+        {
+            "v": 1,
+            "channel": ch.id,
+            "date": str(brief.date),
+            "lang": target_lang,
+            "stories": lines,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def ensure_publish_titles(
+    folder: Path,
+    brief: Brief,
+    script: Script,
+    *,
+    lang: str = "zh",
+    refresh: bool = False,
+    style_hint: str = "",
+    best_effort: bool = False,
+    report_progress: bool = False,
+) -> dict | None:
+    """Ensure publish titles/descriptions exist for the active stories, reusing fresh packs under a file lock."""
+    target_lang = norm_lang(lang)
+    hint = style_hint.strip()
+    digest = title_pack_digest(brief, script, lang=target_lang)
+    state_dir = folder / ".editor"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    titles_path = titles_path_for(folder, target_lang)
+    lock_path = state_dir / f".titles.{target_lang}.lock"
+
+    with lock_path.open("a") as disk_lock:
+        fcntl.flock(disk_lock, fcntl.LOCK_EX)
+        previous: list[str] = []
+        if titles_path.is_file():
+            try:
+                old = read(titles_path)
+            except (OSError, ValueError):
+                old = None
+            if isinstance(old, dict) and old.get("titles"):
+                old_hash = old.get("content_hash")
+                is_fresh = not old_hash or old_hash == digest
+                if not refresh and not hint and is_fresh:
+                    return old
+                previous = [
+                    t.get("title", "")
+                    for t in old.get("titles") or []
+                    if isinstance(t, dict) and t.get("title")
+                ]
+
+        if report_progress:
+            report("titles", "running")
+        try:
+            pack = generate_edition_titles(
+                brief,
+                script,
+                previous=previous,
+                style_hint=hint,
+                lang=target_lang,
+            )
+        except Exception as exc:
+            if best_effort:
+                print(
+                    f"自动生成发布标题与简介失败（不影响成片）：{sanitize_text(str(exc), max_len=200)}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return None
+            raise
+
+        pack["generated_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(
+            timespec="seconds"
+        )
+        pack["content_hash"] = digest
+        save_json(titles_path, pack)
+        if best_effort:
+            print(
+                f"  已自动生成发布标题与简介（{'EN' if target_lang == 'en' else 'ZH'}）",
+                flush=True,
+            )
+        if report_progress:
+            report("titles", "done")
+        return pack
+
+
 def latest_render_path_for(folder: Path, target: TargetId) -> Path:
     return folder / ".editor" / "renders" / TARGETS[target].pointer
 
@@ -474,12 +569,29 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         default_order = [s.id for s in raw_brief.stories]
         copies = {}
         publishes = {}
+        publish_digests = {}
         for code in available_langs:
             script, edits = load_copy(folder, lang=code)
             plan = load_plan(folder, default_order, lang=code)
-            copies[code] = (script.check_sources(raw_brief), edits, plan)
+            checked = script.check_sources(raw_brief)
+            copies[code] = (checked, edits, plan)
             titles = titles_path_for(folder, code)
-            publishes[code] = read(titles) if titles.is_file() else None
+            if titles.is_file():
+                try:
+                    publishes[code] = read(titles)
+                except (OSError, ValueError):
+                    publishes[code] = None
+            else:
+                publishes[code] = None
+            try:
+                active_brief, active_script = apply_plan(
+                    raw_brief, checked, plan, drop_excluded=True
+                )
+                publish_digests[code] = title_pack_digest(
+                    active_brief, active_script, lang=code
+                )
+            except ValueError:
+                publish_digests[code] = ""
         deliveries = {}
         for key, target in TARGETS.items():
             content = copies.get(target.lang)
@@ -488,7 +600,15 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                 folder, eid, target, program, inputs, channel=ch_obj.id
             )
             if target.story_limit is None:
-                deliveries[key]["publish"] = publishes.get(target.lang)
+                pack = publishes.get(target.lang)
+                deliveries[key]["publish"] = pack
+                digest = publish_digests.get(target.lang, "")
+                deliveries[key]["publish_stale"] = bool(
+                    isinstance(pack, dict)
+                    and pack.get("content_hash")
+                    and digest
+                    and pack.get("content_hash") != digest
+                )
 
         def evidence_items(s):
             items = (
@@ -640,59 +760,55 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         target_lang = norm_lang(req.lang)
         if not script_path_for(folder, target_lang).is_file():
             raise HTTPException(404, "请先生成该语言版本的口播稿")
-        titles_path = titles_path_for(folder, target_lang)
-        previous = []
-        if titles_path.is_file():
-            old = read(titles_path)
-            if not req.refresh and not req.style_hint.strip() and old.get("titles"):
-                return old
-            previous = [t.get("title", "") for t in old.get("titles") or [] if t.get("title")]
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
         raw_script, _ = load_copy(folder, lang=target_lang)
         default_order = [s.id for s in raw_brief.stories]
         plan = load_plan(folder, default_order, lang=target_lang)
-        active_brief, active_script = apply_plan(
-            raw_brief, raw_script, plan, drop_excluded=True
-        )
         try:
-            pack = generate_edition_titles(
+            active_brief, active_script = apply_plan(
+                raw_brief, raw_script, plan, drop_excluded=True
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            return ensure_publish_titles(
+                folder,
                 active_brief,
                 active_script,
-                previous=previous,
-                style_hint=req.style_hint,
                 lang=target_lang,
+                refresh=req.refresh,
+                style_hint=req.style_hint,
             )
         except Exception as exc:
             raise HTTPException(
                 502,
                 "标题生成失败：" + sanitize_text(str(exc), max_len=160),
             ) from exc
-        pack["generated_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(
-            timespec="seconds"
-        )
-        save_json(titles_path, pack)
-        return pack
 
     @app.put("/api/edition/{eid}/titles")
     def select_title(eid: str, body: TitleSelectRequest, channel: str = DEFAULT_CHANNEL):
         _, ch_root, _ = ctx(channel)
         folder = folder_for(ch_root, eid)
         target_lang = norm_lang(body.lang)
+        state_dir = folder / ".editor"
+        state_dir.mkdir(parents=True, exist_ok=True)
         titles_path = titles_path_for(folder, target_lang)
-        data = (
-            read(titles_path)
-            if titles_path.is_file()
-            else {"lang": target_lang, "titles": [], "tags": [], "description_long": "", "description_short": "", "summary": ""}
-        )
-        if body.selected is not None:
-            data["selected"] = body.selected.strip()
-        if body.description_long is not None:
-            data["description_long"] = body.description_long.strip()
-        if body.description_short is not None:
-            data["description_short"] = body.description_short.strip()
-            data["summary"] = data["description_short"]
-        save_json(titles_path, data)
-        return data
+        with (state_dir / f".titles.{target_lang}.lock").open("a") as disk_lock:
+            fcntl.flock(disk_lock, fcntl.LOCK_EX)
+            data = (
+                read(titles_path)
+                if titles_path.is_file()
+                else {"lang": target_lang, "titles": [], "tags": [], "description_long": "", "description_short": "", "summary": ""}
+            )
+            if body.selected is not None:
+                data["selected"] = body.selected.strip()
+            if body.description_long is not None:
+                data["description_long"] = body.description_long.strip()
+            if body.description_short is not None:
+                data["description_short"] = body.description_short.strip()
+                data["summary"] = data["description_short"]
+            save_json(titles_path, data)
+            return data
 
     @app.put("/api/edition/{eid}/plan")
     def update_plan(eid: str, body: PlanUpdate, channel: str = DEFAULT_CHANNEL):
@@ -1080,7 +1196,17 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
     return app
 
 
-def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", target: TargetId | None = None):
+def worker(
+    kind,
+    folder,
+    snapshot,
+    sid,
+    *,
+    program=None,
+    lang: str = "zh",
+    target: TargetId | None = None,
+    report_titles: bool = False,
+):
     from broadcast import export_broadcast
 
     preset = TARGETS[target or full_target(norm_lang(lang))]
@@ -1156,6 +1282,15 @@ def worker(kind, folder, snapshot, sid, *, program=None, lang: str = "zh", targe
             chapters = read(destination / "chapters.json")
             verify_film(destination, chapters, chapters[-1]["end"], dimensions=preset.dimensions)
         save_json(latest_render_path_for(folder, preset.id), {"version": key})
+    if preset.story_limit is None:
+        ensure_publish_titles(
+            folder,
+            active_brief,
+            active_script,
+            lang=target_lang,
+            best_effort=True,
+            report_progress=report_titles,
+        )
     return key
 
 

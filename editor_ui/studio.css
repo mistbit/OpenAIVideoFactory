@@ -1993,6 +1993,19 @@ body[data-view="film"] .toolbar h1 {
   text-align: center;
 }
 
+.publish-empty.is-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: var(--ink-2);
+}
+
+.publish-empty.is-error {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .title-options {
   display: flex;
   flex-direction: column;
