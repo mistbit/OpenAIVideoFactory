@@ -3,895 +3,1327 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f0f4f8" />
-    <link rel="icon" href="data:," />
-    <title>Video Factory · 新闻编辑室</title>
+    <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1C1C1E" media="(prefers-color-scheme: dark)" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23007AFF'/%3E%3Cstop offset='100%25' stop-color='%235856D6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Crect x='17' y='26' width='4' height='12' rx='2' fill='%23fff' opacity='.85'/%3E%3Crect x='25' y='19' width='4' height='26' rx='2' fill='%23fff'/%3E%3Crect x='33' y='15' width='4' height='34' rx='2' fill='%23fff'/%3E%3Crect x='41' y='22' width='4' height='20' rx='2' fill='%23fff' opacity='.9'/%3E%3C/svg%3E"
+    />
+    <title>Video Factory · 新闻制片控制台</title>
+    <script>
+      try {
+        var savedTheme = localStorage.getItem("videofactory.theme.v1");
+        var useDark =
+          savedTheme === "dark" ||
+          (!savedTheme && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", useDark);
+        document.documentElement.style.colorScheme = useDark ? "dark" : "light";
+      } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/studio.css" />
     <script type="module" src="/studio.js"></script>
   </head>
   <body>
-    <header class="top">
-      <div class="top-inner">
-        <div class="brand-cluster">
+    <div class="app-shell">
+      <!-- Mobile Sidebar Scrim -->
+      <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+      <!-- Frosted Glass Left Sidebar (FitTogether Apple Console Style) -->
+      <aside id="app-sidebar" class="app-sidebar apple-glass" aria-label="主导航">
+        <div class="sidebar-header">
           <a class="brand" href="/" aria-label="Video Factory 首页">
-            <span class="brand-mark" aria-hidden="true">
+            <span class="brand-squircle" aria-hidden="true">
               <i></i><i></i><i></i><i></i><i></i>
             </span>
-            <span class="brand-name">Video Factory</span>
+            <div class="brand-copy">
+              <strong class="brand-title">Video Factory</strong>
+              <span class="brand-sub">新闻制片控制台</span>
+            </div>
           </a>
-          <div id="channel-switch" class="channel-switch" role="group" aria-label="频道切换" hidden></div>
-        </div>
-        <nav class="segmented-nav" aria-label="工作区">
-          <button class="nav active" id="film-tab" type="button" aria-current="page">出片台</button>
-          <button class="nav" id="edit-tab" type="button">审稿台</button>
-          <button class="nav" id="tasks-tab" type="button">
-            任务中心<span id="active-count" hidden></span>
-          </button>
-        </nav>
-        <div class="top-utilities">
-          <button class="pill-btn" id="program-button" type="button" aria-label="节目设置" aria-haspopup="dialog">
-            <span data-icon="sliders"></span><span>节目设置</span>
-          </button>
-          <button class="pill-btn" id="env-button" type="button" aria-label="制作环境" aria-haspopup="dialog">
-            <i class="status-dot" aria-hidden="true"></i><span>制作环境</span>
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <main class="shell">
-      <section class="toolbar" aria-label="期号与操作">
-        <div class="toolbar-main">
-          <div class="toolbar-title-row">
-            <h1 id="page-title">三平台出片</h1>
-            <button id="editions" class="edition-picker" type="button" aria-haspopup="dialog">
-              <span data-icon="calendar"></span>
-              <span id="date-label">播报工作区</span>
-              <span class="picker-caret" data-icon="chevron-down"></span>
-            </button>
-            <div class="lang-switch" id="lang-switch" role="group" aria-label="稿件语言" hidden>
-              <button type="button" class="lang-pill active" data-lang="zh" aria-pressed="true">中文稿</button>
-              <button type="button" class="lang-pill" data-lang="en" aria-pressed="false">英文稿</button>
-            </div>
-            <button id="coverage-pill" class="coverage-pill" type="button" hidden aria-haspopup="dialog"></button>
-          </div>
-          <div class="summary" id="summary"></div>
-        </div>
-        <div class="hero-actions">
-          <button id="open-logs" class="btn secondary" type="button" hidden>
-            <span data-icon="terminal"></span>工作日志
-          </button>
-          <button id="start-today" class="btn primary" type="button" aria-haspopup="dialog">
-            <span data-icon="play"></span>制作成片
-          </button>
-        </div>
-      </section>
-
-      <div id="job-line" class="job" role="status" hidden>
-        <span class="spinner"></span>
-        <span id="job-text"></span>
-        <button id="jump-tasks" class="link-btn" type="button">查看任务</button>
-      </div>
-
-      <section id="tasks-panel" hidden aria-label="任务中心">
-        <div class="card task-history">
-          <div class="card-head">
-            <h2>任务列表</h2>
-            <span id="total-tasks" class="meta-pill"></span>
-          </div>
-          <div class="segmented-filters" role="tablist" aria-label="筛选任务">
-            <button data-filter="all" class="active" type="button">全部</button>
-            <button data-filter="active" type="button">进行中</button>
-            <button data-filter="done" type="button">已完成</button>
-            <button data-filter="error" type="button">异常</button>
-          </div>
-          <div id="task-list" class="task-list"></div>
-        </div>
-        <article id="task-detail" class="card task-detail" aria-label="任务详情"></article>
-      </section>
-
-      <section id="script-missing-panel" class="card empty" hidden aria-labelledby="script-missing-title">
-        <div class="empty-icon" data-icon="sparkles"></div>
-        <h2 id="script-missing-title"></h2>
-        <p id="script-missing-detail"></p>
-        <button class="btn primary" id="generate-script" type="button">
-          <span data-icon="sparkles"></span><span id="generate-script-label">生成稿件</span>
-        </button>
-      </section>
-
-      <div id="workspace" class="workspace" hidden>
-        <aside class="card sidebar">
-          <div class="side-header">
-            <h2>本期选题 <span id="count" class="count"></span></h2>
-          </div>
-          <label class="search">
-            <span data-icon="search"></span>
-            <input
-              id="search"
-              type="search"
-              placeholder="搜索标题或栏目"
-              aria-label="搜索选题"
-            />
-          </label>
-          <div class="story-list" id="story-list" aria-label="本期选题"></div>
-        </aside>
-
-        <section class="card editor" aria-label="选题编辑器">
-          <button class="mobile-list btn secondary compact" id="mobile-list" type="button">
-            <span data-icon="list"></span>选择选题
-          </button>
-
-          <div class="story-meta">
-            <div class="story-meta-left">
-              <span class="section-tag"><i></i><span id="section"></span></span>
-              <span id="story-source" class="source-tag" hidden></span>
-              <span id="sequence" class="seq-num"></span>
-            </div>
-            <div class="story-toolbar">
-              <div class="seg-group" role="group" aria-label="调整播报顺序">
-                <button id="move-up" class="icon-btn" type="button" title="上移此条" aria-label="上移此条">
-                  <span data-icon="arrow-up"></span>
-                </button>
-                <button id="move-down" class="icon-btn" type="button" title="下移此条" aria-label="下移此条">
-                  <span data-icon="arrow-down"></span>
-                </button>
-              </div>
-              <button id="toggle-exclude" class="btn subtle compact" type="button">跳过此条</button>
-              <span class="v-divider" aria-hidden="true"></span>
-              <div class="seg-group" role="group" aria-label="切换选题">
-                <button id="previous" class="icon-btn" type="button" title="上一条 ( [ )" aria-label="上一条选题">
-                  <span data-icon="chevron-left"></span>
-                </button>
-                <button id="next" class="icon-btn" type="button" title="下一条 ( ] )" aria-label="下一条选题">
-                  <span data-icon="chevron-right"></span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <h2 class="headline" id="headline"></h2>
-
-          <div class="title-field">
-            <label for="headline-input">画面标题</label>
-            <input
-              id="headline-input"
-              type="text"
-              maxlength="38"
-              spellcheck="false"
-              autocomplete="off"
-              placeholder="输入视频画面主标题"
-            />
-            <span class="char-pill" id="headline-count"></span>
-          </div>
-
-          <div class="voice-strip">
-            <button class="play-circle" id="listen" type="button" aria-label="播放试听">
-              <span data-icon="play"></span>
-            </button>
-            <div class="voice-id">
-              <strong id="voice-actor-name">Serena</strong>
-              <span id="voice-engine-label">Qwen3-TTS</span>
-            </div>
-            <div class="wave-wrap">
-              <canvas id="waveform" aria-hidden="true"></canvas>
-              <input
-                id="seek"
-                type="range"
-                min="0"
-                max="1000"
-                value="0"
-                aria-label="配音播放进度"
-              />
-            </div>
-            <div class="voice-right">
-              <span class="time">
-                <b id="elapsed">00:00</b><span>/</span><span id="duration">00:00</span>
-              </span>
-              <span id="voice-status" class="status-pill"></span>
-            </div>
-          </div>
-
-          <div class="script-block">
-            <div class="block-head">
-              <h3><span data-icon="align"></span>口播稿</h3>
-              <div class="block-head-right">
-                <span id="saved" class="saved" role="status"></span>
-                <span class="char-pill" id="char-count"></span>
-              </div>
-            </div>
-            <div id="conflict" class="conflict-banner" hidden>
-              <p>另一窗口已保存新稿</p>
-              <blockquote id="disk-copy"></blockquote>
-              <div class="conflict-actions">
-                <button class="btn secondary compact" id="use-disk" type="button">采用已保存稿</button>
-                <button class="btn secondary compact" id="keep-local" type="button">继续编辑我的稿</button>
-              </div>
-            </div>
-            <div class="writing">
-              <textarea
-                id="copy"
-                aria-label="口播稿"
-                maxlength="92"
-                spellcheck="false"
-                rows="3"
-              ></textarea>
-            </div>
-            <div class="copy-actions">
-              <button id="voice-all" class="btn ghost compact" type="button" title="为本期所有未配音条目一次性生成语音">
-                <span data-icon="wave"></span>批量补齐配音
-              </button>
-              <div class="copy-actions-right">
-                <button id="voice" class="btn secondary compact" type="button">
-                  <span data-icon="refresh"></span>重新配音
-                </button>
-                <button id="save" class="btn primary compact" type="button">保存修改</button>
-              </div>
-            </div>
-          </div>
-
-          <section class="proof">
-            <div class="block-head">
-              <div class="proof-head-left">
-                <h3><span data-icon="frames"></span>来源证据</h3>
-                <div class="evidence-tabs" id="evidence-tabs"></div>
-              </div>
-              <a id="source-link" class="ext-link" target="_blank" rel="noopener noreferrer">
-                查看原文 <span data-icon="external"></span>
-              </a>
-            </div>
-            <button class="evidence-img" id="zoom" type="button" aria-label="放大来源截图">
-              <img id="evidence-img" alt="资讯来源页面的真实截图" />
-              <span class="zoom-badge" data-icon="expand"></span>
-            </button>
-          </section>
-        </section>
-      </div>
-
-      <section class="film-section" id="film-panel" aria-label="平台成片">
-        <div id="delivery-targets" class="delivery-targets" role="group" aria-label="选择成片平台"></div>
-        <div class="film-layout" id="delivery-preview">
-          <section class="card film-stage-card" aria-labelledby="film-heading">
-            <div class="card-head">
-              <div class="film-head-left">
-                <h2 id="film-heading">B 站中文横屏</h2>
-                <span class="status-pill" id="film-status"></span>
-              </div>
-              <span class="film-format" id="film-format"></span>
-            </div>
-            <div class="video-stage" id="video-stage">
-              <video id="film" controls preload="metadata" playsinline hidden></video>
-              <div class="stage-empty" id="stage-empty">
-                <span class="film-silhouette" aria-hidden="true"></span>
-                <strong id="stage-empty-title">成片将在这里预览</strong>
-              </div>
-            </div>
-          </section>
-          <aside class="card release-card" aria-label="出片信息与操作">
-            <div class="release-top">
-              <h3 id="release-heading">出片信息</h3>
-              <p id="target-info"></p>
-              <div class="film-head-actions">
-                <a id="download" class="btn primary compact" download hidden><span data-icon="download"></span>下载 MP4</a>
-                <a id="download-srt" aria-label="下载字幕" class="btn secondary compact" download hidden>字幕</a>
-                <a id="download-cover" aria-label="下载封面" class="btn secondary compact" download hidden>封面</a>
-                <button id="publish-bilibili-btn" class="btn primary compact" type="button" hidden><span data-icon="upload"></span>投稿到 B 站</button>
-                <button id="render-target" class="btn secondary compact" type="button">制作此版</button>
-              </div>
-              <div id="bilibili-published-badge" class="publish-receipt" hidden></div>
-            </div>
-            <div class="release-chapters" id="release-chapters" hidden>
-              <div class="card-head">
-                <h3>章节</h3>
-                <span id="chapter-count" class="film-format"></span>
-              </div>
-              <div id="chapters" class="chapters-list"></div>
-            </div>
-          </aside>
-        </div>
-
-        <section id="douyin-publish" class="card publish-card" aria-label="抖音发布文案" hidden>
-          <div class="card-head publish-head">
-            <h2>抖音发布文案</h2>
-            <button id="copy-douyin" class="btn secondary compact" type="button"><span data-icon="copy"></span>复制文案</button>
-          </div>
-          <p class="field-hint">根据此成片实际播报的新闻生成，可在发布前修改。</p>
-          <textarea id="douyin-copy" class="publish-desc-input" aria-label="抖音发布文案" spellcheck="false" rows="4"></textarea>
-        </section>
-
-        <section class="card publish-card" id="publish-card" aria-label="发布标题与简介" hidden>
-          <div class="card-head publish-head">
-            <div class="publish-head-left">
-              <h2><span data-icon="sparkles"></span>发布标题与简介</h2>
-              <span id="publish-hint" class="meta-pill">为此平台准备标题、简介与标签</span>
-            </div>
-            <div class="publish-head-actions">
-              <input
-                id="title-style-hint"
-                class="style-hint-input"
-                type="text"
-                maxlength="40"
-                placeholder="风格偏好，如：偏B站硬核"
-                aria-label="标题与简介风格偏好"
-              />
-              <button id="copy-desc-btn" class="btn secondary compact" type="button" hidden>
-                <span data-icon="copy"></span>复制完整发布文案
-              </button>
-              <button id="gen-titles-btn" class="btn primary compact" type="button">
-                <span data-icon="sparkles"></span>生成标题与简介
-              </button>
-              <button id="publish-card-bili-btn" class="btn primary compact" type="button" hidden>
-                <span data-icon="upload"></span>投稿到 B 站
-              </button>
-            </div>
-          </div>
-          <div id="titles-empty" class="publish-empty">
-            成片完成后将自动生成标题候选、简介与话题标签。选择标题后，可复制含章节的发布文案。
-          </div>
-          <div id="titles-content" hidden>
-            <div id="title-options" class="title-options"></div>
-            <div class="publish-meta-row">
-              <div class="publish-summary-box">
-                <div class="desc-head">
-                  <div class="desc-head-left">
-                    <strong>视频简介</strong>
-                    <div class="desc-tabs" role="tablist" aria-label="简介版本">
-                      <button type="button" class="desc-tab active" data-desc-tab="long">详细版</button>
-                      <button type="button" class="desc-tab" data-desc-tab="short">精简版</button>
-                    </div>
-                  </div>
-                  <div class="desc-head-actions">
-                    <span id="desc-count" class="char-pill"></span>
-                    <button id="copy-summary-only" class="link-btn compact-link" type="button">复制简介</button>
-                  </div>
-                </div>
-                <textarea
-                  id="publish-desc"
-                  class="publish-desc-input"
-                  rows="5"
-                  spellcheck="false"
-                  aria-label="视频简介"
-                ></textarea>
-              </div>
-              <div class="publish-tags-box">
-                <div class="publish-tags-head">
-                  <strong>推荐话题标签</strong>
-                  <button id="copy-tags-btn" class="link-btn compact-link" type="button">复制全部标签</button>
-                </div>
-                <div id="publish-tags" class="tag-chips"></div>
-              </div>
-            </div>
-          </div>
-        </section>
-      </section>
-
-      <section class="card empty" id="empty" hidden>
-        <div class="empty-icon" data-icon="clap"></div>
-        <h2>载入一期日报</h2>
-        <p>准备口播稿和来源截图，再调整标题、口播或播报顺序。</p>
-        <button class="btn primary" id="empty-start" type="button">选择期号</button>
-      </section>
-    </main>
-
-    <dialog id="delivery-dialog" class="modal modal-sm" aria-labelledby="delivery-title">
-      <div class="dialog-top">
-        <div>
-          <div class="dialog-title-line">
-            <h2 id="delivery-title">制作成片</h2>
-            <span class="channel-badge" data-channel-badge hidden></span>
-          </div>
-          <p class="dialog-sub">选择日期和要制作的平台。不会自动上传。</p>
-        </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭"><span data-icon="close"></span></button>
-      </div>
-      <form id="delivery-form" class="modal-form">
-        <div class="dialog-body">
-          <div class="field-row">
-            <label for="delivery-day">日报日期（北京时间）</label>
-            <input id="delivery-day" type="date" required />
-          </div>
-          <p class="field-hint" id="delivery-input-hint"></p>
-          <fieldset class="delivery-options">
-            <legend>出片平台</legend>
-            <div id="delivery-options"></div>
-          </fieldset>
-          <p id="delivery-error" class="form-error" role="alert" hidden></p>
-        </div>
-        <div class="dialog-footer">
-          <small>成片通过校验后才可下载</small>
-          <div class="dialog-footer-actions">
-            <button class="btn secondary compact" type="button" data-close>取消</button>
-            <button id="delivery-submit" class="btn primary compact" type="submit">开始制作</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- 选择期号 -->
-    <dialog id="edition-dialog" class="modal modal-sm">
-      <div class="dialog-top">
-        <div class="dialog-title-line">
-          <h2>切换期号</h2>
-          <span class="channel-badge" data-channel-badge hidden></span>
-        </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
-      </div>
-      <div class="dialog-body">
-        <div class="edition-list" id="edition-list"></div>
-        <form id="load-form" class="settings-group">
-          <label id="load-day-label" class="group-label-title" for="day">载入指定日期的资讯日报</label>
-          <div class="date-load-row">
-            <input type="date" id="day" required />
-            <button class="btn primary compact" type="submit">载入日报</button>
-          </div>
-        </form>
-      </div>
-    </dialog>
-
-    <!-- 节目设置 -->
-    <dialog id="program-dialog" class="modal modal-md" aria-labelledby="program-title">
-      <div class="dialog-top">
-        <div>
-          <div class="dialog-title-line">
-            <h2 id="program-title">节目设置</h2>
-            <span class="channel-badge" data-channel-badge hidden></span>
-          </div>
-          <p class="dialog-sub">开场先报本期的完整日期；中文两版共用开场和收尾，YouTube 使用英文。留空可跳过相应口播。</p>
-        </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
-      </div>
-      <form id="program-form" class="modal-form">
-        <div class="dialog-body">
-          <div class="settings-group">
-            <div class="field-row">
-              <label for="program-opening">中文开场白（日期之后，无需再填日期）</label>
-              <textarea id="program-opening" rows="1" maxlength="92" autocomplete="off" placeholder="留空则跳过开场白"></textarea>
-            </div>
-            <div class="field-row">
-              <label for="program-closing">结束语（中文）</label>
-              <textarea id="program-closing" rows="1" maxlength="92" autocomplete="off" placeholder="留空则跳过结束语"></textarea>
-            </div>
-            <div class="field-row">
-              <label for="program-opening-en">English Intro（英文日期之后）</label>
-              <textarea id="program-opening-en" rows="1" maxlength="220" autocomplete="off" placeholder="Leave blank to skip English intro"></textarea>
-            </div>
-            <div class="field-row">
-              <label for="program-closing-en">English Outro（YouTube 英文版结束语）</label>
-              <textarea id="program-closing-en" rows="1" maxlength="220" autocomplete="off" placeholder="Leave blank to skip English outro"></textarea>
-            </div>
-            <div class="speed-row">
-              <span class="speed-label">英文主播音色</span>
-              <input type="hidden" id="program-en-voice" value="Ryan" />
-              <div class="speed-pills" role="radiogroup" aria-label="英文主播音色">
-                <button type="button" class="en-voice-pill active" data-en-voice="Ryan">Ryan · 美式男声</button>
-                <button type="button" class="en-voice-pill" data-en-voice="Aiden">Aiden · 活力男声</button>
-                <button type="button" class="en-voice-pill" data-en-voice="Serena">Serena · 女声</button>
-                <button type="button" class="en-voice-pill" data-en-voice="Vivian">Vivian · 女声</button>
-              </div>
-            </div>
-            <div class="toggle-block">
-              <label class="switch-row">
-                <span class="switch-copy">
-                  <strong>片头全量目录墙</strong>
-                  <small>开场一屏展示本期全部选题与精确跳转时间码，追光高亮重点后推镜切入首条</small>
-                </span>
-                <input id="program-opening-toc" class="switch-input" type="checkbox" role="switch" checked />
-              </label>
-            </div>
-            <div class="toggle-block">
-              <label class="switch-row">
-                <span class="switch-copy">
-                  <strong>动态今日看点开场</strong>
-                  <small>横屏版报完日期后，用前几条新闻的看点替代固定开场白，不改变新闻顺序</small>
-                </span>
-                <input id="program-dynamic-opening" class="switch-input" type="checkbox" role="switch" />
-              </label>
-            </div>
-            <div class="toggle-block">
-              <label class="switch-row">
-                <span class="switch-copy">
-                  <strong>栏目过场卡</strong>
-                  <small>切换大栏目时插入 1.1 秒极简板块过场与轻提示音</small>
-                </span>
-                <input id="program-section-cards" class="switch-input" type="checkbox" role="switch" />
-              </label>
-            </div>
-          </div>
-
-          <div class="settings-group">
-            <p class="field-hint">画幅由平台固定：B 站和 YouTube 为横屏，抖音为竖屏。</p>
-            <div class="speed-row">
-              <span class="speed-label">画面视觉风格</span>
-              <input type="hidden" id="program-theme" value="cyber" />
-              <div class="speed-pills" role="radiogroup" aria-label="画面视觉风格">
-                <button type="button" class="theme-pill speed-pill active" data-theme="cyber">炫酷深空（极光毛玻璃）</button>
-                <button type="button" class="theme-pill speed-pill" data-theme="paper">极简白昼（纸张留白）</button>
-              </div>
-            </div>
-            <div class="speed-row">
-              <span class="speed-label">播报语速</span>
-              <input type="hidden" id="program-speed" value="1" />
-              <div class="speed-pills" role="radiogroup" aria-label="播报语速">
-                <button type="button" class="speed-pill active" data-speed="1">1.0× 标准</button>
-                <button type="button" class="speed-pill" data-speed="1.06">1.06× 利落</button>
-                <button type="button" class="speed-pill" data-speed="1.12">1.12× 紧凑</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="settings-group">
-            <div class="toggle-block">
-              <div class="switch-row">
-                <label class="switch-copy" for="program-turn">
-                  <strong>翻书转场音效</strong>
-                  <small>在相邻两条新闻之间播放轻柔翻书声</small>
-                </label>
-                <div class="switch-controls">
-                  <button id="program-listen" class="btn secondary mini-pill" type="button">试听</button>
-                  <input id="program-turn" class="switch-input" type="checkbox" role="switch" />
-                </div>
-              </div>
-              <div class="slider-row" id="turn-slider-row">
-                <label for="program-volume">音量</label>
-                <input id="program-volume" type="range" min="0" max="100" />
-                <output id="program-percent" for="program-volume"></output>
-              </div>
-            </div>
-            <div class="toggle-block">
-              <label class="switch-row">
-                <span class="switch-copy">
-                  <strong>轻背景音铺底</strong>
-                  <small>播报时自动压低音量，停顿间隙柔和过渡</small>
-                </span>
-                <input id="program-bgm" class="switch-input" type="checkbox" role="switch" />
-              </label>
-              <div class="slider-row" id="bgm-slider-row">
-                <label for="program-bgm-volume">音量</label>
-                <input id="program-bgm-volume" type="range" min="0" max="50" />
-                <output id="program-bgm-percent" for="program-bgm-volume"></output>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="dialog-footer">
-          <small>保存后对新提交的任务生效</small>
-          <div class="dialog-footer-actions">
-            <button class="btn secondary compact" type="button" data-close>取消</button>
-            <button class="btn primary compact" type="submit">保存设置</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- 制作环境与维护 -->
-    <dialog id="env-dialog" class="modal modal-lg" aria-labelledby="env-title">
-      <div class="dialog-top">
-        <div>
-          <h2 id="env-title">制作环境与维护</h2>
-          <p class="dialog-sub">检查本地依赖状态、热切换写稿模型并管理磁盘缓存。</p>
-        </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
-      </div>
-      <form id="runtime-form" class="modal-form">
-        <div class="dialog-body">
-          <div id="environment-list" class="env-grid"></div>
-
-          <div class="settings-group">
-            <div class="group-head">
-              <h3>运行参数</h3>
-              <small id="rt-hint">保存后写入 .env 并立即热生效</small>
-            </div>
-            <div class="field-row">
-              <label for="rt-model">Magpie 写稿模型</label>
-              <div class="inline-field">
-                <input id="rt-model" list="rt-model-list" type="text" autocomplete="off" />
-                <datalist id="rt-model-list"></datalist>
-                <button id="rt-test-magpie" class="btn secondary compact" type="button">测试连通</button>
-              </div>
-              <small id="rt-magpie-status" class="field-hint"></small>
-            </div>
-            <div class="field-grid">
-              <div class="field-row">
-                <label for="rt-effort">写稿思考强度</label>
-                <select id="rt-effort" class="select-input">
-                  <option value="off">关闭（推荐，防网关超时）</option>
-                  <option value="low">low（轻量思考）</option>
-                  <option value="medium">medium（均衡）</option>
-                  <option value="high">high（深度）</option>
-                </select>
-              </div>
-              <div class="field-row">
-                <label for="rt-encoder">视频编码器</label>
-                <select id="rt-encoder" class="select-input">
-                  <option value="auto">自动（Apple 硬件优先）</option>
-                  <option value="videotoolbox">VideoToolbox 硬件编码</option>
-                  <option value="libx264">libx264 软件编码</option>
-                </select>
-              </div>
-            </div>
-            <div class="field-row">
-              <label for="rt-skip-hosts">截图跳过域名（逗号分隔，可选）</label>
-              <input id="rt-skip-hosts" type="text" placeholder="例如: example.com, paywall.site" autocomplete="off" />
-            </div>
-          </div>
-
-          <div id="env-bili-section" class="settings-group">
-            <div class="group-head">
-              <h3>B 站自动投稿账号（biliup）</h3>
-              <span id="env-bili-pill" class="status-pill">检测中…</span>
-            </div>
-            <p id="env-bili-detail" class="field-hint">正在检测 biliup 工具与 B 站登录态…</p>
-            <div class="bili-env-actions">
-              <button id="env-bili-install" class="btn secondary compact" type="button" hidden>一键安装 biliup</button>
-              <button id="env-bili-qr" class="btn primary compact" type="button">扫码登录 B 站</button>
-              <button id="env-bili-renew" class="btn secondary compact" type="button" hidden>验证 / 续期</button>
-              <button id="env-bili-logout" class="btn ghost compact" type="button" hidden>退出登录</button>
-            </div>
-            <div id="env-bili-qr-box" class="bili-qr-box" hidden>
-              <img id="env-bili-qr-img" alt="B 站登录二维码" />
-              <p id="env-bili-qr-msg"></p>
-              <button id="env-bili-qr-cancel" class="btn ghost compact" type="button">取消扫码</button>
-            </div>
-          </div>
-
-          <div class="settings-group">
-            <div class="group-head">
-              <div class="dialog-title-line">
-                <h3>磁盘空间与缓存清理</h3>
-                <span class="channel-badge" data-channel-badge hidden></span>
-              </div>
-              <button id="cleanup-btn" class="btn secondary compact" type="button">清理旧缓存</button>
-            </div>
-            <div id="disk-metrics" class="disk-metrics">
-              <span class="field-hint">正在统计磁盘占用…</span>
-            </div>
-          </div>
-        </div>
-        <div class="dialog-footer">
-          <small>模型与编码器修改无需重启服务</small>
-          <div class="dialog-footer-actions">
-            <button class="btn secondary compact" type="button" data-close>关闭</button>
-            <button class="btn primary compact" type="submit">保存参数</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- 后台工作日志 -->
-    <dialog id="logs-dialog" class="modal modal-xl">
-      <div class="dialog-top">
-        <h2>后台工作日志</h2>
-        <div class="dialog-top-actions">
-          <button id="refresh-logs" class="btn secondary compact" type="button">刷新</button>
-          <button class="close-btn" type="button" data-close aria-label="关闭">
+          <button
+            type="button"
+            id="mobile-nav-close"
+            class="icon-btn mobile-only"
+            aria-label="关闭导航栏"
+          >
             <span data-icon="close"></span>
           </button>
         </div>
-      </div>
-      <div class="dialog-body">
-        <pre id="worker-logs" class="log-viewer">暂无日志</pre>
-      </div>
-    </dialog>
 
-    <!-- 多源采集状态 -->
-    <dialog id="coverage-dialog" class="modal modal-md" aria-labelledby="coverage-title">
-      <div class="dialog-top">
-        <div>
-          <div class="dialog-title-line">
-            <h2 id="coverage-title">多源采集状态</h2>
-            <span class="channel-badge" data-channel-badge hidden></span>
+        <nav class="sidebar-nav">
+          <div class="nav-group" id="channel-group" hidden>
+            <div class="nav-group-title">频道矩阵</div>
+            <div id="channel-switch" class="channel-nav" role="group" aria-label="频道切换"></div>
           </div>
-          <p class="dialog-sub" id="coverage-sub"></p>
+
+          <div class="nav-group">
+            <div class="nav-group-title">制片工作台</div>
+            <div class="nav-stack">
+              <button class="nav-item active" id="film-tab" type="button" aria-current="page">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-blue" data-icon="film"></span>
+                  <span>出片与发布</span>
+                </span>
+                <span class="nav-badge" id="nav-film-count" hidden></span>
+              </button>
+
+              <button class="nav-item" id="edit-tab" type="button">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-green" data-icon="file-text"></span>
+                  <span>稿件审阅台</span>
+                </span>
+                <span class="nav-badge" id="nav-story-count" hidden></span>
+              </button>
+
+              <button class="nav-item" id="tasks-tab" type="button">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-amber" data-icon="activity"></span>
+                  <span>任务与流水线</span>
+                </span>
+                <span class="nav-badge accent" id="active-count" hidden></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="nav-group">
+            <div class="nav-group-title">系统与配置</div>
+            <div class="nav-stack">
+              <button class="nav-item" id="program-tab" type="button">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-indigo" data-icon="sliders"></span>
+                  <span>节目与视听</span>
+                </span>
+              </button>
+
+              <button class="nav-item" id="env-tab" type="button">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-muted" data-icon="cpu"></span>
+                  <span>环境与维护</span>
+                </span>
+                <i class="env-health-dot" id="env-health-dot" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-identity">
+            <span class="sidebar-avatar" id="sidebar-channel-avatar">AI</span>
+            <div class="sidebar-identity-copy">
+              <strong id="sidebar-channel-name">AI 快讯</strong>
+              <span id="sidebar-edition-code">等待载入期号</span>
+            </div>
+          </div>
+          <div class="sidebar-footer-actions">
+            <button
+              type="button"
+              id="theme-toggle"
+              class="icon-btn"
+              title="切换深色模式"
+              aria-label="切换深色模式"
+            >
+              <span data-icon="moon"></span>
+            </button>
+            <button
+              type="button"
+              id="open-logs"
+              class="icon-btn"
+              title="查看后台工作日志"
+              aria-label="查看后台工作日志"
+            >
+              <span data-icon="terminal"></span>
+            </button>
+            <button
+              type="button"
+              id="sidebar-cmd-btn"
+              class="icon-btn"
+              title="快捷指令面板 (⌘K)"
+              aria-label="快捷指令面板"
+            >
+              <span data-icon="command"></span>
+            </button>
+          </div>
         </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
-      </div>
-      <div class="dialog-body">
-        <div id="coverage-list" class="coverage-list"></div>
-      </div>
-    </dialog>
+      </aside>
 
-    <!-- 来源截图大图 -->
-    <dialog id="image-dialog" class="modal modal-image">
-      <div class="dialog-top">
-        <h2>来源截图</h2>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
-      </div>
-      <div class="dialog-body image-body">
-        <img id="full-image" alt="完整来源截图" />
-      </div>
-    </dialog>
-
-    <!-- 投稿到 B 站 -->
-    <dialog id="bilibili-dialog" class="modal modal-md" aria-labelledby="bilibili-dialog-title">
-      <div class="dialog-top">
-        <div>
-          <div class="dialog-title-line">
-            <h2 id="bilibili-dialog-title">投稿到 B 站</h2>
-            <span class="channel-badge" data-channel-badge hidden></span>
-            <span id="bili-auth-pill" class="status-pill">检测中…</span>
+      <!-- Main Workspace Column -->
+      <div class="main-column">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button
+              type="button"
+              id="mobile-nav-btn"
+              class="icon-btn mobile-only"
+              aria-label="打开导航栏"
+            >
+              <span data-icon="menu"></span>
+            </button>
+            <div class="breadcrumb" aria-label="当前位置">
+              <span class="crumb-group" id="crumb-group">制片工作台</span>
+              <span class="crumb-sep" aria-hidden="true">›</span>
+              <strong class="crumb-page" id="crumb-page">出片与发布</strong>
+            </div>
+            <button id="editions" class="edition-picker" type="button" aria-haspopup="dialog">
+              <span data-icon="calendar"></span>
+              <span id="date-label">选择期号</span>
+              <span class="picker-caret" data-icon="chevron-down"></span>
+            </button>
+            <button id="coverage-pill" class="coverage-pill" type="button" hidden aria-haspopup="dialog"></button>
           </div>
-          <p class="dialog-sub">通过本机 biliup 直传投稿，默认「仅自己可见」便于在 B 站后台复核后再公开。</p>
+
+          <div class="topbar-right">
+            <button type="button" id="cmd-trigger" class="cmd-trigger" aria-label="打开快捷指令面板">
+              <span data-icon="search"></span>
+              <span class="cmd-trigger-text">搜索 / 跳转...</span>
+              <kbd>⌘K</kbd>
+            </button>
+
+            <button type="button" id="live-status-pill" class="live-status-pill" title="查看后台任务队列">
+              <i class="live-dot" aria-hidden="true"></i>
+              <span id="live-status-text">系统就绪</span>
+            </button>
+
+            <button
+              type="button"
+              id="refresh-btn"
+              class="icon-btn bordered"
+              title="刷新当前页面数据"
+              aria-label="刷新当前页面数据"
+            >
+              <span data-icon="refresh"></span>
+            </button>
+
+            <button id="start-today" class="btn primary compact pill" type="button" aria-haspopup="dialog">
+              <span data-icon="play"></span>
+              <span>制作成片</span>
+            </button>
+          </div>
+        </header>
+
+        <main class="main-canvas">
+          <div class="canvas-inner">
+            <!-- Initial Load Shimmer Skeleton -->
+            <div id="boot-skeleton" class="boot-skeleton" aria-hidden="true">
+              <div class="skeleton-header">
+                <div class="apple-skeleton sk-title"></div>
+                <div class="apple-skeleton sk-sub"></div>
+              </div>
+              <div class="skeleton-kpis">
+                <div class="apple-card sk-card"><div class="apple-skeleton sk-line-sm"></div><div class="apple-skeleton sk-line-lg"></div><div class="apple-skeleton sk-line-md"></div></div>
+                <div class="apple-card sk-card"><div class="apple-skeleton sk-line-sm"></div><div class="apple-skeleton sk-line-lg"></div><div class="apple-skeleton sk-line-md"></div></div>
+                <div class="apple-card sk-card"><div class="apple-skeleton sk-line-sm"></div><div class="apple-skeleton sk-line-lg"></div><div class="apple-skeleton sk-line-md"></div></div>
+              </div>
+              <div class="skeleton-split">
+                <div class="apple-card sk-panel apple-skeleton"></div>
+                <div class="apple-card sk-panel apple-skeleton"></div>
+              </div>
+            </div>
+
+            <!-- Live Running / Failed Job Banner -->
+            <div id="job-line" class="job" role="status" hidden>
+              <span class="spinner"></span>
+              <span id="job-text"></span>
+              <button id="jump-tasks" class="link-btn" type="button">查看任务</button>
+            </div>
+
+            <!-- Empty Library State -->
+            <section class="apple-card empty-state" id="empty" hidden>
+              <div class="empty-icon-wrap" data-icon="clap"></div>
+              <h2>载入一期日报</h2>
+              <p>准备口播稿和来源截图，随后可审阅或制作三平台成片。</p>
+              <div class="empty-actions">
+                <button class="btn primary pill" id="empty-start" type="button">
+                  <span data-icon="calendar"></span><span>选择期号 / 载入日报</span>
+                </button>
+              </div>
+            </section>
+
+            <!-- VIEW 1: 三平台出片与发布 -->
+            <section id="film-panel" class="view-section apple-fade" hidden aria-label="三平台出片与发布">
+              <div class="page-header">
+                <div class="page-header-copy">
+                  <h1 id="film-page-title">三平台出片与发布</h1>
+                  <p id="film-summary" class="page-desc">同一期日报，一次制作三平台版本并生成发布素材。</p>
+                </div>
+                <div class="page-header-actions">
+                  <button id="goto-edit-btn" class="btn secondary compact" type="button">
+                    <span data-icon="file-text"></span><span>前往审稿台</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="delivery-targets" class="delivery-targets" role="group" aria-label="选择成片平台"></div>
+
+              <div id="stale-banner" class="stale-banner" hidden>
+                <div class="stale-banner-copy">
+                  <span data-icon="alert-circle"></span>
+                  <span id="stale-banner-text"></span>
+                </div>
+                <button id="rerender-stale-btn" class="btn secondary compact pill" type="button">
+                  <span data-icon="refresh"></span><span>一键重做过时版本</span>
+                </button>
+              </div>
+
+              <div class="film-layout" id="delivery-preview">
+                <section class="apple-card film-stage-card" aria-labelledby="film-heading">
+                  <div class="card-head">
+                    <div class="film-head-left">
+                      <h2 id="film-heading">B 站 中文横屏</h2>
+                      <span class="status-pill" id="film-status"></span>
+                    </div>
+                    <span class="film-format" id="film-format">1920 × 1080</span>
+                  </div>
+                  <div class="video-stage" id="video-stage">
+                    <video id="film" controls preload="metadata" playsinline hidden></video>
+                    <div class="stage-empty" id="stage-empty">
+                      <span class="film-silhouette" aria-hidden="true"></span>
+                      <strong id="stage-empty-title">成片将在这里预览</strong>
+                      <span class="stage-empty-hint">选择平台后点击右侧「制作此版」或右上角「制作成片」</span>
+                    </div>
+                  </div>
+                </section>
+
+                <aside class="apple-card release-card" aria-label="出片信息与操作">
+                  <div class="release-top">
+                    <div class="release-head-row">
+                      <h3 id="release-heading">出片信息</h3>
+                    </div>
+                    <p id="target-info" class="target-info"></p>
+                    <div class="film-head-actions">
+                      <a id="download" class="btn primary compact pill" download hidden>
+                        <span data-icon="download"></span><span>下载 MP4</span>
+                      </a>
+                      <button id="publish-bilibili-btn" class="btn mono-primary compact pill" type="button" hidden>
+                        <span data-icon="upload"></span><span>投稿到 B 站</span>
+                      </button>
+                      <a id="download-srt" aria-label="下载字幕" class="btn secondary compact" download hidden>字幕</a>
+                      <a id="download-cover" aria-label="下载封面" class="btn secondary compact" download hidden>封面</a>
+                      <button id="render-target" class="btn secondary compact" type="button">制作此版</button>
+                    </div>
+                    <div id="bilibili-published-badge" class="publish-receipt" hidden></div>
+                    <button id="preview-cover-btn" class="cover-preview-card" type="button" hidden aria-label="预览成片封面大图">
+                      <img id="preview-cover-img" alt="成片封面预览" />
+                      <span class="cover-preview-badge"><span data-icon="expand"></span><span>封面预览</span></span>
+                    </button>
+                  </div>
+                  <div class="release-chapters" id="release-chapters" hidden>
+                    <div class="card-head">
+                      <h3>章节时间轴</h3>
+                      <span id="chapter-count" class="meta-pill"></span>
+                    </div>
+                    <div id="chapters" class="chapters-list"></div>
+                  </div>
+                </aside>
+              </div>
+
+              <section id="douyin-publish" class="apple-card publish-card" aria-label="抖音发布文案" hidden>
+                <div class="card-head publish-head">
+                  <div class="publish-head-left">
+                    <h2>抖音发布文案</h2>
+                    <span class="meta-pill">自动匹配竖屏播报顺序</span>
+                  </div>
+                  <button id="copy-douyin" class="btn secondary compact" type="button">
+                    <span data-icon="copy"></span><span>复制文案</span>
+                  </button>
+                </div>
+                <p class="field-hint">根据此成片实际播报的新闻生成，可在发布前修改。</p>
+                <textarea id="douyin-copy" class="apple-input publish-desc-input" aria-label="抖音发布文案" spellcheck="false" rows="4"></textarea>
+              </section>
+
+              <section class="apple-card publish-card" id="publish-card" aria-label="发布标题与简介" hidden>
+                <div class="card-head publish-head">
+                  <div class="publish-head-left">
+                    <h2><span data-icon="sparkles"></span>发布标题与简介</h2>
+                    <span id="publish-hint" class="meta-pill">为此平台准备标题、简介与标签</span>
+                  </div>
+                  <div class="publish-head-actions">
+                    <input
+                      id="title-style-hint"
+                      class="apple-input style-hint-input"
+                      type="text"
+                      maxlength="40"
+                      placeholder="风格偏好，如：偏技术解读"
+                      aria-label="标题与简介风格偏好"
+                    />
+                    <button id="copy-desc-btn" class="btn secondary compact" type="button" hidden>
+                      <span data-icon="copy"></span><span>复制完整发布文案</span>
+                    </button>
+                    <button id="gen-titles-btn" class="btn primary compact pill" type="button">
+                      <span data-icon="sparkles"></span><span>生成标题与简介</span>
+                    </button>
+                    <button id="publish-card-bili-btn" class="btn mono-primary compact pill" type="button" hidden>
+                      <span data-icon="upload"></span><span>投稿到 B 站</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="titles-empty" class="publish-empty">
+                  成片完成后将自动生成标题候选、简介与话题标签。选择标题后，可复制含章节的发布文案。
+                </div>
+                <div id="titles-content" hidden>
+                  <div id="title-options" class="title-options"></div>
+                  <div class="publish-meta-row">
+                    <div class="apple-subcard publish-summary-box">
+                      <div class="desc-head">
+                        <div class="desc-head-left">
+                          <strong>视频简介</strong>
+                          <div class="apple-segmented-track desc-tabs" role="tablist" aria-label="简介版本">
+                            <button type="button" class="desc-tab active" data-desc-tab="long">详细版</button>
+                            <button type="button" class="desc-tab" data-desc-tab="short">精简版</button>
+                          </div>
+                        </div>
+                        <div class="desc-head-actions">
+                          <span id="desc-sync-state" class="desc-sync-state" aria-live="polite"></span>
+                          <span id="desc-count" class="char-pill"></span>
+                          <button id="copy-summary-only" class="link-btn compact-link" type="button">复制简介</button>
+                        </div>
+                      </div>
+                      <textarea
+                        id="publish-desc"
+                        class="apple-input publish-desc-input"
+                        rows="5"
+                        spellcheck="false"
+                        aria-label="视频简介"
+                      ></textarea>
+                    </div>
+                    <div class="apple-subcard publish-tags-box">
+                      <div class="publish-tags-head">
+                        <strong>推荐话题标签</strong>
+                        <button id="copy-tags-btn" class="link-btn compact-link" type="button">复制全部标签</button>
+                      </div>
+                      <div id="publish-tags" class="tag-chips"></div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </section>
+
+            <!-- VIEW 2: 稿件审阅台 -->
+            <section id="edit-panel" class="view-section apple-fade" hidden aria-label="稿件审阅台">
+              <div class="page-header">
+                <div class="page-header-copy">
+                  <h1>稿件审阅台</h1>
+                  <p id="edit-summary" class="page-desc">核对画面标题、口播稿、配音试听与来源原文证据。</p>
+                </div>
+                <div class="page-header-actions">
+                  <div class="apple-segmented-track lang-switch" id="lang-switch" role="group" aria-label="稿件语言" hidden>
+                    <button type="button" class="lang-pill active" data-lang="zh" aria-pressed="true">中文稿</button>
+                    <button type="button" class="lang-pill" data-lang="en" aria-pressed="false">英文稿</button>
+                  </div>
+                  <button id="voice-all" class="btn secondary compact" type="button" title="为本期所有未配音条目一次性生成语音">
+                    <span data-icon="wave"></span><span>批量补齐配音</span>
+                  </button>
+                </div>
+              </div>
+
+              <section id="script-missing-panel" class="apple-card empty-state" hidden aria-labelledby="script-missing-title">
+                <div class="empty-icon-wrap" data-icon="sparkles"></div>
+                <h2 id="script-missing-title"></h2>
+                <p id="script-missing-detail"></p>
+                <button class="btn primary pill" id="generate-script" type="button">
+                  <span data-icon="sparkles"></span><span id="generate-script-label">生成稿件</span>
+                </button>
+              </section>
+
+              <div id="workspace" class="workspace" hidden>
+                <aside class="apple-card story-sidebar">
+                  <div class="side-header">
+                    <h2>本期选题</h2>
+                    <span id="count" class="meta-pill">0</span>
+                  </div>
+                  <label class="search-box">
+                    <span data-icon="search"></span>
+                    <input
+                      id="search"
+                      type="search"
+                      placeholder="搜索标题或栏目"
+                      aria-label="搜索选题"
+                    />
+                  </label>
+                  <div class="story-list" id="story-list" aria-label="本期选题"></div>
+                </aside>
+
+                <section class="apple-card editor" aria-label="选题编辑器">
+                  <button class="mobile-list btn secondary compact" id="mobile-list" type="button">
+                    <span data-icon="list"></span><span>选择选题</span>
+                  </button>
+
+                  <div class="story-meta">
+                    <div class="story-meta-left">
+                      <span class="section-tag"><i></i><span id="section"></span></span>
+                      <span id="story-source" class="source-tag" hidden></span>
+                      <span id="sequence" class="seq-num"></span>
+                    </div>
+                    <div class="story-toolbar">
+                      <div class="seg-group" role="group" aria-label="调整播报顺序">
+                        <button id="move-up" class="icon-btn" type="button" title="上移此条" aria-label="上移此条">
+                          <span data-icon="arrow-up"></span>
+                        </button>
+                        <button id="move-down" class="icon-btn" type="button" title="下移此条" aria-label="下移此条">
+                          <span data-icon="arrow-down"></span>
+                        </button>
+                      </div>
+                      <button id="toggle-exclude" class="btn subtle compact" type="button">跳过此条</button>
+                      <span class="v-divider" aria-hidden="true"></span>
+                      <div class="seg-group" role="group" aria-label="切换选题">
+                        <button id="previous" class="icon-btn" type="button" title="上一条 ( [ )" aria-label="上一条选题">
+                          <span data-icon="chevron-left"></span>
+                        </button>
+                        <button id="next" class="icon-btn" type="button" title="下一条 ( ] )" aria-label="下一条选题">
+                          <span data-icon="chevron-right"></span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <h2 class="headline" id="headline"></h2>
+
+                  <div class="apple-subcard title-field">
+                    <label for="headline-input">画面标题</label>
+                    <input
+                      id="headline-input"
+                      type="text"
+                      maxlength="38"
+                      spellcheck="false"
+                      autocomplete="off"
+                      placeholder="输入视频画面主标题"
+                    />
+                    <span class="char-pill" id="headline-count"></span>
+                  </div>
+
+                  <div class="apple-subcard voice-strip">
+                    <button class="play-circle" id="listen" type="button" aria-label="播放试听">
+                      <span data-icon="play"></span>
+                    </button>
+                    <div class="voice-id">
+                      <strong id="voice-actor-name">Serena</strong>
+                      <span id="voice-engine-label">Qwen3-TTS</span>
+                    </div>
+                    <div class="wave-wrap">
+                      <canvas id="waveform" aria-hidden="true"></canvas>
+                      <input
+                        id="seek"
+                        type="range"
+                        min="0"
+                        max="1000"
+                        value="0"
+                        aria-label="配音播放进度"
+                      />
+                    </div>
+                    <div class="voice-right">
+                      <span class="time">
+                        <b id="elapsed">00:00</b><span>/</span><span id="duration">00:00</span>
+                      </span>
+                      <span id="voice-status" class="status-pill"></span>
+                    </div>
+                  </div>
+
+                  <div class="script-block">
+                    <div class="block-head">
+                      <h3><span data-icon="align"></span>口播稿</h3>
+                      <div class="block-head-right">
+                        <span id="saved" class="saved" role="status"></span>
+                        <span class="char-pill duration-est" id="copy-est" title="按当前节目语速估算的口播时长"></span>
+                        <span class="char-pill" id="char-count"></span>
+                      </div>
+                    </div>
+                    <div id="conflict" class="conflict-banner" hidden>
+                      <p>另一窗口已保存新稿</p>
+                      <blockquote id="disk-copy"></blockquote>
+                      <div class="conflict-actions">
+                        <button class="btn secondary compact" id="use-disk" type="button">采用已保存稿</button>
+                        <button class="btn secondary compact" id="keep-local" type="button">继续编辑我的稿</button>
+                      </div>
+                    </div>
+                    <div class="writing">
+                      <textarea
+                        id="copy"
+                        class="apple-input"
+                        aria-label="口播稿"
+                        maxlength="92"
+                        spellcheck="false"
+                        rows="3"
+                      ></textarea>
+                    </div>
+                    <div class="copy-actions">
+                      <span class="shortcut-hint">快捷键：<kbd>[</kbd> <kbd>]</kbd> 切换选题 · <kbd>Space</kbd> 试听 · <kbd>⌘S</kbd> 保存 · <kbd>?</kbd> 全部快捷键</span>
+                      <div class="copy-actions-right">
+                        <button id="revert-draft" class="btn ghost compact" type="button" hidden>还原已保存稿</button>
+                        <button id="voice" class="btn secondary compact" type="button">
+                          <span data-icon="refresh"></span><span>重新配音</span>
+                        </button>
+                        <button id="save" class="btn primary compact pill" type="button">保存修改</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <section class="proof">
+                    <div class="block-head">
+                      <div class="proof-head-left">
+                        <h3><span data-icon="frames"></span>来源证据</h3>
+                        <div class="apple-segmented-track evidence-tabs" id="evidence-tabs"></div>
+                      </div>
+                      <a id="source-link" class="ext-link" target="_blank" rel="noopener noreferrer">
+                        <span>查看原文</span><span data-icon="external"></span>
+                      </a>
+                    </div>
+                    <button class="evidence-img" id="zoom" type="button" aria-label="放大来源截图">
+                      <img id="evidence-img" alt="资讯来源页面的真实截图" />
+                      <span class="zoom-badge" data-icon="expand"></span>
+                    </button>
+                  </section>
+                </section>
+              </div>
+            </section>
+
+            <!-- VIEW 3: 任务与流水线 -->
+            <section id="tasks-view" class="view-section apple-fade" hidden aria-label="任务与流水线">
+              <div class="page-header">
+                <div class="page-header-copy">
+                  <h1>任务与流水线</h1>
+                  <p id="tasks-summary" class="page-desc">实时追踪采集、写稿、配音、视频渲染与 B 站投稿队列。</p>
+                </div>
+                <div class="page-header-actions">
+                  <button id="tasks-open-logs" class="btn secondary compact" type="button">
+                    <span data-icon="terminal"></span><span>工作日志</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="kpi-grid" aria-label="任务统计">
+                <button type="button" class="apple-card kpi-card" data-kpi-filter="all">
+                  <div class="kpi-head"><span>全部任务</span><span class="kpi-ico tone-blue" data-icon="layers"></span></div>
+                  <strong class="kpi-value" id="kpi-all-count">0</strong>
+                  <span class="kpi-foot">当前频道持久化队列记录</span>
+                </button>
+                <button type="button" class="apple-card kpi-card" data-kpi-filter="active">
+                  <div class="kpi-head"><span>进行中 / 排队</span><span class="kpi-ico tone-amber" data-icon="activity"></span></div>
+                  <strong class="kpi-value tone-amber-text" id="kpi-active-count">0</strong>
+                  <span class="kpi-foot" id="kpi-active-sub">实时轮询同步</span>
+                </button>
+                <button type="button" class="apple-card kpi-card" data-kpi-filter="done">
+                  <div class="kpi-head"><span>已完成</span><span class="kpi-ico tone-green" data-icon="check-circle"></span></div>
+                  <strong class="kpi-value tone-green-text" id="kpi-done-count">0</strong>
+                  <span class="kpi-foot">通过音画及字幕校验</span>
+                </button>
+                <button type="button" class="apple-card kpi-card" data-kpi-filter="error">
+                  <div class="kpi-head"><span>异常 / 已取消</span><span class="kpi-ico tone-red" data-icon="alert-circle"></span></div>
+                  <strong class="kpi-value tone-red-text" id="kpi-error-count">0</strong>
+                  <span class="kpi-foot">支持一键恢复重试</span>
+                </button>
+              </div>
+
+              <section id="tasks-panel" class="tasks-panel" aria-label="任务列表与详情">
+                <div class="apple-card task-history">
+                  <div class="card-head">
+                    <h2>任务队列</h2>
+                    <span id="total-tasks" class="meta-pill">0 个任务</span>
+                  </div>
+                  <div class="apple-segmented-track segmented-filters" role="tablist" aria-label="筛选任务">
+                    <button data-filter="all" class="active" type="button">全部</button>
+                    <button data-filter="active" type="button">进行中</button>
+                    <button data-filter="done" type="button">已完成</button>
+                    <button data-filter="error" type="button">异常</button>
+                  </div>
+                  <div id="task-list" class="task-list"></div>
+                </div>
+                <article id="task-detail" class="apple-card task-detail" aria-label="任务详情"></article>
+              </section>
+            </section>
+
+            <!-- VIEW 4: 节目与视听 (Full Page View) -->
+            <section id="program-panel" class="view-section apple-fade" hidden aria-label="节目与视听">
+              <div class="page-header">
+                <div class="page-header-copy">
+                  <div class="page-title-line">
+                    <h1 id="program-title">节目与视听设置</h1>
+                    <span class="channel-badge" data-channel-badge hidden></span>
+                  </div>
+                  <p class="page-desc">开场先报本期完整日期；中文两版共用开场与收尾，YouTube 使用英文。保存后对新提交任务生效。</p>
+                </div>
+                <div class="page-header-actions">
+                  <button type="submit" form="program-form" class="btn mono-primary compact pill">
+                    <span data-icon="check"></span><span>保存节目设置</span>
+                  </button>
+                </div>
+              </div>
+
+              <form id="program-form" class="settings-layout">
+                <div class="apple-card settings-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h2>口播包装与英文主播</h2>
+                      <p>自定义日期之后的开场白与收尾词，留空即跳过对应段落。</p>
+                    </div>
+                  </div>
+                  <div class="field-grid-2">
+                    <div class="field-row">
+                      <label for="program-opening">中文开场白（日期之后，无需再填日期）</label>
+                      <textarea id="program-opening" class="apple-input" rows="2" maxlength="92" autocomplete="off" placeholder="留空则跳过开场白"></textarea>
+                    </div>
+                    <div class="field-row">
+                      <label for="program-closing">结束语（中文）</label>
+                      <textarea id="program-closing" class="apple-input" rows="2" maxlength="92" autocomplete="off" placeholder="留空则跳过结束语"></textarea>
+                    </div>
+                    <div class="field-row">
+                      <label for="program-opening-en">English Intro（英文日期之后）</label>
+                      <textarea id="program-opening-en" class="apple-input" rows="2" maxlength="220" autocomplete="off" placeholder="Leave blank to skip English intro"></textarea>
+                    </div>
+                    <div class="field-row">
+                      <label for="program-closing-en">English Outro（YouTube 英文版结束语）</label>
+                      <textarea id="program-closing-en" class="apple-input" rows="2" maxlength="220" autocomplete="off" placeholder="Leave blank to skip English outro"></textarea>
+                    </div>
+                  </div>
+                  <div class="speed-row">
+                    <span class="speed-label">英文主播音色（Qwen3-TTS CustomVoice）</span>
+                    <input type="hidden" id="program-en-voice" value="Ryan" />
+                    <div class="apple-segmented-track seg-pills" role="radiogroup" aria-label="英文主播音色">
+                      <button type="button" class="en-voice-pill active" data-en-voice="Ryan">Ryan · 美式男声</button>
+                      <button type="button" class="en-voice-pill" data-en-voice="Aiden">Aiden · 活力男声</button>
+                      <button type="button" class="en-voice-pill" data-en-voice="Serena">Serena · 女声</button>
+                      <button type="button" class="en-voice-pill" data-en-voice="Vivian">Vivian · 女声</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-two-col">
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>画面视觉与节奏</h2>
+                        <p>画幅由平台固定（B 站/YouTube 横屏，抖音竖屏）。</p>
+                      </div>
+                    </div>
+
+                    <div class="field-row">
+                      <span class="speed-label">画面视觉风格</span>
+                      <input type="hidden" id="program-theme" value="cyber" />
+                      <div class="theme-cards" role="radiogroup" aria-label="画面视觉风格">
+                        <button type="button" class="theme-pill theme-card active" data-theme="cyber">
+                          <span class="theme-swatch swatch-cyber" aria-hidden="true"><i></i><i></i></span>
+                          <span class="theme-card-copy">
+                            <strong>炫酷深空</strong>
+                            <small>极光毛玻璃 · BT.709</small>
+                          </span>
+                        </button>
+                        <button type="button" class="theme-pill theme-card" data-theme="paper">
+                          <span class="theme-swatch swatch-paper" aria-hidden="true"><i></i><i></i></span>
+                          <span class="theme-card-copy">
+                            <strong>极简白昼</strong>
+                            <small>纸张留白 · 杂志感</small>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="speed-row">
+                      <span class="speed-label">播报语速</span>
+                      <input type="hidden" id="program-speed" value="1" />
+                      <div class="apple-segmented-track seg-pills" role="radiogroup" aria-label="播报语速">
+                        <button type="button" class="speed-pill active" data-speed="1">1.0× 标准</button>
+                        <button type="button" class="speed-pill" data-speed="1.06">1.06× 利落</button>
+                        <button type="button" class="speed-pill" data-speed="1.12">1.12× 紧凑</button>
+                      </div>
+                    </div>
+
+                    <div class="toggle-stack">
+                      <div class="apple-subcard toggle-block">
+                        <label class="switch-row">
+                          <span class="switch-copy">
+                            <strong>片头全量目录墙</strong>
+                            <small>开场一屏展示本期全部选题与精确跳转时间码，追光高亮重点后推镜切入首条</small>
+                          </span>
+                          <input id="program-opening-toc" class="switch-input" type="checkbox" role="switch" checked />
+                        </label>
+                      </div>
+                      <div class="apple-subcard toggle-block">
+                        <label class="switch-row">
+                          <span class="switch-copy">
+                            <strong>动态今日看点开场</strong>
+                            <small>横屏版报完日期后，用前几条新闻的看点替代固定开场白，不改变新闻顺序</small>
+                          </span>
+                          <input id="program-dynamic-opening" class="switch-input" type="checkbox" role="switch" />
+                        </label>
+                      </div>
+                      <div class="apple-subcard toggle-block">
+                        <label class="switch-row">
+                          <span class="switch-copy">
+                            <strong>栏目过场卡</strong>
+                            <small>切换大栏目时插入 1.1 秒极简板块过场与轻提示音</small>
+                          </span>
+                          <input id="program-section-cards" class="switch-input" type="checkbox" role="switch" />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>转场音效与背景铺底</h2>
+                        <p>调整翻书转场与背景音乐混音比例，人声播报时会自动闪避。</p>
+                      </div>
+                    </div>
+
+                    <div class="toggle-stack">
+                      <div class="apple-subcard toggle-block">
+                        <div class="switch-row">
+                          <label class="switch-copy" for="program-turn">
+                            <strong>翻书转场音效</strong>
+                            <small>在相邻两条新闻之间播放轻柔翻书声</small>
+                          </label>
+                          <div class="switch-controls">
+                            <button id="program-listen" class="btn secondary mini-pill" type="button">试听</button>
+                            <input id="program-turn" class="switch-input" type="checkbox" role="switch" />
+                          </div>
+                        </div>
+                        <div class="slider-row" id="turn-slider-row">
+                          <label for="program-volume">音量</label>
+                          <input id="program-volume" type="range" min="0" max="100" />
+                          <output id="program-percent" for="program-volume"></output>
+                        </div>
+                      </div>
+
+                      <div class="apple-subcard toggle-block">
+                        <label class="switch-row">
+                          <span class="switch-copy">
+                            <strong>轻背景音铺底</strong>
+                            <small>播报时自动压低音量，停顿间隙柔和过渡（支持 assets/bgm.wav）</small>
+                          </span>
+                          <input id="program-bgm" class="switch-input" type="checkbox" role="switch" />
+                        </label>
+                        <div class="slider-row" id="bgm-slider-row">
+                          <label for="program-bgm-volume">音量</label>
+                          <input id="program-bgm-volume" type="range" min="0" max="50" />
+                          <output id="program-bgm-percent" for="program-bgm-volume"></output>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </form>
+            </section>
+
+            <!-- VIEW 5: 环境与维护 (Full Page View) -->
+            <section id="env-panel" class="view-section apple-fade" hidden aria-label="环境与维护">
+              <div class="page-header">
+                <div class="page-header-copy">
+                  <div class="page-title-line">
+                    <h1 id="env-title">制作环境与系统维护</h1>
+                    <span class="channel-badge" data-channel-badge hidden></span>
+                  </div>
+                  <p class="page-desc">检查本地依赖状态、热切换写稿模型、管理 B 站投稿账号并清理磁盘缓存。</p>
+                </div>
+                <div class="page-header-actions">
+                  <button id="env-refresh-btn" class="btn secondary compact" type="button">
+                    <span data-icon="refresh"></span><span>重新检测</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="apple-card settings-card">
+                <div class="settings-card-head">
+                  <div>
+                    <h2>本地依赖与模型状态</h2>
+                    <p>所有音频模型与浏览器环境均隔离运行于项目目录内。</p>
+                  </div>
+                </div>
+                <div id="environment-list" class="env-grid"></div>
+              </div>
+
+              <div class="env-two-col">
+                <form id="runtime-form" class="apple-card settings-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h2>Magpie 网关与运行参数</h2>
+                      <p id="rt-hint">保存后写入 .env 并立即热生效</p>
+                    </div>
+                  </div>
+
+                  <div class="field-row">
+                    <label for="rt-model">Magpie 写稿模型</label>
+                    <div class="inline-field">
+                      <input id="rt-model" class="apple-input" list="rt-model-list" type="text" autocomplete="off" />
+                      <datalist id="rt-model-list"></datalist>
+                      <button id="rt-test-magpie" class="btn secondary compact" type="button">测试连通</button>
+                    </div>
+                    <small id="rt-magpie-status" class="field-hint"></small>
+                  </div>
+
+                  <div class="field-grid-2">
+                    <div class="field-row">
+                      <label for="rt-effort">写稿思考强度</label>
+                      <select id="rt-effort" class="apple-input select-input">
+                        <option value="off">关闭（推荐，防网关超时）</option>
+                        <option value="low">low（轻量思考）</option>
+                        <option value="medium">medium（均衡）</option>
+                        <option value="high">high（深度）</option>
+                      </select>
+                    </div>
+                    <div class="field-row">
+                      <label for="rt-encoder">视频编码器</label>
+                      <select id="rt-encoder" class="apple-input select-input">
+                        <option value="auto">自动（Apple 硬件优先）</option>
+                        <option value="videotoolbox">VideoToolbox 硬件编码</option>
+                        <option value="libx264">libx264 软件编码</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="field-row">
+                    <label for="rt-skip-hosts">截图跳过域名（逗号分隔，可选）</label>
+                    <input id="rt-skip-hosts" class="apple-input" type="text" placeholder="例如: example.com, paywall.site" autocomplete="off" />
+                  </div>
+
+                  <div class="card-footer-actions">
+                    <small class="field-hint">模型与编码器修改无需重启服务</small>
+                    <button class="btn mono-primary compact pill" type="submit">保存参数</button>
+                  </div>
+                </form>
+
+                <div id="env-bili-section" class="apple-card settings-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h2>B 站自动投稿账号（biliup）</h2>
+                      <p>凭据隔离保存在项目 .cache/bilibili/cookies.json</p>
+                    </div>
+                    <span id="env-bili-pill" class="status-pill">检测中…</span>
+                  </div>
+                  <p id="env-bili-detail" class="apple-subcard env-bili-detail">正在检测 biliup 工具与 B 站登录态…</p>
+                  <div class="bili-env-actions">
+                    <button id="env-bili-install" class="btn secondary compact" type="button" hidden>一键安装 biliup</button>
+                    <button id="env-bili-qr" class="btn primary compact pill" type="button">扫码登录 B 站</button>
+                    <button id="env-bili-renew" class="btn secondary compact" type="button" hidden>验证 / 续期</button>
+                    <button id="env-bili-logout" class="btn ghost compact" type="button" hidden>退出登录</button>
+                  </div>
+                  <div id="env-bili-qr-box" class="bili-qr-box" hidden>
+                    <img id="env-bili-qr-img" alt="B 站登录二维码" />
+                    <p id="env-bili-qr-msg"></p>
+                    <button id="env-bili-qr-cancel" class="btn ghost compact" type="button">取消扫码</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="apple-card settings-card">
+                <div class="settings-card-head">
+                  <div class="page-title-line">
+                    <h2>磁盘空间与缓存清理</h2>
+                    <span class="channel-badge" data-channel-badge hidden></span>
+                  </div>
+                  <button id="cleanup-btn" class="btn secondary compact" type="button">
+                    <span data-icon="trash"></span><span>清理旧缓存</span>
+                  </button>
+                </div>
+                <div id="disk-metrics" class="disk-metrics">
+                  <span class="field-hint">正在统计磁盘占用…</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- SlideOverDrawer 1: 制作成片 -->
+    <div id="delivery-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="delivery-title" hidden>
+      <div class="drawer-panel drawer-sm apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <div class="dialog-title-line">
+              <h2 id="delivery-title">制作成片</h2>
+              <span class="channel-badge" data-channel-badge hidden></span>
+            </div>
+            <p class="dialog-sub">选择日期和要制作的平台。仅本地渲染，不会自动上传。</p>
+          </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭抽屉">
+            <span data-icon="close"></span>
+          </button>
         </div>
-        <button class="close-btn" type="button" data-close aria-label="关闭">
-          <span data-icon="close"></span>
-        </button>
+        <form id="delivery-form" class="drawer-form">
+          <div class="drawer-body">
+            <div class="field-row">
+              <label for="delivery-day">日报日期（北京时间）</label>
+              <input id="delivery-day" class="apple-input" type="date" required />
+            </div>
+            <p class="field-hint" id="delivery-input-hint"></p>
+            <fieldset class="delivery-options">
+              <legend>出片平台</legend>
+              <div id="delivery-options"></div>
+            </fieldset>
+            <p id="delivery-error" class="form-error" role="alert" hidden></p>
+          </div>
+          <div class="drawer-footer">
+            <small>成片通过校验后才可下载</small>
+            <div class="dialog-footer-actions">
+              <button class="btn secondary compact" type="button" data-close>取消</button>
+              <button id="delivery-submit" class="btn primary compact pill" type="submit">开始制作</button>
+            </div>
+          </div>
+        </form>
       </div>
-      <form id="bilibili-form" class="modal-form">
-        <div class="dialog-body">
-          <div id="bili-setup-box" class="bili-setup-box" hidden>
-            <p id="bili-setup-msg"></p>
-            <div class="bili-env-actions">
-              <button id="bili-install-btn" class="btn primary compact" type="button" hidden>一键安装 biliup</button>
-              <button id="bili-start-qr-btn" class="btn primary compact" type="button" hidden>浏览器内扫码登录</button>
-              <button id="bili-refresh-status" class="btn secondary compact" type="button">重新检测</button>
-            </div>
-            <div id="bili-qr-box" class="bili-qr-box" hidden>
-              <img id="bili-qr-img" alt="B 站登录二维码" />
-              <p id="bili-qr-msg"></p>
-              <button id="bili-cancel-qr-btn" class="btn ghost compact" type="button">取消扫码</button>
-            </div>
-            <details class="bili-cli-fallback">
-              <summary>或使用终端命令手动操作</summary>
-              <div class="bili-cmd-row">
-                <code>./factory bilibili install</code>
-                <button id="bili-copy-install" class="btn secondary compact" type="button">复制</button>
-              </div>
-              <div class="bili-cmd-row">
-                <code>./factory bilibili login</code>
-                <button id="bili-copy-login" class="btn secondary compact" type="button">复制</button>
-              </div>
-            </details>
-          </div>
+    </div>
 
-          <div id="bili-dup-banner" class="bili-dup-banner" hidden>
-            <p id="bili-dup-text"></p>
-            <label class="bili-force-check">
-              <input id="bili-force" type="checkbox" />
-              <span>确认重复投稿此成片</span>
-            </label>
+    <!-- SlideOverDrawer 2: 切换期号 -->
+    <div id="edition-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="edition-dialog-title" hidden>
+      <div class="drawer-panel drawer-sm apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <div class="dialog-title-line">
+              <h2 id="edition-dialog-title">切换期号</h2>
+              <span class="channel-badge" data-channel-badge hidden></span>
+            </div>
+            <p class="dialog-sub">切换已有期号或拉取指定日期的新一期素材。</p>
           </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭抽屉">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+        <div class="drawer-body">
+          <div class="edition-list" id="edition-list"></div>
+          <form id="load-form" class="apple-subcard settings-group">
+            <label id="load-day-label" class="group-label-title" for="day">载入指定日期的资讯日报</label>
+            <div class="date-load-row">
+              <input type="date" id="day" class="apple-input" required />
+              <button class="btn primary compact pill" type="submit">载入日报</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
 
-          <div class="settings-group">
-            <div class="field-row">
-              <div class="desc-head">
-                <label for="bili-title">视频标题</label>
-                <span id="bili-title-count" class="char-pill">0 / 80</span>
-              </div>
-              <input id="bili-title" type="text" maxlength="80" required autocomplete="off" placeholder="输入 B 站投稿标题（最多 80 字）" />
+    <!-- SlideOverDrawer 3: 投稿到 B 站 -->
+    <div id="bilibili-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="bilibili-dialog-title" hidden>
+      <div class="drawer-panel drawer-lg apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <div class="dialog-title-line">
+              <h2 id="bilibili-dialog-title">投稿到 B 站</h2>
+              <span class="channel-badge" data-channel-badge hidden></span>
+              <span id="bili-auth-pill" class="status-pill">检测中…</span>
             </div>
-            <div class="field-row">
-              <div class="desc-head">
-                <label for="bili-desc">视频简介</label>
-                <span id="bili-desc-count" class="char-pill">0 / 2000</span>
-              </div>
-              <textarea id="bili-desc" rows="5" maxlength="2000" spellcheck="false" placeholder="视频简介与看点摘要"></textarea>
-            </div>
-            <label class="switch-row">
-              <span class="switch-copy">
-                <strong>自动附带章节时间轴</strong>
-                <small>在简介末尾附加 00:00 章节，B 站审核后可生成进度条看点</small>
-              </span>
-              <input id="bili-include-chapters" class="switch-input" type="checkbox" role="switch" checked />
-            </label>
-            <div class="field-row">
-              <label for="bili-tags">话题标签（逗号分隔，最多 10 个）</label>
-              <input id="bili-tags" type="text" autocomplete="off" placeholder="例如：AI日报, 人工智能, 科技资讯" />
-            </div>
-            <div class="field-row">
-              <label for="bili-tid-select">投稿分区</label>
-              <div class="bili-inline-tid">
-                <select id="bili-tid-select" class="select-input"></select>
-                <input id="bili-tid" type="number" min="1" step="1" required aria-label="自定义分区 ID" />
-              </div>
-            </div>
+            <p class="dialog-sub">通过本机 biliup 直传投稿，默认「仅自己可见」便于在 B 站后台复核后再公开。</p>
           </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭抽屉">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+        <form id="bilibili-form" class="drawer-form">
+          <div class="drawer-body">
+            <div id="bili-setup-box" class="bili-setup-box" hidden>
+              <p id="bili-setup-msg"></p>
+              <div class="bili-env-actions">
+                <button id="bili-install-btn" class="btn primary compact pill" type="button" hidden>一键安装 biliup</button>
+                <button id="bili-start-qr-btn" class="btn primary compact pill" type="button" hidden>浏览器内扫码登录</button>
+                <button id="bili-refresh-status" class="btn secondary compact" type="button">重新检测</button>
+              </div>
+              <div id="bili-qr-box" class="bili-qr-box" hidden>
+                <img id="bili-qr-img" alt="B 站登录二维码" />
+                <p id="bili-qr-msg"></p>
+                <button id="bili-cancel-qr-btn" class="btn ghost compact" type="button">取消扫码</button>
+              </div>
+              <details class="bili-cli-fallback">
+                <summary>或使用终端命令手动操作</summary>
+                <div class="bili-cmd-row">
+                  <code>./factory bilibili install</code>
+                  <button id="bili-copy-install" class="btn secondary compact" type="button">复制</button>
+                </div>
+                <div class="bili-cmd-row">
+                  <code>./factory bilibili login</code>
+                  <button id="bili-copy-login" class="btn secondary compact" type="button">复制</button>
+                </div>
+              </details>
+            </div>
 
-          <div class="settings-group">
-            <div class="speed-row">
-              <span class="speed-label">发布可见性</span>
-              <input id="bili-publish-mode" type="hidden" value="only_self" />
-              <div class="speed-pills" role="radiogroup" aria-label="发布可见性">
-                <button type="button" class="speed-pill bili-mode-pill active" data-bili-mode="only_self" aria-checked="true">仅自己可见</button>
-                <button type="button" class="speed-pill bili-mode-pill" data-bili-mode="scheduled" aria-checked="false">定时发布</button>
-                <button type="button" class="speed-pill bili-mode-pill" data-bili-mode="public" aria-checked="false">立即公开</button>
-              </div>
+            <div id="bili-dup-banner" class="bili-dup-banner" hidden>
+              <p id="bili-dup-text"></p>
+              <label class="bili-force-check">
+                <input id="bili-force" type="checkbox" />
+                <span>确认重复投稿此成片</span>
+              </label>
             </div>
-            <div id="bili-schedule-row" class="field-row" hidden>
-              <label for="bili-schedule">定时发布时间（北京时间，须晚于当前 ≥ 4 小时）</label>
-              <input id="bili-schedule" type="datetime-local" />
-            </div>
-            <div class="field-row">
-              <label for="bili-dynamic">空间动态文案（可选）</label>
-              <input id="bili-dynamic" type="text" maxlength="233" autocomplete="off" placeholder="留空则不自定义动态正文" />
-            </div>
-          </div>
 
-          <details class="bili-advanced">
-            <summary>高级参数（提交接口、线路、版权声明、合集）</summary>
-            <div class="settings-group">
-              <div class="field-grid">
-                <div class="field-row">
-                  <label for="bili-copyright">稿件类型</label>
-                  <select id="bili-copyright" class="select-input">
-                    <option value="1">自制</option>
-                    <option value="2">转载</option>
-                  </select>
+            <div class="apple-subcard settings-group">
+              <div class="field-row">
+                <div class="desc-head">
+                  <label for="bili-title">视频标题</label>
+                  <span id="bili-title-count" class="char-pill">0 / 80</span>
                 </div>
-                <div class="field-row">
-                  <label for="bili-submit-mode">提交接口</label>
-                  <select id="bili-submit-mode" class="select-input">
-                    <option value="web">web（网页端，推荐）</option>
-                    <option value="app">app（客户端）</option>
-                    <option value="b-cut-android">b-cut-android（必剪）</option>
-                  </select>
-                </div>
-              </div>
-              <div id="bili-source-row" class="field-row" hidden>
-                <label for="bili-source">转载来源 URL</label>
-                <input id="bili-source" type="text" maxlength="200" autocomplete="off" placeholder="https://..." />
-              </div>
-              <div class="field-grid">
-                <div class="field-row">
-                  <label for="bili-line">上传线路</label>
-                  <select id="bili-line" class="select-input"></select>
-                </div>
-                <div class="field-row">
-                  <label for="bili-limit">上传并发数（1–8）</label>
-                  <input id="bili-limit" type="number" min="1" max="8" value="3" />
-                </div>
+                <input id="bili-title" class="apple-input" type="text" maxlength="80" required autocomplete="off" placeholder="输入 B 站投稿标题（最多 80 字）" />
               </div>
               <div class="field-row">
-                <label for="bili-tid-v2">新版分区 tid_v2（可选）</label>
-                <input id="bili-tid-v2" type="number" min="1" placeholder="留空不传" />
-              </div>
-              <div class="field-row">
-                <label for="bili-season-select">自动加入合集小节（可选）</label>
-                <div class="bili-season-row">
-                  <select id="bili-season-select" class="select-input">
-                    <option value="">不加入合集</option>
-                    <option value="custom">自定义小节 ID…</option>
-                  </select>
-                  <input id="bili-section-id" type="number" min="1" placeholder="小节 ID" aria-label="合集小节 ID" />
-                  <button id="bili-load-seasons" class="btn secondary compact" type="button">拉取合集</button>
+                <div class="desc-head">
+                  <label for="bili-desc">视频简介</label>
+                  <span id="bili-desc-count" class="char-pill">0 / 2000</span>
                 </div>
+                <textarea id="bili-desc" class="apple-input" rows="5" maxlength="2000" spellcheck="false" placeholder="视频简介与看点摘要"></textarea>
               </div>
               <label class="switch-row">
                 <span class="switch-copy">
-                  <strong>未经作者授权禁止转载</strong>
-                  <small>仅自制稿件生效（对应 --no-reprint 1）</small>
+                  <strong>自动附带章节时间轴</strong>
+                  <small>在简介末尾附加 00:00 章节，B 站审核后可生成进度条看点</small>
                 </span>
-                <input id="bili-no-reprint" class="switch-input" type="checkbox" role="switch" checked />
+                <input id="bili-include-chapters" class="switch-input" type="checkbox" role="switch" checked />
               </label>
               <div class="field-row">
-                <label for="bili-extra-fields">扩展提交参数 extra_fields（JSON 对象，可选）</label>
-                <input id="bili-extra-fields" type="text" maxlength="1000" autocomplete="off" placeholder='例如：{"is_ai": 1}' />
+                <label for="bili-tags">话题标签（逗号分隔，最多 10 个）</label>
+                <input id="bili-tags" class="apple-input" type="text" autocomplete="off" placeholder="例如：AI日报, 人工智能, 科技资讯" />
+              </div>
+              <div class="field-row">
+                <label for="bili-tid-select">投稿分区</label>
+                <div class="bili-inline-tid">
+                  <select id="bili-tid-select" class="apple-input select-input"></select>
+                  <input id="bili-tid" class="apple-input" type="number" min="1" step="1" required aria-label="自定义分区 ID" />
+                </div>
               </div>
             </div>
-          </details>
 
-          <p id="bili-error" class="form-error" role="alert" hidden></p>
+            <div class="apple-subcard settings-group">
+              <div class="speed-row">
+                <span class="speed-label">发布可见性</span>
+                <input id="bili-publish-mode" type="hidden" value="only_self" />
+                <div class="apple-segmented-track seg-pills" role="radiogroup" aria-label="发布可见性">
+                  <button type="button" class="bili-mode-pill active" data-bili-mode="only_self" aria-checked="true">仅自己可见</button>
+                  <button type="button" class="bili-mode-pill" data-bili-mode="scheduled" aria-checked="false">定时发布</button>
+                  <button type="button" class="bili-mode-pill" data-bili-mode="public" aria-checked="false">立即公开</button>
+                </div>
+              </div>
+              <div id="bili-schedule-row" class="field-row" hidden>
+                <label for="bili-schedule">定时发布时间（北京时间，须晚于当前 ≥ 4 小时）</label>
+                <input id="bili-schedule" class="apple-input" type="datetime-local" />
+              </div>
+              <div class="field-row">
+                <label for="bili-dynamic">空间动态文案（可选）</label>
+                <input id="bili-dynamic" class="apple-input" type="text" maxlength="233" autocomplete="off" placeholder="留空则不自定义动态正文" />
+              </div>
+            </div>
+
+            <details class="bili-advanced">
+              <summary>高级参数（提交接口、线路、版权声明、合集）</summary>
+              <div class="apple-subcard settings-group">
+                <div class="field-grid-2">
+                  <div class="field-row">
+                    <label for="bili-copyright">稿件类型</label>
+                    <select id="bili-copyright" class="apple-input select-input">
+                      <option value="1">自制</option>
+                      <option value="2">转载</option>
+                    </select>
+                  </div>
+                  <div class="field-row">
+                    <label for="bili-submit-mode">提交接口</label>
+                    <select id="bili-submit-mode" class="apple-input select-input">
+                      <option value="web">web（网页端，推荐）</option>
+                      <option value="app">app（客户端）</option>
+                      <option value="b-cut-android">b-cut-android（必剪）</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="bili-source-row" class="field-row" hidden>
+                  <label for="bili-source">转载来源 URL</label>
+                  <input id="bili-source" class="apple-input" type="text" maxlength="200" autocomplete="off" placeholder="https://..." />
+                </div>
+                <div class="field-grid-2">
+                  <div class="field-row">
+                    <label for="bili-line">上传线路</label>
+                    <select id="bili-line" class="apple-input select-input"></select>
+                  </div>
+                  <div class="field-row">
+                    <label for="bili-limit">上传并发数（1–8）</label>
+                    <input id="bili-limit" class="apple-input" type="number" min="1" max="8" value="3" />
+                  </div>
+                </div>
+                <div class="field-row">
+                  <label for="bili-tid-v2">新版分区 tid_v2（可选）</label>
+                  <input id="bili-tid-v2" class="apple-input" type="number" min="1" placeholder="留空不传" />
+                </div>
+                <div class="field-row">
+                  <label for="bili-season-select">自动加入合集小节（可选）</label>
+                  <div class="bili-season-row">
+                    <select id="bili-season-select" class="apple-input select-input">
+                      <option value="">不加入合集</option>
+                      <option value="custom">自定义小节 ID…</option>
+                    </select>
+                    <input id="bili-section-id" class="apple-input" type="number" min="1" placeholder="小节 ID" aria-label="合集小节 ID" />
+                    <button id="bili-load-seasons" class="btn secondary compact" type="button">拉取合集</button>
+                  </div>
+                </div>
+                <label class="switch-row">
+                  <span class="switch-copy">
+                    <strong>未经作者授权禁止转载</strong>
+                    <small>仅自制稿件生效（对应 --no-reprint 1）</small>
+                  </span>
+                  <input id="bili-no-reprint" class="switch-input" type="checkbox" role="switch" checked />
+                </label>
+                <div class="field-row">
+                  <label for="bili-extra-fields">扩展提交参数 extra_fields（JSON 对象，可选）</label>
+                  <input id="bili-extra-fields" class="apple-input" type="text" maxlength="1000" autocomplete="off" placeholder='例如：{"is_ai": 1}' />
+                </div>
+              </div>
+            </details>
+
+            <p id="bili-error" class="form-error" role="alert" hidden></p>
+          </div>
+          <div class="drawer-footer">
+            <button id="bili-save-config" class="btn ghost compact" type="button">保存为默认配置</button>
+            <div class="dialog-footer-actions">
+              <button class="btn secondary compact" type="button" data-close>取消</button>
+              <button id="bili-submit" class="btn mono-primary compact pill" type="submit">提交投稿任务</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- SlideOverDrawer 4: 多源采集状态 -->
+    <div id="coverage-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="coverage-title" hidden>
+      <div class="drawer-panel drawer-md apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <div class="dialog-title-line">
+              <h2 id="coverage-title">多源采集状态</h2>
+              <span class="channel-badge" data-channel-badge hidden></span>
+            </div>
+            <p class="dialog-sub" id="coverage-sub"></p>
+          </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭抽屉">
+            <span data-icon="close"></span>
+          </button>
         </div>
-        <div class="dialog-footer">
-          <button id="bili-save-config" class="btn ghost compact" type="button">保存为默认配置</button>
-          <div class="dialog-footer-actions">
-            <button class="btn secondary compact" type="button" data-close>取消</button>
-            <button id="bili-submit" class="btn primary compact" type="submit">提交投稿任务</button>
+        <div class="drawer-body">
+          <div id="coverage-list" class="coverage-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SlideOverDrawer 5: 后台工作日志 -->
+    <div id="logs-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="logs-dialog-title" hidden>
+      <div class="drawer-panel drawer-xl apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <h2 id="logs-dialog-title">后台工作日志</h2>
+            <p class="dialog-sub">最近 120 行持久化任务 Worker 输出（已自动脱敏）。</p>
+          </div>
+          <div class="dialog-top-actions">
+            <button id="logs-follow-toggle" class="live-status-pill" type="button" aria-pressed="false">
+              <i class="live-dot" aria-hidden="true"></i><span>自动追踪</span>
+            </button>
+            <button id="copy-logs" class="btn secondary compact" type="button">
+              <span data-icon="copy"></span><span>复制</span>
+            </button>
+            <button id="refresh-logs" class="btn secondary compact" type="button">
+              <span data-icon="refresh"></span><span>刷新</span>
+            </button>
+            <button class="drawer-close" type="button" data-close aria-label="关闭抽屉">
+              <span data-icon="close"></span>
+            </button>
           </div>
         </div>
-      </form>
-    </dialog>
+        <div class="drawer-body logs-body">
+          <pre id="worker-logs" class="log-viewer">暂无日志</pre>
+        </div>
+      </div>
+    </div>
 
-    <div class="toast" id="toast" role="status" hidden></div>
+    <!-- Lightbox: 来源截图大图 -->
+    <div id="image-dialog" class="lightbox-overlay" role="dialog" aria-modal="true" aria-labelledby="image-dialog-title" hidden>
+      <div class="lightbox-panel apple-card">
+        <div class="lightbox-header">
+          <h2 id="image-dialog-title">来源证据截图</h2>
+          <button class="drawer-close" type="button" data-close aria-label="关闭预览">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+        <div class="lightbox-body">
+          <img id="full-image" alt="完整来源截图" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Spotlight Command Palette (⌘K) -->
+    <div id="command-palette" class="cmd-overlay" role="dialog" aria-modal="true" aria-label="快捷指令面板" hidden>
+      <div class="cmd-panel">
+        <div class="cmd-input-row">
+          <span data-icon="search"></span>
+          <input
+            id="cmd-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="搜索页面、频道、期号、选题或快捷操作..."
+            aria-label="搜索快捷指令"
+          />
+          <button type="button" id="cmd-clear" class="icon-btn" aria-label="清空搜索" hidden>
+            <span data-icon="close"></span>
+          </button>
+          <span class="cmd-esc">ESC</span>
+        </div>
+        <div id="cmd-results" class="cmd-results"></div>
+        <div class="cmd-footer">
+          <div class="cmd-hints">
+            <span>↑↓ 选择</span>
+            <span>↵ 执行</span>
+            <span>ESC 关闭</span>
+          </div>
+          <span>快捷指令面板 · ⌘K</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Unsaved Settings Bar -->
+    <div id="dirty-bar" class="dirty-bar apple-glass" role="status" hidden>
+      <span class="dirty-bar-copy">
+        <i class="dirty-dot" aria-hidden="true"></i>
+        <span id="dirty-bar-text">有未保存的设置更改</span>
+      </span>
+      <div class="dirty-bar-actions">
+        <button id="dirty-reset" class="btn secondary compact pill" type="button">还原</button>
+        <button id="dirty-save" class="btn primary compact pill" type="button">保存更改</button>
+      </div>
+    </div>
+
+    <!-- Confirm Modal (FitTogether Style) -->
+    <div id="confirm-modal" class="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+      <div class="confirm-panel apple-card">
+        <div class="confirm-copy">
+          <h3 id="confirm-title">确认执行</h3>
+          <p id="confirm-desc"></p>
+        </div>
+        <div class="confirm-actions">
+          <button id="confirm-cancel" class="btn secondary compact pill" type="button">取消</button>
+          <button id="confirm-ok" class="btn primary compact pill" type="button">确认执行</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <div id="shortcuts-modal" class="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
+      <div class="confirm-panel shortcuts-panel apple-card">
+        <div class="shortcuts-head">
+          <div class="shortcuts-title-row">
+            <span data-icon="keyboard"></span>
+            <h3 id="shortcuts-title">键盘快捷键</h3>
+          </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭快捷键说明">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+        <div class="shortcuts-list">
+          <div class="shortcut-item"><span>打开快捷指令面板</span><kbd>⌘K / Ctrl+K</kbd></div>
+          <div class="shortcut-item"><span>保存当前选题口播修改</span><kbd>⌘S / Ctrl+S</kbd></div>
+          <div class="shortcut-item"><span>上一条选题（审稿台）</span><kbd>[</kbd></div>
+          <div class="shortcut-item"><span>下一条选题（审稿台）</span><kbd>]</kbd></div>
+          <div class="shortcut-item"><span>播放 / 暂停当前配音试听</span><kbd>Space</kbd></div>
+          <div class="shortcut-item"><span>查看快捷键速查卡</span><kbd>?</kbd></div>
+          <div class="shortcut-item"><span>关闭当前抽屉或浮层</span><kbd>Esc</kbd></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Toast -->
+    <div class="toast" id="toast" role="status" hidden>
+      <span class="toast-icon" data-icon="sparkles"></span>
+      <span id="toast-text"></span>
+    </div>
+
     <audio id="audio" preload="metadata"></audio>
   </body>
 </html>
