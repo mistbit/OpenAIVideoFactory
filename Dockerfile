@@ -35,7 +35,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STUDIO_UI_PORT=8740 \
     STUDIO_ALLOWED_HOSTS=* \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-    PATH="/app/.venv/bin:/app/.tools/playwright-cli/node_modules/.bin:/usr/local/bin:/usr/bin:/bin"
+    PATH="/app/.venv/bin:/app/.tools/playwright-cli/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-cache --extra edge-tts
