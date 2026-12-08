@@ -6,7 +6,6 @@ import fcntl
 from functools import lru_cache
 import hashlib
 import json
-import os
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +24,7 @@ from editorial import Brief, Source, save_json, strip_json_fence
 from events import group_events
 from feeds import DEAL, PlainText, clean, timestamp
 from job_progress import report, stage
+from llm_client import complete_json, resolve_llm_config
 
 ROOT = Path(__file__).resolve().parent
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -77,18 +77,19 @@ def _is_relevant_and_clean(
     if ch and ch.exclude_pattern and _compiled_pattern(ch.exclude_pattern).search(haystack):
         return False
     if spec.require_topic:
-        en_re = (
-            _compiled_pattern(ch.topic_pattern_en)
-            if (ch and ch.topic_pattern_en)
-            else HARDTECH_EN_TOPIC
-        )
-        zh_re = (
-            _compiled_pattern(ch.topic_pattern_zh)
-            if (ch and ch.topic_pattern_zh)
-            else HARDTECH_ZH_TOPIC
-        )
-        if not (en_re.search(haystack) or zh_re.search(haystack)):
-            return False
+        if ch is None:
+            en_re = HARDTECH_EN_TOPIC
+            zh_re = HARDTECH_ZH_TOPIC
+            if not (en_re.search(haystack) or zh_re.search(haystack)):
+                return False
+        else:
+            patterns = []
+            if ch.topic_pattern_en:
+                patterns.append(_compiled_pattern(ch.topic_pattern_en))
+            if ch.topic_pattern_zh:
+                patterns.append(_compiled_pattern(ch.topic_pattern_zh))
+            if patterns and not any(p.search(haystack) for p in patterns):
+                return False
     return True
 
 
@@ -497,7 +498,9 @@ def collect_candidates(
     client: httpx.Client | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Collect and deduplicate multi-source candidates for a curated channel."""
-    ch = get_channel(channel_id)
+    from sources_config import effective_channel_profile
+
+    ch = effective_channel_profile(channel_id)
     if not ch.feeds:
         raise ValueError(f"频道 {ch.id} 未配置多源订阅")
     current = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
@@ -605,11 +608,11 @@ def curate_stories(
     desired = max(1, min(target_count, len(candidates)))
     min_pick = min(len(candidates), max(1, min(10, desired)))
     max_pick = min(len(candidates), max(desired, 14))
-    api_key = os.getenv("MAGPIE_API_KEY", "").strip()
+    llm_cfg = resolve_llm_config()
 
     picked_rows: list[dict] | None = None
-    if use_llm and api_key:
-        model = os.environ.get("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    if use_llm and llm_cfg["ready"]:
+        model = llm_cfg["model"]
         sections_str = "、".join(ch.sections)
         if ch.curation_rules_zh:
             rules_2_3 = ch.curation_rules_zh.format(sections=sections_str)
@@ -667,70 +670,62 @@ def curate_stories(
                 picked_rows = None
 
         if picked_rows is None:
-            try:
-                max_tokens = max(2600, int(os.getenv("MAGPIE_MAX_TOKENS", "4096")))
-            except ValueError:
-                max_tokens = 4096
+            max_tokens = max(2600, llm_cfg["max_tokens"])
             messages = [
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": json.dumps(payload_items, ensure_ascii=False)},
             ]
-            with OpenAI(
-                api_key=api_key,
-                base_url=os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
-                timeout=60,
-                max_retries=2,
-            ) as client:
-                for attempt in range(2):
-                    reply = client.chat.completions.create(
-                        model=model,
-                        messages=messages,
-                        response_format={"type": "json_object"},
-                        max_tokens=max_tokens,
-                    )
-                    raw = strip_json_fence(reply.choices[0].message.content or "")
-                    try:
-                        parsed = json.loads(raw)["items"]
-                        if not isinstance(parsed, list) or not parsed:
-                            raise ValueError("编审结果为空")
-                        seen_ids: set[str] = set()
-                        validated: list[dict] = []
-                        for row in parsed:
-                            cid = str(row["id"]).strip()
-                            if cid not in by_id or cid in seen_ids:
-                                raise ValueError(f"包含不存在或重复的候选 id：{cid}")
-                            seen_ids.add(cid)
-                            topic_clean = " ".join(str(row["topic"]).split())
-                            summary_clean = " ".join(str(row["summary"]).split())
-                            if not topic_clean or not summary_clean:
-                                raise ValueError("标题或摘要不能为空")
-                            sec = str(row.get("section") or "").strip()
-                            if ch.sections and sec not in ch.sections:
-                                sec = by_id[cid]["section"]
-                            validated.append(
-                                {
-                                    "id": cid,
-                                    "section": sec,
-                                    "topic": topic_clean[:90],
-                                    "summary": summary_clean[:600],
-                                }
-                            )
-                        picked_rows = validated
-                        if cache_path:
-                            save_json(cache_path, {"items": picked_rows})
-                        break
-                    except (TypeError, KeyError, ValueError) as exc:
-                        if attempt:
-                            raise ValueError(f"{ch.label_zh}自动编审结果格式无效：{exc}") from exc
-                        messages.extend(
-                            [
-                                {"role": "assistant", "content": raw},
-                                {
-                                    "role": "user",
-                                    "content": f"请修正 JSON，严格使用给定候选 id 且不重复。错误：{exc}",
-                                },
-                            ]
+            for attempt in range(2):
+                raw_text, _ = complete_json(
+                    messages,
+                    max_tokens=max_tokens,
+                    timeout=60,
+                    max_retries=2,
+                    openai_cls=OpenAI,
+                )
+                raw = strip_json_fence(raw_text)
+                try:
+                    parsed = json.loads(raw)["items"]
+                    if not isinstance(parsed, list) or not parsed:
+                        raise ValueError("编审结果为空")
+                    seen_ids: set[str] = set()
+                    validated: list[dict] = []
+                    for row in parsed:
+                        cid = str(row["id"]).strip()
+                        if cid not in by_id or cid in seen_ids:
+                            raise ValueError(f"包含不存在或重复的候选 id：{cid}")
+                        seen_ids.add(cid)
+                        topic_clean = " ".join(str(row["topic"]).split())
+                        summary_clean = " ".join(str(row["summary"]).split())
+                        if not topic_clean or not summary_clean:
+                            raise ValueError("标题或摘要不能为空")
+                        sec = str(row.get("section") or "").strip()
+                        if ch.sections and sec not in ch.sections:
+                            sec = by_id[cid]["section"]
+                        validated.append(
+                            {
+                                "id": cid,
+                                "section": sec,
+                                "topic": topic_clean[:90],
+                                "summary": summary_clean[:600],
+                            }
                         )
+                    picked_rows = validated
+                    if cache_path:
+                        save_json(cache_path, {"items": picked_rows})
+                    break
+                except (TypeError, KeyError, ValueError) as exc:
+                    if attempt:
+                        raise ValueError(f"{ch.label_zh}自动编审结果格式无效：{exc}") from exc
+                    messages.extend(
+                        [
+                            {"role": "assistant", "content": raw},
+                            {
+                                "role": "user",
+                                "content": f"请修正 JSON，严格使用给定候选 id 且不重复。错误：{exc}",
+                            },
+                        ]
+                    )
 
     if picked_rows is None:
         picked_rows = _fallback_curate(ch, candidates, desired)
@@ -855,7 +850,10 @@ def run_channel_edition(
     target_count: int = 12,
 ) -> Path:
     """Collect, curate, screenshot, and optionally draft scripts for a channel edition."""
-    ch = get_channel(channel_id)
+    from sources_config import effective_channel_profile, effective_target_count
+
+    ch = effective_channel_profile(channel_id)
+    target_count = effective_target_count(channel_id, target_count)
     if ch.source_kind == "hex2077":
         from types import SimpleNamespace
         from hexnews import run_edition

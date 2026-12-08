@@ -15,7 +15,6 @@ from editorial import Brief, Source, save_json
 from events import group_events, review_queue
 from feeds import DEFAULT_FEEDS, NEWS_FEEDS, NEWS_CHANNELS, feed_entries
 from xnews import (
-    ACCOUNTS,
     PROVIDERS,
     DAILY_RSS,
     linked_posts,
@@ -24,6 +23,7 @@ from xnews import (
     recent_pages,
     vendor_pages,
     select_provider,
+    watched_accounts,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -343,7 +343,7 @@ def intake(args, *, monitor=False):
     day = args.date or now.astimezone(SHANGHAI).date()
     urls = args.x_index or [f"https://daily.juya.uk/issues/{day}/", DAILY_RSS]
     accounts = tuple(
-        sorted({a.lstrip("@").lower() for a in (args.x_account or ACCOUNTS)})
+        sorted({a.lstrip("@").lower() for a in (args.x_account or watched_accounts())})
     )
     provider = select_provider(args.x_provider or os.getenv("X_PROVIDER", "auto"))
     with httpx.Client(

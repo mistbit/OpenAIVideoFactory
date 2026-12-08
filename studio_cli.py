@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,14 +16,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError
-from open_vivid_dub.atoms.render import SubtitleCue, write_srt_file
-from open_vivid_dub.media_tools import resolve_ffmpeg
 
 from artwork import PALETTES, caption_frame, card
 from editorial import Brief, Script, draft, save_json
+from media_utils import SubtitleCue, resolve_ffmpeg, write_srt_file
 from narration import perform, read_pcm
 from broadcast import export_broadcast, video_encoder_args
-from channels import CHANNELS, get_channel
+from channels import get_channel
 from video_targets import TARGETS, daily_targets
 
 ROOT = Path(__file__).resolve().parent
@@ -92,25 +92,28 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     local = sub.add_parser("ui", help="启动本地新闻编辑室")
     local.add_argument("--port", type=int, default=8740)
-    local.add_argument("--channel", choices=list(CHANNELS), default="ai", help="默认打开的频道目录")
+    local.add_argument("--channel", default="ai", help="默认打开的频道目录")
     local.add_argument("--output-dir", type=Path, default=None)
+    setup_cmd = sub.add_parser("setup", help="初始化 .env、隔离版 Playwright CLI 与基础依赖检测")
+    setup_cmd.add_argument("--with-models", action="store_true", help="一并下载必需的本地中文 TTS 模型权重")
+    setup_cmd.add_argument("--skip-playwright", action="store_true", help="跳过安装项目隔离版 Playwright CLI")
     clean = sub.add_parser("cleanup", help="清理旧成片版本、无引用配音缓存并轮转大日志")
     clean.add_argument("--keep-renders", type=int, default=2, help="每期保留的最新渲染版本数")
     clean.add_argument("--no-prune-audio", action="store_true", help="跳过无引用音频缓存清理")
     clean.add_argument("--max-log-mb", type=float, default=10.0, help="日志超过多少 MB 时自动轮转")
-    clean.add_argument("--channel", choices=list(CHANNELS), default="ai", help="清理指定频道输出目录")
+    clean.add_argument("--channel", default="ai", help="清理指定频道输出目录")
     clean.add_argument("--output-dir", type=Path, default=None)
     titler = sub.add_parser("titles", help="为指定期号（默认最新一期）生成 5 个高点击率发布标题与标签")
     titler.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
     titler.add_argument("--lang", choices=["zh", "en"], default="zh", help="发布文案语言：zh（中文）或 en（英文 YouTube）")
     titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、YouTube tech deep-dive")
-    titler.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    titler.add_argument("--channel", default="ai", help="指定频道（默认 ai）")
     titler.add_argument("--output-dir", type=Path, default=None)
 
     bili_cmd = sub.add_parser("bilibili", help="管理 B 站投稿工具 biliup 与登录态")
     bili_sub = bili_cmd.add_subparsers(dest="bilibili_action", required=True)
     bili_status_cmd = bili_sub.add_parser("status", help="查看 biliup 工具、登录状态与频道默认投稿配置")
-    bili_status_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    bili_status_cmd.add_argument("--channel", default="ai", help="指定频道（默认 ai）")
     bili_status_cmd.add_argument("--output-dir", type=Path, default=None)
     bili_status_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
     bili_install_cmd = bili_sub.add_parser("install", help="自动下载并安装 biliup 到项目 .tools/bin/")
@@ -125,7 +128,7 @@ def main():
     pub_cmd = sub.add_parser("publish", help="将已制作完成的成片自动投稿到目标平台（目前支持 B 站）")
     pub_cmd.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
     pub_cmd.add_argument("--target", choices=["bilibili"], default="bilibili", help="目标平台（默认 bilibili）")
-    pub_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    pub_cmd.add_argument("--channel", default="ai", help="指定频道（默认 ai）")
     pub_cmd.add_argument("--output-dir", type=Path, default=None)
     pub_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
     pub_cmd.add_argument("--title", default=None, help="覆盖投稿标题（默认使用审定选中的发布标题）")
@@ -147,8 +150,8 @@ def main():
     pub_cmd.add_argument("--extra-fields", default=None, help="透传给 biliup 的扩展 JSON 参数")
     pub_cmd.add_argument("--force", action="store_true", help="即使当前成片已有投稿记录也强制再次投稿")
     pub_cmd.add_argument("--dry-run", action="store_true", help="仅校验参数并打印最终执行的 biliup 命令，不实际上传")
-    edition_cmd = sub.add_parser("edition", help="按频道制作日报（支持 ai / hardtech 等多频道）")
-    edition_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="选择资讯频道（默认 ai）")
+    edition_cmd = sub.add_parser("edition", help="按频道制作日报（支持内置与自定义频道）")
+    edition_cmd.add_argument("--channel", default="ai", help="选择资讯频道（默认 ai）")
     edition_cmd.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
     edition_cmd.add_argument("--html", type=Path, help="回放已保存的原始日报网页（仅适用于 ai 频道）")
     ed_dest = edition_cmd.add_mutually_exclusive_group()
@@ -166,7 +169,7 @@ def main():
     stage = hexi.add_mutually_exclusive_group()
     stage.add_argument("--topics-only", action="store_true", help="只导出完整选题单和全部来源链接")
     stage.add_argument("--prepare", action="store_true", help="准备编辑所需的稿件和证据截图")
-    hexi.add_argument("--output-dir", type=Path, default=OUTPUT/"hex2077")
+    hexi.add_argument("--output-dir", type=Path, default=None)
     inbox = sub.add_parser("intake", aliases=["monitor"], help="采集并归并新闻；monitor 会主动查询 X")
     inbox.add_argument("--date", type=date.fromisoformat, help="北京时间日期，默认今天")
     inbox.add_argument("--feed", action="append", help="RSS 地址，可重复，默认使用项目订阅")
@@ -191,7 +194,7 @@ def main():
     grab = sub.add_parser("capture", help="实截原文标题和佐证段落，输出带图素材")
     grab.add_argument("brief",type=Path)
     grab.add_argument("-o","--output",type=Path,required=True)
-    for name, help_text in [("build","Magpie 写稿并生成影片"), ("draft","只用 Magpie 写稿"),
+    for name, help_text in [("build","大模型写稿并生成影片"), ("draft","只用大模型写稿"),
                             ("render","用已审过的稿件生成影片"), ("demo","用随附的真实稿件离线生成样片")]:
         cmd = sub.add_parser(name, help=help_text)
         if name != "demo":
@@ -208,8 +211,25 @@ def main():
     def resolve_channel_dir(channel_id, out_dir):
         if out_dir is not None:
             return out_dir
-        return OUTPUT / get_channel(channel_id).storage_subdir
+        subdir = get_channel(channel_id).storage_subdir
+        env_out = os.getenv("STUDIO_OUTPUT_DIR", "").strip()
+        if env_out:
+            cand = Path(env_out).expanduser()
+            base = cand if cand.is_absolute() else (ROOT / cand)
+            if base.name == subdir:
+                return base
+            return base / subdir
+        return OUTPUT / subdir
 
+    if args.command == "setup":
+        from studio_setup import run_setup
+
+        raise SystemExit(
+            run_setup(
+                with_models=args.with_models,
+                skip_playwright=args.skip_playwright,
+            )
+        )
     if args.command == "ui":
         from local_editor import serve
         return serve(resolve_channel_dir(args.channel, args.output_dir), args.port)
@@ -427,10 +447,13 @@ def main():
             print("\n标签: " + " ".join(f"#{t}" for t in pack["tags"]))
         return
     if args.command == "edition":
+        from sources_config import effective_channel_profile
+
         out_dir = resolve_channel_dir(args.channel, args.output_dir)
         selected = daily_targets({"targets": args.target})
         languages = tuple(dict.fromkeys(TARGETS[key].lang for key in selected))
-        if args.channel == "ai":
+        eff_ch = effective_channel_profile(args.channel)
+        if eff_ch.source_kind == "hex2077":
             from hexnews import run_edition
 
             args.output_dir = out_dir
@@ -468,10 +491,27 @@ def main():
             raise SystemExit("未完成：" + "、".join(TARGETS[key].label for key in result["failures"]))
         return
     if args.command == "hex":
-        from hexnews import run_edition
+        from sources_config import effective_channel_profile
+
+        out_dir = resolve_channel_dir("ai", args.output_dir)
         selected = daily_targets({"targets": args.target, "lang": args.lang})
         languages = tuple(dict.fromkeys(TARGETS[key].lang for key in selected))
-        folder = run_edition(args, languages=languages if args.prepare else ())
+        eff_ch = effective_channel_profile("ai")
+        if eff_ch.source_kind == "multi_source" and not args.html:
+            from curated_news import run_channel_edition
+
+            folder = run_channel_edition(
+                "ai",
+                day=args.date,
+                output_dir=out_dir,
+                topics_only=args.topics_only,
+                languages=languages if args.prepare else (),
+            )
+        else:
+            from hexnews import run_edition
+
+            args.output_dir = out_dir
+            folder = run_edition(args, languages=languages if args.prepare else ())
         if args.topics_only or args.prepare:
             return
         from local_editor import render_dir
@@ -479,7 +519,7 @@ def main():
         from program_audio import load_program
 
         try:
-            result = render_deliveries(folder, selected, load_program(args.output_dir, channel="ai"))
+            result = render_deliveries(folder, selected, load_program(out_dir, channel="ai"))
         except DeliveryError as exc:
             result = exc.result
         for key, film in result["deliveries"].items():
@@ -512,7 +552,7 @@ def main():
     brief_file = example/"edition.json" if args.command == "demo" else args.brief.resolve()
     brief = Brief.model_validate_json(brief_file.read_bytes())
     if args.command in {"build","draft"}:
-        print("正在调用 Magpie 写稿…", flush=True)
+        print("正在调用大模型写稿…", flush=True)
         document = draft(brief)
     else:
         script_file = example/"script.json" if args.command == "demo" else args.script
@@ -600,11 +640,13 @@ def main():
 
 
 if __name__ == "__main__":
+    from llm_client import LLMError
+
     try:
         main()
-    except APIStatusError as exc:
-        sys.exit(f"Magpie 写稿失败（HTTP {exc.status_code}），请检查 .env 中的凭据、模型及额度")
+    except (APIStatusError, LLMError) as exc:
+        sys.exit(f"大模型写稿失败（{exc}），请检查 .env 中的协议、凭据、模型及额度")
     except APIConnectionError:
-        sys.exit("无法连接 Magpie，请检查网关地址或网络")
+        sys.exit("无法连接大模型网关，请检查网关地址或网络")
     except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

@@ -66,53 +66,60 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+read_dotenv_var() {
+  local key="$1"
+  [[ -f "$ROOT/.env" ]] || return 0
+  local val
+  val="$(grep -E "^(export[[:space:]]+)?${key}=" "$ROOT/.env" 2>/dev/null | tail -n 1 | sed -E 's/^(export[[:space:]]+)?[^=]+=//' || true)"
+  if [[ "$val" =~ ^\'(.*)\'$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  elif [[ "$val" =~ ^\"(.*)\"$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "$val"
+}
+
+ENV_CACHE="${STUDIO_CACHE_DIR:-$(read_dotenv_var STUDIO_CACHE_DIR)}"
+if [[ -n "$ENV_CACHE" ]]; then
+  [[ "$ENV_CACHE" == /* ]] || ENV_CACHE="$ROOT/$ENV_CACHE"
+  CACHE_DIR="$ENV_CACHE"
+else
+  CACHE_DIR="$ROOT/.cache"
+fi
+
 case "$CHANNEL" in
   ai)
     LABEL="com.newsvideostudio.daily"
-    LOG_FILE="$ROOT/.cache/logs/schedule.log"
-    ;;
-  hardtech|dev|auto)
-    LABEL="com.newsvideostudio.daily.${CHANNEL}"
-    LOG_FILE="$ROOT/.cache/logs/schedule-${CHANNEL}.log"
+    LOG_FILE="$CACHE_DIR/logs/schedule.log"
     ;;
   *)
-    echo "Invalid --channel: $CHANNEL (use ai, hardtech, dev, or auto)" >&2
-    exit 2
+    if [[ ! "$CHANNEL" =~ ^[a-z][a-z0-9_-]{1,23}$ ]]; then
+      echo "Invalid --channel: $CHANNEL (use lowercase id such as ai, hardtech, dev, auto, or custom slug)" >&2
+      exit 2
+    fi
+    LABEL="com.newsvideostudio.daily.${CHANNEL}"
+    LOG_FILE="$CACHE_DIR/logs/schedule-${CHANNEL}.log"
     ;;
 esac
 PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 
 case "$CMD" in
   install)
-    mkdir -p "$(dirname "$PLIST")" "$ROOT/.cache/logs"
-    if [[ "$CHANNEL" == "ai" ]]; then
-      if [[ "$MODE" == "prepare" ]]; then
-        ARGS_XML="    <string>$ROOT/studio</string>
-    <string>hex</string>
-    <string>--prepare</string>"
-      elif [[ "$MODE" == "daily" ]]; then
-        ARGS_XML="    <string>$ROOT/studio</string>
-    <string>hex</string>"
-      else
-        echo "Invalid --mode: $MODE (use prepare or daily)" >&2
-        exit 2
-      fi
-    else
-      if [[ "$MODE" == "prepare" ]]; then
-        ARGS_XML="    <string>$ROOT/studio</string>
+    mkdir -p "$(dirname "$PLIST")" "$CACHE_DIR/logs"
+    if [[ "$MODE" == "prepare" ]]; then
+      ARGS_XML="    <string>$ROOT/studio</string>
     <string>edition</string>
     <string>--channel</string>
     <string>${CHANNEL}</string>
     <string>--prepare</string>"
-      elif [[ "$MODE" == "daily" ]]; then
-        ARGS_XML="    <string>$ROOT/studio</string>
+    elif [[ "$MODE" == "daily" ]]; then
+      ARGS_XML="    <string>$ROOT/studio</string>
     <string>edition</string>
     <string>--channel</string>
     <string>${CHANNEL}</string>"
-      else
-        echo "Invalid --mode: $MODE (use prepare or daily)" >&2
-        exit 2
-      fi
+    else
+      echo "Invalid --mode: $MODE (use prepare or daily)" >&2
+      exit 2
     fi
     cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -166,19 +173,11 @@ EOF
     fi
     ;;
   run-now)
-    mkdir -p "$ROOT/.cache/logs"
-    if [[ "$CHANNEL" == "ai" ]]; then
-      if [[ "$MODE" == "prepare" ]]; then
-        "$ROOT/studio" hex --prepare
-      else
-        "$ROOT/studio" hex
-      fi
+    mkdir -p "$CACHE_DIR/logs"
+    if [[ "$MODE" == "prepare" ]]; then
+      "$ROOT/studio" edition --channel "$CHANNEL" --prepare
     else
-      if [[ "$MODE" == "prepare" ]]; then
-        "$ROOT/studio" edition --channel "$CHANNEL" --prepare
-      else
-        "$ROOT/studio" edition --channel "$CHANNEL"
-      fi
+      "$ROOT/studio" edition --channel "$CHANNEL"
     fi
     ;;
   *)

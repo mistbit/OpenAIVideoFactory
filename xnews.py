@@ -24,6 +24,18 @@ ACCOUNTS = (
     "ScaleAILabs",
     "build",
 )
+
+
+def watched_accounts() -> tuple[str, ...]:
+    raw = os.getenv("STUDIO_X_ACCOUNTS", "").strip()
+    if not raw:
+        return ACCOUNTS
+    cleaned = [
+        item.strip().lstrip("@")
+        for item in re.split(r"[,，\s]+", raw)
+        if item.strip().lstrip("@")
+    ]
+    return tuple(dict.fromkeys(cleaned)) or ACCOUNTS
 RECENT = "https://api.x.com/2/tweets/search/recent"
 THIRD_PARTY_SEARCH = "https://api.twitterapi.io/twitter/tweet/advanced_search"
 PROVIDERS = {

@@ -8,10 +8,9 @@ from pathlib import Path
 
 import numpy as np
 from huggingface_hub import snapshot_download, try_to_load_from_cache
-from open_vivid_dub.providers.dubbers import (DEFAULT_QWEN3_TTS_MODEL, Qwen3MLXDubber,
-                                             trim_and_normalize_waveform, write_pcm16_wav)
-from open_vivid_dub.schemas import SpeakerRef, TranslatedDoc, TranslatedSegment
+
 from editorial import Beat
+from media_utils import trim_and_normalize_waveform, write_pcm16_wav
 
 CUSTOM_VOICE = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
 CUSTOM_REVISION = "41d3337e8b7f2843a75841595fc14e4b9a7a4b96"
@@ -73,6 +72,13 @@ def read_pcm(path):
 
 def voice_lines(lines: list[str], voice: Path, cache: Path) -> list[Path]:
     import mlx.core as mx
+    try:
+        from open_vivid_dub.providers.dubbers import DEFAULT_QWEN3_TTS_MODEL, Qwen3MLXDubber
+        from open_vivid_dub.schemas import SpeakerRef, TranslatedDoc, TranslatedSegment
+    except ImportError as exc:
+        raise RuntimeError(
+            "该旧版 --voice 专题流程需要 OpenVividDub 依赖；日常中文克隆配音请直接使用标准流程。"
+        ) from exc
 
     model = os.environ.get("STUDIO_TTS_MODEL", DEFAULT_QWEN3_TTS_MODEL)
     voice_hash = hashlib.sha256(voice.read_bytes()).hexdigest()

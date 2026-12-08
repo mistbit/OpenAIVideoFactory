@@ -31,11 +31,17 @@ from pydantic import BaseModel, Field, field_validator
 
 from channels import get_channel
 from editorial import Brief, save_json
+from media_utils import resolve_cache_dir
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_BINARY = ROOT / ".tools" / "bin" / "biliup"
 DEFAULT_COOKIES = ROOT / ".cache" / "bilibili" / "cookies.json"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_INSTALL_LOCK = threading.Lock()
+
+
+def is_biliup_installing() -> bool:
+    return _INSTALL_LOCK.locked()
 
 # Bilibili requires at least 4 hours lead time and at most 15 days for scheduled publish.
 MIN_SCHEDULE_LEAD_SECONDS = 4 * 3600 + 60
@@ -257,7 +263,7 @@ def resolve_cookies_path(override: Path | str | None = None) -> Path:
     env_cookies = os.getenv("BILIUP_COOKIES", "").strip()
     if env_cookies:
         return Path(env_cookies).expanduser().resolve()
-    return DEFAULT_COOKIES.resolve()
+    return (resolve_cache_dir(ROOT) / "bilibili" / "cookies.json").resolve()
 
 
 def default_bilibili_config(channel: str = "ai") -> BilibiliPublishConfig:
@@ -322,6 +328,7 @@ def inspect_cookies(cookies_path: Path | None = None) -> dict[str, Any]:
         "exists": False,
         "valid_json": False,
         "has_session": False,
+        "expired": False,
         "mid_masked": "",
         "expires_at": None,
     }
@@ -363,11 +370,15 @@ def inspect_cookies(cookies_path: Path | None = None) -> dict[str, Any]:
         or cookie_map.get("DedeUserID", {}).get("expires")
     )
     expires_at = None
+    expired = False
     if isinstance(expires_ts, (int, float)) and expires_ts > 0:
         try:
             expires_at = datetime.fromtimestamp(float(expires_ts), tz=SHANGHAI_TZ).isoformat(
                 timespec="seconds"
             )
+            expired = float(expires_ts) <= time.time()
+            if expired:
+                has_session = False
         except (OverflowError, OSError, ValueError):
             expires_at = None
 
@@ -375,6 +386,7 @@ def inspect_cookies(cookies_path: Path | None = None) -> dict[str, Any]:
         "exists": True,
         "valid_json": True,
         "has_session": has_session,
+        "expired": expired,
         "mid_masked": _mask_mid(mid_raw),
         "expires_at": expires_at,
     }
@@ -396,6 +408,7 @@ def bilibili_status(
         "ready": ready,
         "binary": {
             "installed": bool(binary),
+            "runnable": bool(binary and version),
             "path": str(binary) if binary else "",
             "version": version,
         },
@@ -422,7 +435,7 @@ def _platform_asset_candidates() -> tuple[str, ...]:
     if sys_name == "darwin":
         if arch in ("arm64", "aarch64"):
             return ("aarch64-macos",)
-        return ("x86_64-macos", "aarch64-macos")
+        return ("x86_64-macos",)
     if sys_name == "linux":
         if arch in ("arm64", "aarch64"):
             return ("aarch64-linux",)
@@ -500,70 +513,82 @@ def _safe_extract_archive(archive: Path, dest_dir: Path) -> None:
 
 
 def install_biliup(dest: Path | None = None, *, version: str | None = None) -> Path:
-    target_path = Path(dest or DEFAULT_BINARY).expanduser().resolve()
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_root = ROOT / ".cache" / "tmp"
-    tmp_root.mkdir(parents=True, exist_ok=True)
-    arch_candidates = _platform_asset_candidates()
-    repos = ("biliup/biliup", "biliup/biliup-rs")
+    if not _INSTALL_LOCK.acquire(blocking=False):
+        raise BilibiliPublishError("biliup 正在安装中，请稍候完成后再试")
+    try:
+        target_path = Path(dest or DEFAULT_BINARY).expanduser().resolve()
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_root = ROOT / ".cache" / "tmp"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        arch_candidates = _platform_asset_candidates()
+        repos = ("biliup/biliup", "biliup/biliup-rs")
 
-    chosen: tuple[str, str, str] | None = None
-    with httpx.Client(follow_redirects=True, timeout=30.0) as client:
-        for repo in repos:
-            info = None
-            try:
-                info = _release_assets_via_api(client, repo, version)
-            except httpx.HTTPError:
+        chosen: tuple[str, str, str] | None = None
+        with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+            for repo in repos:
                 info = None
-            if info is None:
                 try:
-                    info = _release_assets_via_web(client, repo, version)
+                    info = _release_assets_via_api(client, repo, version)
                 except httpx.HTTPError:
                     info = None
-            if not info:
-                continue
-            tag, assets = info
-            picked = _pick_asset_url(assets, arch_candidates)
-            if picked:
-                chosen = (tag, picked[0], picked[1])
-                break
-        if not chosen:
-            raise BilibiliPublishError(
-                "未能在 GitHub Releases 找到匹配当前平台的 biliup 二进制包，请检查网络或代理设置。"
-            )
-        _, asset_name, asset_url = chosen
-        with tempfile.TemporaryDirectory(dir=tmp_root) as td:
-            td_path = Path(td)
-            archive_path = td_path / asset_name
-            with client.stream("GET", asset_url, timeout=120.0) as resp:
-                resp.raise_for_status()
-                with archive_path.open("wb") as fh:
-                    for chunk in resp.iter_bytes():
-                        fh.write(chunk)
-            extract_dir = td_path / "extract"
-            extract_dir.mkdir()
-            _safe_extract_archive(archive_path, extract_dir)
-            binaries = [
-                p
-                for p in extract_dir.rglob("*")
-                if p.is_file() and p.name in ("biliup", "biliup.exe")
-            ]
-            if not binaries:
-                raise BilibiliPublishError("解压 biliup 安装包后未找到可执行文件")
-            staged = target_path.with_name(f".{target_path.name}.tmp")
-            shutil.copy2(binaries[0], staged)
-            staged.chmod(0o755)
-            staged.replace(target_path)
-
-    if platform.system().lower() == "darwin":
-        subprocess.run(
-            ["xattr", "-d", "com.apple.quarantine", str(target_path)],
-            check=False,
-            capture_output=True,
-        )
-    if not biliup_version(target_path):
-        raise BilibiliPublishError("biliup 安装完成但无法正常执行，请检查二进制权限或架构。")
-    return target_path
+                if info is None:
+                    try:
+                        info = _release_assets_via_web(client, repo, version)
+                    except httpx.HTTPError:
+                        info = None
+                if not info:
+                    continue
+                tag, assets = info
+                picked = _pick_asset_url(assets, arch_candidates)
+                if picked:
+                    chosen = (tag, picked[0], picked[1])
+                    break
+            if not chosen:
+                raise BilibiliPublishError(
+                    "未能在 GitHub Releases 找到匹配当前平台的 biliup 二进制包，请检查网络或代理设置。"
+                )
+            _, asset_name, asset_url = chosen
+            with tempfile.TemporaryDirectory(dir=tmp_root) as td:
+                td_path = Path(td)
+                archive_path = td_path / asset_name
+                with client.stream("GET", asset_url, timeout=120.0) as resp:
+                    resp.raise_for_status()
+                    with archive_path.open("wb") as fh:
+                        for chunk in resp.iter_bytes():
+                            fh.write(chunk)
+                extract_dir = td_path / "extract"
+                extract_dir.mkdir()
+                _safe_extract_archive(archive_path, extract_dir)
+                binaries = [
+                    p
+                    for p in extract_dir.rglob("*")
+                    if p.is_file() and p.name in ("biliup", "biliup.exe")
+                ]
+                if not binaries:
+                    raise BilibiliPublishError("解压 biliup 安装包后未找到可执行文件")
+                staged = target_path.with_name(
+                    f".{target_path.name}.{uuid.uuid4().hex[:8]}.tmp"
+                )
+                try:
+                    shutil.copy2(binaries[0], staged)
+                    staged.chmod(0o755)
+                    if platform.system().lower() == "darwin":
+                        subprocess.run(
+                            ["xattr", "-d", "com.apple.quarantine", str(staged)],
+                            check=False,
+                            capture_output=True,
+                        )
+                    if not biliup_version(staged):
+                        raise BilibiliPublishError(
+                            "biliup 安装包校验失败，无法在当前系统执行，请检查架构或权限。"
+                        )
+                    staged.replace(target_path)
+                except Exception:
+                    staged.unlink(missing_ok=True)
+                    raise
+        return target_path
+    finally:
+        _INSTALL_LOCK.release()
 
 
 def _secure_cookies_file(path: Path) -> None:
@@ -712,6 +737,7 @@ class BilibiliQRLoginManager:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._start_lock = threading.Lock()
         self._session_id = ""
         self._state = "idle"
         self._qr_data_url = ""
@@ -786,17 +812,21 @@ class BilibiliQRLoginManager:
         return 1
 
     def cancel(self) -> dict[str, str]:
+        fd_to_close: int | None = None
+        dir_to_clean: Path | None = None
         with self._lock:
             proc = self._proc
             stop_event = self._stop_event
-            master_fd = self._master_fd
-            session_dir = self._session_dir
+            if self._master_fd is not None:
+                fd_to_close = self._master_fd
+                self._master_fd = None
+            if self._session_dir is not None:
+                dir_to_clean = self._session_dir
+                self._session_dir = None
             had_live = self._state == "waiting" or (proc is not None and proc.poll() is None)
             if stop_event is not None:
                 stop_event.set()
             self._proc = None
-            self._master_fd = None
-            self._session_dir = None
             self._stop_event = None
             if had_live:
                 self._state = "cancelled"
@@ -805,13 +835,13 @@ class BilibiliQRLoginManager:
             snap = self._snapshot()
 
         self._terminate_proc(proc)
-        if master_fd is not None:
+        if fd_to_close is not None:
             try:
-                os.close(master_fd)
+                os.close(fd_to_close)
             except OSError:
                 pass
-        if session_dir is not None:
-            shutil.rmtree(session_dir, ignore_errors=True)
+        if dir_to_clean is not None:
+            shutil.rmtree(dir_to_clean, ignore_errors=True)
         return snap
 
     def _watch(
@@ -872,19 +902,24 @@ class BilibiliQRLoginManager:
                             self._state = "error"
                             self._message = out_text or "扫码登录未完成，请重试"
         finally:
+            fd_to_close: int | None = None
+            dir_to_clean: Path | None = None
             with self._lock:
-                if self._session_id == session_id:
-                    if self._master_fd == master_fd:
-                        self._master_fd = None
-                    if self._session_dir == session_dir:
-                        self._session_dir = None
-                    if self._proc is proc:
-                        self._proc = None
-            try:
-                os.close(master_fd)
-            except OSError:
-                pass
-            shutil.rmtree(session_dir, ignore_errors=True)
+                if self._master_fd == master_fd:
+                    self._master_fd = None
+                    fd_to_close = master_fd
+                if self._session_dir == session_dir:
+                    self._session_dir = None
+                    dir_to_clean = session_dir
+                if self._session_id == session_id and self._proc is proc:
+                    self._proc = None
+            if fd_to_close is not None:
+                try:
+                    os.close(fd_to_close)
+                except OSError:
+                    pass
+            if dir_to_clean is not None:
+                shutil.rmtree(dir_to_clean, ignore_errors=True)
 
     def start(
         self,
@@ -892,107 +927,119 @@ class BilibiliQRLoginManager:
         binary: Path | None = None,
         timeout_seconds: float = 180.0,
     ) -> dict[str, str]:
-        bin_path = binary or resolve_biliup_bin()
-        if not bin_path:
-            raise BilibiliPublishError("未安装 biliup，请先点击一键安装 biliup")
-        cpath = resolve_cookies_path(cookies_path)
-        cpath.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            cpath.parent.chmod(0o700)
-        except OSError:
-            pass
-
-        self.cancel()
-
-        session_id = uuid.uuid4().hex[:12]
-        session_dir = ROOT / ".cache" / "bilibili" / f"qr-{session_id}"
-        session_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            session_dir.chmod(0o700)
-        except OSError:
-            pass
-
-        master_fd, slave_fd = pty.openpty()
-        proc: subprocess.Popen[bytes] | None = None
-        try:
-            proc = subprocess.Popen(
-                [str(bin_path), "-u", str(cpath), "login"],
-                cwd=str(session_dir),
-                stdin=slave_fd,
-                stdout=slave_fd,
-                stderr=slave_fd,
-                close_fds=True,
-                start_new_session=True,
-            )
-        except Exception:
-            os.close(slave_fd)
-            os.close(master_fd)
-            shutil.rmtree(session_dir, ignore_errors=True)
-            raise
-        os.close(slave_fd)
-
-        try:
-            menu_chunks = bytearray()
-            menu_deadline = time.monotonic() + 4.0
-            while time.monotonic() < menu_deadline and proc.poll() is None:
-                chunk = self._drain_pty(master_fd, max_wait=0.35)
-                if chunk:
-                    menu_chunks.extend(chunk)
-                    text = menu_chunks.decode("utf-8", "replace")
-                    if "扫码登录" in text or "?" in text:
-                        break
-            menu_text = menu_chunks.decode("utf-8", "replace")
-            if proc.poll() is not None:
-                raise BilibiliPublishError("biliup 登录进程提前退出，请稍后重试")
-
-            steps = self._qr_menu_steps(menu_text)
-            os.write(master_fd, (b"\x1b[B" * steps) + b"\r")
-
-            qr_file = session_dir / "qrcode.png"
-            qr_bytes = b""
-            qr_deadline = time.monotonic() + 8.0
-            while time.monotonic() < qr_deadline and proc.poll() is None:
-                self._drain_pty(master_fd, max_wait=0.1)
-                if qr_file.is_file() and qr_file.stat().st_size > 100:
-                    candidate = qr_file.read_bytes()
-                    if candidate.startswith(b"\x89PNG\r\n\x1a\n"):
-                        qr_bytes = candidate
-                        break
-                time.sleep(0.1)
-
-            if not qr_bytes:
-                raise BilibiliPublishError("未能生成 B 站登录二维码，请检查网络后重试")
-        except Exception as exc:
-            self._terminate_proc(proc)
+        with self._start_lock:
+            bin_path = binary or resolve_biliup_bin()
+            if not bin_path:
+                raise BilibiliPublishError("未安装 biliup，请先点击一键安装 biliup")
+            cpath = resolve_cookies_path(cookies_path)
+            cpath.parent.mkdir(parents=True, exist_ok=True)
             try:
-                os.close(master_fd)
+                cpath.parent.chmod(0o700)
             except OSError:
                 pass
-            shutil.rmtree(session_dir, ignore_errors=True)
-            if isinstance(exc, BilibiliPublishError):
+
+            self.cancel()
+
+            session_id = uuid.uuid4().hex[:12]
+            session_dir = ROOT / ".cache" / "bilibili" / f"qr-{session_id}"
+            session_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                session_dir.chmod(0o700)
+            except OSError:
+                pass
+
+            master_fd, slave_fd = pty.openpty()
+            proc: subprocess.Popen[bytes] | None = None
+            try:
+                proc = subprocess.Popen(
+                    [str(bin_path), "-u", str(cpath), "login"],
+                    cwd=str(session_dir),
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    close_fds=True,
+                    start_new_session=True,
+                )
+            except Exception:
+                os.close(slave_fd)
+                os.close(master_fd)
+                shutil.rmtree(session_dir, ignore_errors=True)
                 raise
-            raise BilibiliPublishError(f"启动扫码登录失败：{exc}") from exc
+            os.close(slave_fd)
 
-        qr_data_url = "data:image/png;base64," + base64.b64encode(qr_bytes).decode("ascii")
-        stop_event = threading.Event()
-        with self._lock:
-            self._session_id = session_id
-            self._state = "waiting"
-            self._qr_data_url = qr_data_url
-            self._message = "请使用手机 B 站 App 扫描二维码并确认"
-            self._started_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
-            self._proc = proc
-            self._master_fd = master_fd
-            self._session_dir = session_dir
-            self._stop_event = stop_event
-            snap = self._snapshot()
+            try:
+                menu_chunks = bytearray()
+                menu_deadline = time.monotonic() + 4.0
+                saw_prompt_at: float | None = None
+                while time.monotonic() < menu_deadline and proc.poll() is None:
+                    chunk = self._drain_pty(master_fd, max_wait=0.35)
+                    if chunk:
+                        menu_chunks.extend(chunk)
+                        text = menu_chunks.decode("utf-8", "replace")
+                        if "扫码登录" in text:
+                            break
+                        if "?" in text and saw_prompt_at is None:
+                            saw_prompt_at = time.monotonic()
+                    if saw_prompt_at is not None and time.monotonic() - saw_prompt_at >= 0.4:
+                        break
+                menu_text = menu_chunks.decode("utf-8", "replace")
+                if proc.poll() is not None:
+                    raise BilibiliPublishError("biliup 登录进程提前退出，请稍后重试")
 
-        threading.Thread(
-            target=self._watch,
-            args=(session_id, proc, master_fd, session_dir, cpath, timeout_seconds, stop_event),
-            daemon=True,
-        ).start()
-        return snap
+                steps = self._qr_menu_steps(menu_text)
+                os.write(master_fd, (b"\x1b[B" * steps) + b"\r")
+
+                qr_file = session_dir / "qrcode.png"
+                qr_bytes = b""
+                prev_size = -1
+                qr_deadline = time.monotonic() + 8.0
+                while time.monotonic() < qr_deadline and proc.poll() is None:
+                    self._drain_pty(master_fd, max_wait=0.1)
+                    if qr_file.is_file():
+                        candidate = qr_file.read_bytes()
+                        if candidate.startswith(b"\x89PNG\r\n\x1a\n"):
+                            if b"IEND\xaeB`\x82" in candidate:
+                                qr_bytes = candidate
+                                break
+                            if len(candidate) > 100 and len(candidate) == prev_size:
+                                qr_bytes = candidate
+                                break
+                        prev_size = len(candidate)
+                    time.sleep(0.1)
+
+                if not qr_bytes:
+                    raise BilibiliPublishError("未能生成 B 站登录二维码，请检查网络后重试")
+            except Exception as exc:
+                self._terminate_proc(proc)
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
+                shutil.rmtree(session_dir, ignore_errors=True)
+                if isinstance(exc, BilibiliPublishError):
+                    raise
+                raise BilibiliPublishError(f"启动扫码登录失败：{exc}") from exc
+
+            qr_data_url = "data:image/png;base64," + base64.b64encode(qr_bytes).decode("ascii")
+            stop_event = threading.Event()
+            with self._lock:
+                self._session_id = session_id
+                self._state = "waiting"
+                self._qr_data_url = qr_data_url
+                self._message = "请使用手机 B 站 App 扫描二维码并确认"
+                self._started_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                self._proc = proc
+                self._master_fd = master_fd
+                self._session_dir = session_dir
+                self._stop_event = stop_event
+                snap = self._snapshot()
+
+            threading.Thread(
+                target=self._watch,
+                args=(session_id, proc, master_fd, session_dir, cpath, timeout_seconds, stop_event),
+                daemon=True,
+            ).start()
+            return snap
 
 
 QR_LOGIN_MANAGER = BilibiliQRLoginManager()

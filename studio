@@ -2,64 +2,120 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ovd=${OPENVIVIDDUB_DIR:-"$(dirname "$root")/OpenVividDub"}
-python_bin=${STUDIO_PYTHON:-"$ovd/.venv/bin/python"}
+if [ -n "${STUDIO_PYTHON:-}" ]; then
+    python_bin="$STUDIO_PYTHON"
+elif [ -x "$root/.venv/bin/python" ]; then
+    python_bin="$root/.venv/bin/python"
+else
+    python_bin="$ovd/.venv/bin/python"
+fi
 if [ ! -x "$python_bin" ]; then
-    echo "找不到 OpenVividDub Python 环境。可用 OPENVIVIDDUB_DIR 或 STUDIO_PYTHON 指定。" >&2
+    echo "找不到 Python 运行环境。请在本目录运行 uv sync 创建 .venv，或使用 OPENVIVIDDUB_DIR / STUDIO_PYTHON 指定。" >&2
     exit 1
 fi
 
-# Confine all caches, model weights, temp files, Playwright CLI, and portable FFmpeg inside the project & OpenVividDub directories.
-export PATH="$root/.tools/bin:$root/.tools/playwright-cli/node_modules/.bin:$ovd/.tools/bin:$ovd/.venv/bin:$PATH"
-if [ -x "$ovd/.tools/bin/ffmpeg" ]; then
-    export OVD_FFMPEG_BIN="${OVD_FFMPEG_BIN:-$ovd/.tools/bin/ffmpeg}"
-fi
-if [ -x "$ovd/.tools/bin/ffprobe" ]; then
-    export OVD_FFPROBE_BIN="${OVD_FFPROBE_BIN:-$ovd/.tools/bin/ffprobe}"
-fi
+read_env_val() {
+    [ -f "$root/.env" ] || return 0
+    val=$(grep -E "^(export[[:space:]]+)?$1=" "$root/.env" 2>/dev/null | tail -n 1 | sed -E 's/^(export[[:space:]]+)?[^=]+=//' || true)
+    case "$val" in
+        \'*\')
+            val=${val#\'}
+            val=${val%\'}
+            ;;
+        \"*\")
+            val=${val#\"}
+            val=${val%\"}
+            ;;
+    esac
+    printf '%s' "$val"
+}
 
-export TMPDIR="$root/.cache/tmp"
-export XDG_CACHE_HOME="$root/.cache/xdg"
-export XDG_DATA_HOME="$root/.cache/xdg_data"
-export XDG_CONFIG_HOME="$root/.cache/xdg_config"
-export npm_config_cache="$root/.cache/npm"
-export npm_config_logs_dir="$root/.cache/npm/_logs"
-export npm_config_update_notifier=false
-export PLAYWRIGHT_BROWSERS_PATH="$root/.cache/ms-playwright"
-export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-export PWTEST_DAEMON_SESSION_DIR="$root/.cache/ms-playwright/daemon"
-export PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST="$root/.cache/ms-playwright"
-export PWMCP_PROFILES_DIR_FOR_TEST="$root/.cache/ms-playwright/profiles"
-export STUDIO_PW_HOME="$root/.cache/pw-home"
-
-export HF_HOME="$ovd/.cache/huggingface"
-export HF_HUB_CACHE="$ovd/.cache/huggingface/hub"
-export HUGGINGFACE_HUB_CACHE="$ovd/.cache/huggingface/hub"
-export HF_DATASETS_CACHE="$ovd/.cache/huggingface/datasets"
-export HF_XET_CACHE="$ovd/.cache/huggingface/xet"
-export UV_CACHE_DIR="$ovd/.cache/uv"
-export UV_PYTHON_INSTALL_DIR="$ovd/.cache/uv_python"
-export UV_TOOL_DIR="$ovd/.cache/uv_tools"
-export PIP_CACHE_DIR="$ovd/.cache/pip"
-export TORCH_HOME="$ovd/.cache/torch"
-export MPLCONFIGDIR="$ovd/.cache/matplotlib"
-export NUMBA_CACHE_DIR="$ovd/.cache/numba"
-
-# Pass through optional proxy settings from .env if not already set in the shell.
-if [ -f "$root/.env" ]; then
-    for proxy_key in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
-        eval "cur=\${$proxy_key:-}"
-        if [ -z "$cur" ]; then
-            val=$(grep -E "^${proxy_key}=" "$root/.env" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)
-            if [ -n "$val" ]; then
-                export "$proxy_key=$val"
-            fi
+load_env_override() {
+    key="$1"
+    eval "cur=\${$key:-}"
+    if [ -z "$cur" ]; then
+        val=$(read_env_val "$key")
+        if [ -n "$val" ]; then
+            export "$key=$val"
         fi
-    done
+    fi
+}
+
+# Load path, tool, HF, and proxy overrides from .env if not already set in the shell.
+for env_key in \
+    STUDIO_CACHE_DIR STUDIO_OUTPUT_DIR STUDIO_SOURCES_CONFIG \
+    HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_ENDPOINT \
+    OVD_FFMPEG_BIN OVD_FFPROBE_BIN BILIUP_BIN BILIUP_COOKIES \
+    HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY \
+    http_proxy https_proxy all_proxy no_proxy; do
+    load_env_override "$env_key"
+done
+
+case "${STUDIO_CACHE_DIR:-}" in
+    "") cache_root="$root/.cache" ;;
+    /*) cache_root="$STUDIO_CACHE_DIR" ;;
+    *) cache_root="$root/$STUDIO_CACHE_DIR" ;;
+esac
+
+# Confine caches, model weights, temp files, Playwright CLI, and portable FFmpeg inside configured project directories.
+export PATH="$root/.venv/bin:$root/.tools/bin:$root/.tools/playwright-cli/node_modules/.bin:$ovd/.tools/bin:$ovd/.venv/bin:$PATH"
+if [ -z "${OVD_FFMPEG_BIN:-}" ] && [ -x "$ovd/.tools/bin/ffmpeg" ]; then
+    export OVD_FFMPEG_BIN="$ovd/.tools/bin/ffmpeg"
+fi
+if [ -z "${OVD_FFPROBE_BIN:-}" ] && [ -x "$ovd/.tools/bin/ffprobe" ]; then
+    export OVD_FFPROBE_BIN="$ovd/.tools/bin/ffprobe"
 fi
 
-cert_file="$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
-if [ -f "$cert_file" ]; then
-    export SSL_CERT_FILE="$cert_file"
+export TMPDIR="${TMPDIR:-$cache_root/tmp}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$cache_root/xdg}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$cache_root/xdg_data}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$cache_root/xdg_config}"
+export npm_config_cache="${npm_config_cache:-$cache_root/npm}"
+export npm_config_logs_dir="${npm_config_logs_dir:-$cache_root/npm/_logs}"
+export npm_config_update_notifier=false
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$cache_root/ms-playwright}"
+export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+export PWTEST_DAEMON_SESSION_DIR="${PWTEST_DAEMON_SESSION_DIR:-$cache_root/ms-playwright/daemon}"
+export PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST="${PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST:-$cache_root/ms-playwright}"
+export PWMCP_PROFILES_DIR_FOR_TEST="${PWMCP_PROFILES_DIR_FOR_TEST:-$cache_root/ms-playwright/profiles}"
+export STUDIO_PW_HOME="${STUDIO_PW_HOME:-$cache_root/pw-home}"
+
+if [ -d "$ovd" ]; then
+    aux_cache="$ovd/.cache"
+else
+    aux_cache="$cache_root"
+fi
+
+if [ -z "${HF_HOME:-}" ]; then
+    if [ -d "$ovd" ]; then
+        export HF_HOME="$ovd/.cache/huggingface"
+    else
+        export HF_HOME="$cache_root/huggingface"
+    fi
+fi
+if [ -z "${HF_HUB_CACHE:-}" ] && [ -z "${HUGGINGFACE_HUB_CACHE:-}" ]; then
+    export STUDIO_HF_HUB_CACHE_AUTO=1
+fi
+export HF_HUB_CACHE="${HF_HUB_CACHE:-$HF_HOME/hub}"
+export HUGGINGFACE_HUB_CACHE="${HUGGINGFACE_HUB_CACHE:-$HF_HUB_CACHE}"
+export HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-$HF_HOME/datasets}"
+export HF_XET_CACHE="${HF_XET_CACHE:-$HF_HOME/xet}"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$aux_cache/uv}"
+export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$aux_cache/uv_python}"
+export UV_TOOL_DIR="${UV_TOOL_DIR:-$aux_cache/uv_tools}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$aux_cache/pip}"
+export TORCH_HOME="${TORCH_HOME:-$aux_cache/torch}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-$aux_cache/matplotlib}"
+export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-$aux_cache/numba}"
+
+cert_file=""
+if [ -f "$root/.venv/lib/python3.12/site-packages/certifi/cacert.pem" ]; then
+    cert_file="$root/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
+elif [ -f "$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem" ]; then
+    cert_file="$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
+fi
+if [ -n "$cert_file" ]; then
+    export SSL_CERT_FILE="${SSL_CERT_FILE:-$cert_file}"
 fi
 
 mkdir -p \

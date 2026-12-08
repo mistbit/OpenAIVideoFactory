@@ -5,15 +5,48 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT="${STUDIO_UI_PORT:-8740}"
-OUTPUT_DIR="${STUDIO_OUTPUT_DIR:-$ROOT/output/hex2077}"
+
+read_dotenv_var() {
+  local key="$1"
+  [[ -f "$ROOT/.env" ]] || return 0
+  local val
+  val="$(grep -E "^(export[[:space:]]+)?${key}=" "$ROOT/.env" 2>/dev/null | tail -n 1 | sed -E 's/^(export[[:space:]]+)?[^=]+=//' || true)"
+  if [[ "$val" =~ ^\'(.*)\'$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  elif [[ "$val" =~ ^\"(.*)\"$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "$val"
+}
+
+ENV_PORT="${STUDIO_UI_PORT:-$(read_dotenv_var STUDIO_UI_PORT)}"
+PORT="${ENV_PORT:-8740}"
+ENV_OUT="${STUDIO_OUTPUT_DIR:-$(read_dotenv_var STUDIO_OUTPUT_DIR)}"
+if [[ -n "$ENV_OUT" ]]; then
+  [[ "$ENV_OUT" == /* ]] || ENV_OUT="$ROOT/$ENV_OUT"
+  if [[ "$(basename "$ENV_OUT")" == "hex2077" ]]; then
+    OUTPUT_DIR="$ENV_OUT"
+  else
+    OUTPUT_DIR="$ENV_OUT/hex2077"
+  fi
+else
+  OUTPUT_DIR="$ROOT/output/hex2077"
+fi
+ENV_CACHE="${STUDIO_CACHE_DIR:-$(read_dotenv_var STUDIO_CACHE_DIR)}"
+if [[ -n "$ENV_CACHE" ]]; then
+  [[ "$ENV_CACHE" == /* ]] || ENV_CACHE="$ROOT/$ENV_CACHE"
+  CACHE_DIR="$ENV_CACHE"
+else
+  CACHE_DIR="$ROOT/.cache"
+fi
+
 OPEN_BROWSER=0
 FOLLOW_LOGS=0
 WORKER_LOGS=0
 INCLUDE_WORKER=0
 
-RUN_DIR="$ROOT/.cache/run"
-LOG_DIR="$ROOT/.cache/logs"
+RUN_DIR="$CACHE_DIR/run"
+LOG_DIR="$CACHE_DIR/logs"
 PID_FILE="$RUN_DIR/studio-ui.pid"
 LOG_FILE="$LOG_DIR/studio-ui.log"
 
@@ -432,7 +465,14 @@ do_doctor() {
   if check_health; then
     echo "=== 在线依赖状态 (/api/environment) ==="
     local ovd="${OPENVIVIDDUB_DIR:-$(dirname "$ROOT")/OpenVividDub}"
-    local py="${STUDIO_PYTHON:-$ovd/.venv/bin/python}"
+    local py="${STUDIO_PYTHON:-}"
+    if [[ -z "$py" ]]; then
+      if [[ -x "$ROOT/.venv/bin/python" ]]; then
+        py="$ROOT/.venv/bin/python"
+      else
+        py="$ovd/.venv/bin/python"
+      fi
+    fi
     if [[ -x "$py" ]]; then
       curl -fsS --max-time 3 "${URL}/api/environment" | "$py" -c "
 import sys, json

@@ -10,7 +10,7 @@
 
 ## 主动监测怎样开通
 
-默认观察 12 个公开账号，包括 @OpenAI、@AnthropicAI、@ClaudeDevs、@Google、@GoogleDeepMind、@GeminiApp、@MistralAI、@QwenLM、@deepseek_ai、@huggingface、@ScaleAILabs 和 @build。编辑可重复传入 `--x-account` 替换名单。监测取账号的原创和引用帖，过滤原生转帖。账号发出的内容先进入候选库，是否属于 AI 新闻仍由编辑判断。
+默认观察 12 个公开账号，包括 @OpenAI、@AnthropicAI、@ClaudeDevs、@Google、@GoogleDeepMind、@GeminiApp、@MistralAI、@QwenLM、@deepseek_ai、@huggingface、@ScaleAILabs 和 @build。可在 Web UI **「制作环境 → 存储与系统」** 或 `.env` 中设置 `STUDIO_X_ACCOUNTS`（逗号分隔账号名）替换全局默认观察名单，也可在命令行传入 `--x-account` 临时指定。监测取账号的原创和引用帖，过滤原生转帖。账号发出的内容先进入候选库，是否属于 AI 新闻仍由编辑判断。
 
 | 选用渠道 | 获取凭据 | 在项目本地 `.env` 填写 |
 |---|---|---|

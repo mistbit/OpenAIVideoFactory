@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -20,11 +21,13 @@ from channels import channel_for_brief
 from editorial import save_json
 from hexnews import ROOT, write_script
 from job_progress import report, stage
+from media_utils import resolve_cache_dir, resolve_ffmpeg, write_pcm16_wav
 
 MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
 REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
 EN_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
 EN_REVISION = "41d3337e8b7f2843a75841595fc14e4b9a7a4b96"
+ALIGNER_MODEL = "mlx-community/Qwen3-ForcedAligner-0.6B-8bit"
 EN_DAILY_INSTRUCT = (
     "Clear, engaging American tech news anchor, natural conversational pace, crisp articulation."
 )
@@ -34,12 +37,65 @@ REF_TEXT = (
 DEFAULT_CAPTURE_SKIP_HOSTS = ("weixin.sogou.com",)
 _TTS_ENGINE = None
 _TTS_ENGINE_KIND = None
+_TTS_ENGINE_SPEC = None
+
+
+def zh_tts_spec() -> tuple[str, str | None]:
+    repo = os.getenv("STUDIO_ZH_TTS_MODEL", "").strip() or MODEL
+    rev_env = os.getenv("STUDIO_ZH_TTS_REVISION", "").strip()
+    if rev_env:
+        return repo, rev_env
+    return repo, (REVISION if repo == MODEL else None)
+
+
+def en_tts_spec() -> tuple[str, str | None]:
+    repo = os.getenv("STUDIO_EN_TTS_MODEL", "").strip() or EN_MODEL
+    rev_env = os.getenv("STUDIO_EN_TTS_REVISION", "").strip()
+    if rev_env:
+        return repo, rev_env
+    return repo, (EN_REVISION if repo == EN_MODEL else None)
+
+
+def aligner_model_id() -> str:
+    return os.getenv("STUDIO_ALIGNER_MODEL", "").strip() or ALIGNER_MODEL
+
+
+def zh_ref_audio_path() -> Path:
+    raw = os.getenv("STUDIO_ZH_REF_AUDIO", "").strip()
+    if not raw:
+        return ROOT / "assets/serena-reference.wav"
+    cand = Path(raw).expanduser()
+    return cand if cand.is_absolute() else (ROOT / cand)
+
+
+def zh_ref_text() -> str:
+    return os.getenv("STUDIO_ZH_REF_TEXT", "").strip() or REF_TEXT
+
+
+def resolve_hf_cache_dir() -> Path:
+    auto_hub = os.getenv("STUDIO_HF_HUB_CACHE_AUTO", "").strip() == "1"
+    if not auto_hub:
+        hub = (
+            os.getenv("HF_HUB_CACHE", "").strip()
+            or os.getenv("HUGGINGFACE_HUB_CACHE", "").strip()
+        )
+        if hub:
+            return Path(hub).expanduser().resolve()
+    hf_home = os.getenv("HF_HOME", "").strip()
+    if hf_home:
+        return (Path(hf_home).expanduser() / "hub").resolve()
+    ovd = Path(
+        os.getenv("OPENVIVIDDUB_DIR", str(ROOT.parent / "OpenVividDub"))
+    ).expanduser()
+    if ovd.is_dir():
+        return (ovd / ".cache" / "huggingface" / "hub").resolve()
+    return (resolve_cache_dir(ROOT) / "huggingface" / "hub").resolve()
 
 
 def playwright_env(project_root=ROOT, *, cwd=None):
-    """Build subprocess env confining Playwright CLI caches & daemon state under project_root/.cache."""
+    """Build subprocess env confining Playwright CLI caches & daemon state under active cache dir."""
     env = os.environ.copy()
-    cache = Path(project_root).resolve() / ".cache"
+    cache = resolve_cache_dir(project_root)
     pw_home = Path(env.get("STUDIO_PW_HOME") or (cache / "pw-home"))
     ms_pw = Path(env.get("PLAYWRIGHT_BROWSERS_PATH") or (cache / "ms-playwright"))
     daemon = Path(env.get("PWTEST_DAEMON_SESSION_DIR") or (ms_pw / "daemon"))
@@ -67,14 +123,25 @@ def resolve_cached_hf_model(
     *,
     revision: str | None = None,
 ) -> str | None:
-    """Locate an already-cached HF model snapshot in active HF_HUB_CACHE or read-only ~/.cache."""
+    """Locate an already-cached HF model snapshot in active HF_HUB_CACHE, local dir, or ~/.cache."""
     from huggingface_hub import try_to_load_from_cache
 
-    candidates: list[str | None] = [None]
+    local_dir = Path(repo_id).expanduser()
+    if local_dir.is_dir():
+        if all((local_dir / filename).is_file() for filename in required_files):
+            return str(local_dir.resolve())
+        return None
+
+    candidates: list[str | None] = [str(resolve_hf_cache_dir()), None]
     home_hub = Path.home() / ".cache" / "huggingface" / "hub"
     if home_hub.is_dir():
         candidates.append(str(home_hub))
+
+    seen: set[str | None] = set()
     for cache_dir in candidates:
+        if cache_dir in seen:
+            continue
+        seen.add(cache_dir)
         found = [
             try_to_load_from_cache(
                 repo_id, filename, revision=revision, cache_dir=cache_dir
@@ -87,45 +154,55 @@ def resolve_cached_hf_model(
 
 
 def _load_anchor_engine(lang: str = "zh"):
-    global _TTS_ENGINE, _TTS_ENGINE_KIND
+    global _TTS_ENGINE, _TTS_ENGINE_KIND, _TTS_ENGINE_SPEC
     target = "en" if lang == "en" else "zh"
-    if _TTS_ENGINE is not None and _TTS_ENGINE_KIND != target:
+    repo_id, rev = en_tts_spec() if target == "en" else zh_tts_spec()
+    spec = (target, repo_id, rev)
+    if _TTS_ENGINE is not None and _TTS_ENGINE_SPEC != spec:
         release_anchor_model()
     if _TTS_ENGINE is None:
         from huggingface_hub import snapshot_download
         from mlx_audio.tts.utils import load_model
 
-        if target == "en":
-            location = resolve_cached_hf_model(
-                EN_MODEL,
-                ("model.safetensors", "speech_tokenizer/model.safetensors"),
-                revision=EN_REVISION,
-            ) or snapshot_download(EN_MODEL, revision=EN_REVISION)
-            _TTS_ENGINE = load_model(location)
+        local_dir = Path(repo_id).expanduser()
+        if local_dir.is_dir():
+            location = str(local_dir.resolve())
         else:
+            cache_dir = str(resolve_hf_cache_dir())
+            endpoint = os.getenv("HF_ENDPOINT", "").strip() or None
             location = resolve_cached_hf_model(
-                MODEL,
+                repo_id,
                 ("model.safetensors", "speech_tokenizer/model.safetensors"),
-                revision=REVISION,
+                revision=rev,
             )
             if not location:
                 try:
                     location = snapshot_download(
-                        MODEL, revision=REVISION, local_files_only=True
+                        repo_id,
+                        revision=rev,
+                        cache_dir=cache_dir,
+                        local_files_only=True,
                     )
                 except FileNotFoundError:
-                    location = snapshot_download(MODEL, revision=REVISION)
-            _TTS_ENGINE = load_model(location)
+                    location = snapshot_download(
+                        repo_id,
+                        revision=rev,
+                        cache_dir=cache_dir,
+                        endpoint=endpoint,
+                    )
+        _TTS_ENGINE = load_model(location)
         _TTS_ENGINE_KIND = target
+        _TTS_ENGINE_SPEC = spec
     return _TTS_ENGINE
 
 
 def release_anchor_model():
     """Release the cached Qwen3-TTS model from unified memory if loaded."""
-    global _TTS_ENGINE, _TTS_ENGINE_KIND
+    global _TTS_ENGINE, _TTS_ENGINE_KIND, _TTS_ENGINE_SPEC
     if _TTS_ENGINE is not None:
         _TTS_ENGINE = None
         _TTS_ENGINE_KIND = None
+        _TTS_ENGINE_SPEC = None
         try:
             import mlx.core as mx
 
@@ -193,18 +270,66 @@ def tts_spoken_text(text: str, lang: str = "zh") -> str:
     return s
 
 
+@lru_cache(maxsize=4)
+def _file_sha256(path_str: str, mtime_ns: int, size: int) -> str:
+    del mtime_ns, size
+    return hashlib.sha256(Path(path_str).read_bytes()).hexdigest()
+
+
 def voice_cache_name(
     text: str, *, lang: str = "zh", voice: str | None = None
 ) -> str:
+    from tts_backends import resolve_tts_config
+
+    tts_cfg = resolve_tts_config()
+    if tts_cfg["provider"] != "mlx":
+        spoken = tts_spoken_text(text, lang=lang)
+        is_en = lang == "en"
+        if tts_cfg["provider"] == "edge":
+            eff_voice = (
+                (voice if is_en and voice else None)
+                or (tts_cfg["edge_en_voice"] if is_en else tts_cfg["edge_zh_voice"])
+            )
+        else:
+            eff_voice = (
+                (voice if is_en and voice else None)
+                or (tts_cfg["en_voice"] if is_en else tts_cfg["zh_voice"])
+            )
+        key = "|".join(
+            (
+                "tts-ext-v1",
+                tts_cfg["provider"],
+                tts_cfg["model"],
+                str(eff_voice),
+                tts_cfg["base_url"],
+                lang,
+                spoken,
+            )
+        )
+        return hashlib.sha256(key.encode()).hexdigest() + ".wav"
+
     if lang == "en":
         speaker = (voice or "Ryan").strip() or "Ryan"
         spoken = tts_spoken_text(text, lang="en")
-        key = "|".join(("qwen3-en-v1", EN_REVISION, speaker, EN_DAILY_INSTRUCT, spoken))
+        en_repo, en_rev = en_tts_spec()
+        prefix = (
+            ("qwen3-en-v1", EN_REVISION)
+            if en_repo == EN_MODEL and en_rev == EN_REVISION
+            else ("qwen3-en-v2", en_repo, en_rev or "")
+        )
+        key = "|".join((*prefix, speaker, EN_DAILY_INSTRUCT, spoken))
         return hashlib.sha256(key.encode()).hexdigest() + ".wav"
     spoken = tts_spoken_text(text, lang="zh")
-    ref_hash = hashlib.sha256((ROOT / "assets/serena-reference.wav").read_bytes()).hexdigest()
-    # Keep identical hash when text needs no pronunciation cleanup so existing WAV cache stays 100% warm.
-    key = "|".join(("serena-v1", REVISION, ref_hash, REF_TEXT, spoken))
+    ref_path = zh_ref_audio_path()
+    st = ref_path.stat()
+    ref_hash = _file_sha256(str(ref_path), st.st_mtime_ns, st.st_size)
+    zh_repo, zh_rev = zh_tts_spec()
+    ref_text = zh_ref_text()
+    if zh_repo == MODEL and zh_rev == REVISION and ref_text == REF_TEXT:
+        # Keep identical hash when defaults are active so existing WAV cache stays 100% warm.
+        key = "|".join(("serena-v1", REVISION, ref_hash, REF_TEXT, spoken))
+    else:
+        key = "|".join(("zh-tts-v2", zh_repo, zh_rev or "", ref_hash, ref_text, spoken))
     return hashlib.sha256(key.encode()).hexdigest() + ".wav"
 
 
@@ -217,12 +342,40 @@ def anchor_audio(
     lang: str = "zh",
     voice: str | None = None,
 ):
-    import mlx.core as mx
-    from open_vivid_dub.providers.dubbers import write_pcm16_wav
+    from tts_backends import resolve_tts_config, synthesize_to_wav
 
     is_en = lang == "en"
+    tts_cfg = resolve_tts_config()
+    if tts_cfg["provider"] != "mlx":
+        cache.mkdir(parents=True, exist_ok=True)
+        files = []
+        reused = 0
+        lines = list(lines)
+        report("voice", done=0, total=len(lines))
+        for n, text in enumerate(lines, 1):
+            spoken = tts_spoken_text(text, lang=lang)
+            dest = cache / voice_cache_name(text, lang=lang, voice=voice)
+            if force or not dest.exists():
+                synthesize_to_wav(
+                    spoken,
+                    dest,
+                    lang=lang,
+                    voice=voice,
+                    config_override=tts_cfg,
+                )
+            else:
+                reused += 1
+            files.append(dest)
+            report("voice", done=n, total=len(lines), reused=reused)
+        return files
+
+    import mlx.core as mx
+
     speaker = (voice or "Ryan").strip() or "Ryan"
-    ref = ROOT / "assets/serena-reference.wav"
+    ref = zh_ref_audio_path()
+    ref_text = zh_ref_text()
+    if not is_en and not ref.is_file():
+        raise FileNotFoundError(f"未找到中文参考音频：{ref}")
     cache.mkdir(parents=True, exist_ok=True)
     engine = None
     files = []
@@ -257,7 +410,7 @@ def anchor_audio(
                 gen = engine.generate(
                     text=spoken,
                     ref_audio=str(ref),
-                    ref_text=REF_TEXT,
+                    ref_text=ref_text,
                     lang_code="chinese",
                     temperature=0.68,
                     top_p=0.9,
@@ -503,8 +656,6 @@ for(const button of document.querySelectorAll('[data-start]')) button.onclick=()
 
 @stage("verify")
 def verify_film(folder, chapters, duration, *, dimensions=None):
-    from open_vivid_dub.media_tools import resolve_ffmpeg
-
     ffmpeg = resolve_ffmpeg()
     sibling = Path(ffmpeg).with_name("ffprobe")
     ffprobe = str(sibling) if sibling.is_file() else shutil.which("ffprobe")

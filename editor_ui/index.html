@@ -822,9 +822,8 @@
                 <div class="page-header-copy">
                   <div class="page-title-line">
                     <h1 id="env-title">制作环境与系统维护</h1>
-                    <span class="channel-badge" data-channel-badge hidden></span>
                   </div>
-                  <p class="page-desc">检查本地依赖状态、热切换写稿模型、管理 B 站投稿账号并清理磁盘缓存。</p>
+                  <p class="page-desc">检查依赖状态、配置多协议文稿大模型、下载 TTS 与对齐模型、管理频道新闻源与存储维护。</p>
                 </div>
                 <div class="page-header-actions">
                   <button id="env-refresh-btn" class="btn secondary compact" type="button">
@@ -833,101 +832,581 @@
                 </div>
               </div>
 
-              <div class="apple-card settings-card">
-                <div class="settings-card-head">
-                  <div>
-                    <h2>本地依赖与模型状态</h2>
-                    <p>所有音频模型与浏览器环境均隔离运行于项目目录内。</p>
-                  </div>
-                </div>
-                <div id="environment-list" class="env-grid"></div>
+              <div class="env-subtabs" role="tablist" aria-label="环境与配置分类">
+                <button class="env-tab-pill active" type="button" role="tab" aria-selected="true" data-env-tab="overview">总览与账户</button>
+                <button class="env-tab-pill" type="button" role="tab" aria-selected="false" data-env-tab="llm">文稿大模型</button>
+                <button class="env-tab-pill" type="button" role="tab" aria-selected="false" data-env-tab="models">TTS 与本地模型</button>
+                <button class="env-tab-pill" type="button" role="tab" aria-selected="false" data-env-tab="sources">新闻数据源</button>
+                <button class="env-tab-pill" type="button" role="tab" aria-selected="false" data-env-tab="system">存储与系统</button>
               </div>
 
-              <div class="env-two-col">
-                <form id="runtime-form" class="apple-card settings-card">
+              <div id="rt-restart-banner" class="restart-banner" hidden>
+                <strong>需要重启服务生效：</strong>你已修改输出目录或缓存目录配置，请保存后在终端执行 <code>./studio-ui.sh restart</code> 以重新绑定服务工作目录。
+              </div>
+
+              <!-- Sub-tab 1: 总览与账户 -->
+              <div data-env-pane="overview" class="env-pane">
+                <div class="apple-card settings-card">
                   <div class="settings-card-head">
                     <div>
-                      <h2>Magpie 网关与运行参数</h2>
-                      <p id="rt-hint">保存后写入 .env 并立即热生效</p>
+                      <h2>本地依赖与模型状态</h2>
+                      <p>检查多协议写稿 LLM、TTS 配音与对齐模型、浏览器截图、FFmpeg 与 B 站投稿环境。</p>
+                    </div>
+                    <span class="env-scope-tag">全局</span>
+                  </div>
+                  <div id="environment-list" class="env-grid"></div>
+                </div>
+
+                <div class="env-two-col">
+                  <div id="env-bili-section" class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>B 站自动投稿账号（biliup）</h2>
+                        <p id="env-bili-cookies-hint">凭据隔离保存在项目 .cache/bilibili/cookies.json（账号全局共享，默认发布模式按频道保存）</p>
+                      </div>
+                      <span id="env-bili-pill" class="status-pill">检测中…</span>
+                    </div>
+                    <p id="env-bili-detail" class="apple-subcard env-bili-detail">正在检测 biliup 工具与 B 站登录态…</p>
+                    <div class="bili-env-actions">
+                      <button id="env-bili-install" class="btn secondary compact" type="button" hidden>一键安装 biliup</button>
+                      <button id="env-bili-qr" class="btn primary compact pill" type="button">扫码登录 B 站</button>
+                      <button id="env-bili-renew" class="btn secondary compact" type="button" hidden>验证 / 续期</button>
+                      <button id="env-bili-logout" class="btn ghost compact" type="button" hidden>退出登录</button>
+                    </div>
+                    <div id="env-bili-qr-box" class="bili-qr-box" hidden>
+                      <img id="env-bili-qr-img" alt="B 站登录二维码" />
+                      <p id="env-bili-qr-msg"></p>
+                      <button id="env-bili-qr-cancel" class="btn ghost compact" type="button">取消扫码</button>
                     </div>
                   </div>
 
-                  <div class="field-row">
-                    <label for="rt-model">Magpie 写稿模型</label>
-                    <div class="inline-field">
-                      <input id="rt-model" class="apple-input" list="rt-model-list" type="text" autocomplete="off" />
-                      <datalist id="rt-model-list"></datalist>
-                      <button id="rt-test-magpie" class="btn secondary compact" type="button">测试连通</button>
+                  <div id="schedule-card" class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>定时自动任务（macOS launchd）</h2>
+                        <p>查看各频道每日自动准备/制作计划及快捷配置命令（./studio-schedule.sh）。</p>
+                      </div>
+                      <span class="env-scope-tag">本机调度</span>
                     </div>
+                    <div id="schedule-list" class="schedule-list">
+                      <span class="field-hint">正在检测定时任务状态…</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="disk-card" class="apple-card settings-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <div class="page-title-line">
+                        <h2>磁盘空间与缓存清理</h2>
+                        <span class="channel-badge" data-channel-badge hidden></span>
+                      </div>
+                      <p>统计并清理当前频道旧成片与无引用配音；全局临时目录仅在全频道及模型下载空闲时清理。</p>
+                    </div>
+                    <button id="cleanup-btn" class="btn secondary compact" type="button">
+                      <span data-icon="trash"></span><span>清理旧缓存</span>
+                    </button>
+                  </div>
+                  <div id="disk-metrics" class="disk-metrics">
+                    <span class="field-hint">正在统计磁盘占用…</span>
+                  </div>
+                  <p id="disk-footnote" class="disk-footnote field-hint" hidden></p>
+                </div>
+              </div>
+
+              <!-- Global .env Settings Form spanning tabs: llm / models / system -->
+              <form id="runtime-form" class="env-runtime-form" novalidate>
+                <!-- Sub-tab 2: 文稿大模型 -->
+                <div data-env-pane="llm" class="env-pane" hidden>
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>文稿大模型协议与接口配置</h2>
+                        <p>支持 OpenAI 兼容网关（OpenAI / DeepSeek / OpenRouter / 硅基流动 / 本地 Ollama）、Anthropic Claude 与 Google Gemini。</p>
+                      </div>
+                      <span class="env-scope-tag">全局 · .env</span>
+                    </div>
+
+                    <div class="field-row">
+                      <label>常用服务预设（点击自动填充协议、接口与默认模型）</label>
+                      <div id="rt-preset-pills" class="preset-pills" role="group" aria-label="模型预设"></div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-provider">API 协议格式</label>
+                        <select id="rt-provider" class="apple-input select-input">
+                          <option value="openai">OpenAI 兼容协议 (/chat/completions)</option>
+                          <option value="anthropic">Anthropic Claude (/v1/messages)</option>
+                          <option value="gemini">Google Gemini (:generateContent)</option>
+                        </select>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-base-url">API 网关地址</label>
+                        <input id="rt-base-url" class="apple-input" type="url" autocomplete="off" placeholder="https://api.openai.com/v1" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-api-key">API Key</label>
+                        <div class="inline-field">
+                          <input id="rt-api-key" class="apple-input" type="password" autocomplete="new-password" placeholder="已配置，留空保持不变" />
+                          <button id="rt-clear-api-key" class="btn ghost compact" type="button" hidden>清除 Key</button>
+                        </div>
+                        <small id="rt-key-hint" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-model">写稿模型名称</label>
+                        <div class="inline-field">
+                          <input id="rt-model" class="apple-input" list="rt-model-list" type="text" autocomplete="off" placeholder="例如 gpt-4.1-mini / claude-sonnet-4-5" />
+                          <datalist id="rt-model-list"></datalist>
+                          <button id="rt-test-magpie" class="btn secondary compact" type="button">测试连通</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <select id="rt-model-select" class="apple-input select-input" hidden aria-label="从可用模型列表中选择"></select>
                     <small id="rt-magpie-status" class="field-hint"></small>
-                  </div>
 
-                  <div class="field-grid-2">
-                    <div class="field-row">
-                      <label for="rt-effort">写稿思考强度</label>
-                      <select id="rt-effort" class="apple-input select-input">
-                        <option value="off">关闭（推荐，防网关超时）</option>
-                        <option value="low">low（轻量思考）</option>
-                        <option value="medium">medium（均衡）</option>
-                        <option value="high">high（深度）</option>
-                      </select>
-                    </div>
-                    <div class="field-row">
-                      <label for="rt-encoder">视频编码器</label>
-                      <select id="rt-encoder" class="apple-input select-input">
-                        <option value="auto">自动（Apple 硬件优先）</option>
-                        <option value="videotoolbox">VideoToolbox 硬件编码</option>
-                        <option value="libx264">libx264 软件编码</option>
-                      </select>
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-effort">写稿思考强度（Reasoning / Thinking）</label>
+                        <select id="rt-effort" class="apple-input select-input">
+                          <option value="off">关闭（推荐，防网关超时）</option>
+                          <option value="low">low（轻量思考）</option>
+                          <option value="medium">medium（均衡）</option>
+                          <option value="high">high（深度）</option>
+                        </select>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-max-tokens">单次生成最大 Token 数</label>
+                        <input id="rt-max-tokens" class="apple-input" type="number" min="1024" max="32768" step="256" placeholder="4096" />
+                      </div>
                     </div>
                   </div>
+                </div>
 
-                  <div class="field-row">
-                    <label for="rt-skip-hosts">截图跳过域名（逗号分隔，可选）</label>
-                    <input id="rt-skip-hosts" class="apple-input" type="text" placeholder="例如: example.com, paywall.site" autocomplete="off" />
+                <!-- Sub-tab 3: TTS 与本地模型 -->
+                <div data-env-pane="models" class="env-pane" hidden>
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>TTS 语音合成引擎选择</h2>
+                        <p>macOS Apple Silicon 推荐本机 MLX Qwen3-TTS；跨平台或云服务器可切换 OpenAI / Edge-TTS / 自定义 HTTP。</p>
+                      </div>
+                      <div class="inline-field">
+                        <button id="rt-test-tts" class="btn secondary compact" type="button">试合成校验</button>
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-tts-provider">语音合成后端 (STUDIO_TTS_PROVIDER)</label>
+                        <select id="rt-tts-provider" class="apple-input select-input">
+                          <option value="mlx">MLX 本机 Qwen3-TTS（Apple Silicon 推荐，支持参考音色克隆）</option>
+                          <option value="openai">OpenAI / 兼容语音接口 (/audio/speech)</option>
+                          <option value="edge">微软 Edge-TTS（免 Key，跨平台）</option>
+                          <option value="http">自定义 HTTP TTS 端点</option>
+                        </select>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-tts-model">语音模型名称（OpenAI / HTTP 可选）</label>
+                        <input id="rt-tts-model" class="apple-input" type="text" autocomplete="off" placeholder="tts-1" />
+                      </div>
+                    </div>
+
+                    <div id="tts-openai-fields" class="tts-provider-fields" hidden>
+                      <div class="field-grid-2">
+                        <div class="field-row">
+                          <label for="rt-tts-base-url">TTS 接口地址 (STUDIO_TTS_BASE_URL)</label>
+                          <input id="rt-tts-base-url" class="apple-input" type="url" autocomplete="off" placeholder="https://api.openai.com/v1（留空复用兼容网关）" />
+                        </div>
+                        <div class="field-row">
+                          <label for="rt-tts-api-key">TTS API Key (STUDIO_TTS_API_KEY)</label>
+                          <div class="inline-field">
+                            <input id="rt-tts-api-key" class="apple-input" type="password" autocomplete="new-password" placeholder="留空复用 OpenAI Key" />
+                            <button id="rt-clear-tts-key" class="btn ghost compact" type="button" hidden>清除</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="field-grid-2">
+                        <div class="field-row">
+                          <label for="rt-tts-zh-voice">中文默认音色 (STUDIO_TTS_ZH_VOICE)</label>
+                          <input id="rt-tts-zh-voice" class="apple-input" type="text" autocomplete="off" placeholder="nova" />
+                        </div>
+                        <div class="field-row">
+                          <label for="rt-tts-en-voice">英文默认音色 (STUDIO_TTS_EN_VOICE)</label>
+                          <input id="rt-tts-en-voice" class="apple-input" type="text" autocomplete="off" placeholder="alloy" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="tts-edge-fields" class="tts-provider-fields" hidden>
+                      <div class="field-grid-2">
+                        <div class="field-row">
+                          <label for="rt-tts-edge-zh-voice">Edge 中文音色 (STUDIO_TTS_EDGE_ZH_VOICE)</label>
+                          <input id="rt-tts-edge-zh-voice" class="apple-input" type="text" autocomplete="off" placeholder="zh-CN-XiaoxiaoNeural" />
+                        </div>
+                        <div class="field-row">
+                          <label for="rt-tts-edge-en-voice">Edge 英文音色 (STUDIO_TTS_EDGE_EN_VOICE)</label>
+                          <input id="rt-tts-edge-en-voice" class="apple-input" type="text" autocomplete="off" placeholder="en-US-AndrewNeural" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <small id="rt-tts-status" class="field-hint"></small>
                   </div>
 
-                  <div class="card-footer-actions">
-                    <small class="field-hint">模型与编码器修改无需重启服务</small>
-                    <button class="btn mono-primary compact pill" type="submit">保存参数</button>
+                  <div id="models-download-card" class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>本地 TTS 与字幕对齐模型权重</h2>
+                        <p>查看本地 HuggingFace 缓存状态，或一键在后台预下载模型权重，避免首次配音阻塞等待。</p>
+                      </div>
+                      <div class="inline-field">
+                        <button id="models-download-req" class="btn secondary compact" type="button">下载必需模型</button>
+                        <button id="models-download-all" class="btn primary compact pill" type="button">下载全部模型</button>
+                      </div>
+                    </div>
+                    <div id="models-download-banner" class="model-download-banner" hidden></div>
+                    <div id="models-list" class="model-list">
+                      <span class="field-hint">正在检测本地模型权重…</span>
+                    </div>
+                    <small id="models-cache-hint" class="field-hint"></small>
                   </div>
-                </form>
 
-                <div id="env-bili-section" class="apple-card settings-card">
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>HuggingFace 镜像、模型仓库与中文音色克隆</h2>
+                        <p>支持切换国内 HF 镜像站、自定义缓存目录与开源 Qwen3-TTS / Aligner 模型及参考音色。</p>
+                      </div>
+                      <span class="env-scope-tag">全局 · .env</span>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-hf-endpoint">HuggingFace 镜像源 (HF_ENDPOINT)</label>
+                        <div class="inline-field">
+                          <input id="rt-hf-endpoint" class="apple-input" type="url" autocomplete="off" placeholder="留空使用官方 huggingface.co" />
+                          <button id="hf-mirror-official" class="btn ghost compact" type="button">官方</button>
+                          <button id="hf-mirror-cn" class="btn secondary compact" type="button">hf-mirror</button>
+                        </div>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-hf-home">HuggingFace 缓存根目录 (HF_HOME)</label>
+                        <input id="rt-hf-home" class="apple-input" type="text" autocomplete="off" placeholder="留空使用项目默认缓存位置" />
+                        <small id="rt-hf-cache-effective" class="field-hint"></small>
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-zh-tts-model">中文配音模型仓库或本地目录</label>
+                        <input id="rt-zh-tts-model" class="apple-input" type="text" autocomplete="off" placeholder="mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-zh-tts-rev">中文模型版本 / Revision（可选）</label>
+                        <input id="rt-zh-tts-rev" class="apple-input" type="text" autocomplete="off" placeholder="留空自动使用默认锁定版本或 main" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-en-tts-model">英文配音模型仓库或本地目录</label>
+                        <input id="rt-en-tts-model" class="apple-input" type="text" autocomplete="off" placeholder="mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-en-tts-rev">英文模型版本 / Revision（可选）</label>
+                        <input id="rt-en-tts-rev" class="apple-input" type="text" autocomplete="off" placeholder="留空自动使用默认锁定版本或 main" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-aligner-model">词级字幕强制对齐模型 (ForcedAligner)</label>
+                        <input id="rt-aligner-model" class="apple-input" type="text" autocomplete="off" placeholder="mlx-community/Qwen3-ForcedAligner-0.6B-8bit" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-zh-ref-audio">自定义中文参考音频路径 (WAV，可选)</label>
+                        <input id="rt-zh-ref-audio" class="apple-input" type="text" autocomplete="off" placeholder="留空使用内置 assets/serena-reference.wav" />
+                        <div class="ref-audio-bar">
+                          <button id="rt-zh-ref-upload-btn" class="btn secondary compact" type="button">上传替换 WAV/MP3</button>
+                          <input id="rt-zh-ref-file" type="file" accept="audio/*,.wav,.mp3,.m4a" hidden />
+                          <span id="rt-zh-ref-status" class="src-badge">检测中…</span>
+                          <audio id="rt-zh-ref-audio-player" controls preload="none" hidden></audio>
+                        </div>
+                        <small id="rt-zh-ref-audio-hint" class="field-hint"></small>
+                      </div>
+                    </div>
+
+                    <div class="field-row">
+                      <label for="rt-zh-ref-text">自定义参考音频对应文本（替换参考音频时务必同步修改，确保声音克隆准确）</label>
+                      <textarea id="rt-zh-ref-text" class="apple-input" rows="2" placeholder="留空使用内置参考文本"></textarea>
+                      <div id="rt-zh-ref-warning" class="ref-audio-warning" hidden>
+                        已启用自定义参考音频，但尚未填写对应的参考文本：请务必填写与音频内容逐字一致的文本，否则 Qwen3-TTS 音色克隆质量会明显下降。
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Sub-tab 5: 存储与系统 -->
+                <div data-env-pane="system" class="env-pane" hidden>
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>存储目录与外部工具路径</h2>
+                        <p>自定义成片输出目录、临时缓存目录、信源配置文件路径及 FFmpeg / biliup 可执行程序。</p>
+                      </div>
+                      <span class="env-scope-tag">路径与依赖</span>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-output-dir">成片与期号输出根目录 (STUDIO_OUTPUT_DIR)</label>
+                        <input id="rt-output-dir" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./output" />
+                        <small id="rt-output-effective" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-cache-dir">运行缓存与日志目录 (STUDIO_CACHE_DIR)</label>
+                        <input id="rt-cache-dir" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./.cache" />
+                        <small id="rt-cache-effective" class="field-hint"></small>
+                      </div>
+                    </div>
+
+                    <div class="field-row">
+                      <label for="rt-sources-config">自定义新闻信源配置文件路径 (STUDIO_SOURCES_CONFIG)</label>
+                      <input id="rt-sources-config" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./.cache/config/sources.json" />
+                      <small id="rt-sources-effective" class="field-hint"></small>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-ffmpeg-bin">FFmpeg 可执行路径 (OVD_FFMPEG_BIN，可选)</label>
+                        <input id="rt-ffmpeg-bin" class="apple-input" type="text" autocomplete="off" placeholder="留空自动探测系统或 .tools 内置版本" />
+                        <small id="rt-ffmpeg-effective" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-ffprobe-bin">FFprobe 可执行路径 (OVD_FFPROBE_BIN，可选)</label>
+                        <input id="rt-ffprobe-bin" class="apple-input" type="text" autocomplete="off" placeholder="留空自动随 FFmpeg 查找" />
+                        <small id="rt-ffprobe-effective" class="field-hint"></small>
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-biliup-bin">biliup 可执行路径 (BILIUP_BIN，可选)</label>
+                        <input id="rt-biliup-bin" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 .tools/bin/biliup" />
+                        <small id="rt-biliup-effective" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-biliup-cookies">B 站 cookies.json 路径 (BILIUP_COOKIES，可选)</label>
+                        <input id="rt-biliup-cookies" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 .cache/bilibili/cookies.json" />
+                        <small id="rt-biliup-cookies-effective" class="field-hint"></small>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>渲染编码、网页截图与后台 Worker</h2>
+                        <p>配置硬件编码质量、截图超时容忍、跳过的反爬域名以及后台常驻 Worker 回收时间。</p>
+                      </div>
+                      <span class="env-scope-tag">运行时参数</span>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-encoder">视频编码器</label>
+                        <select id="rt-encoder" class="apple-input select-input">
+                          <option value="auto">自动（Apple 硬件优先）</option>
+                          <option value="videotoolbox">VideoToolbox 硬件编码</option>
+                          <option value="libx264">libx264 软件编码</option>
+                        </select>
+                        <small id="rt-encoder-hint" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-vt-quality">VideoToolbox 画质参数 q:v (30–100)</label>
+                        <input id="rt-vt-quality" class="apple-input" type="number" min="30" max="100" step="1" placeholder="76" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-skip-hosts">截图跳过域名（逗号分隔，可选）</label>
+                        <input id="rt-skip-hosts" class="apple-input" type="text" placeholder="例如: example.com, paywall.site" autocomplete="off" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-capture-timeout">单页截图超时（毫秒，3000–120000）</label>
+                        <input id="rt-capture-timeout" class="apple-input" type="number" min="3000" max="120000" step="1000" placeholder="12000" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-worker-idle">后台 Worker 空闲保活（秒，0–3600）</label>
+                        <input id="rt-worker-idle" class="apple-input" type="number" min="0" max="3600" step="10" placeholder="240" />
+                      </div>
+                      <div></div>
+                    </div>
+                  </div>
+
+                  <div class="apple-card settings-card">
+                    <div class="settings-card-head">
+                      <div>
+                        <h2>网络代理与 X / Twitter 采集（可选）</h2>
+                        <p>配置 HTTP/HTTPS 代理（用于访问海外 RSS、HF 或 X），以及 X 账号观察列表与 API 凭据。</p>
+                      </div>
+                      <span class="env-scope-tag">网络与 X</span>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-http-proxy">HTTP 代理 (HTTP_PROXY)</label>
+                        <input id="rt-http-proxy" class="apple-input" type="text" autocomplete="off" placeholder="例如 http://127.0.0.1:7890" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-https-proxy">HTTPS 代理 (HTTPS_PROXY)</label>
+                        <input id="rt-https-proxy" class="apple-input" type="text" autocomplete="off" placeholder="例如 http://127.0.0.1:7890" />
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-no-proxy">直连豁免列表 (NO_PROXY)</label>
+                        <input id="rt-no-proxy" class="apple-input" type="text" autocomplete="off" placeholder="localhost,127.0.0.1,::1" />
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-x-provider">X / Twitter 读取接口选择</label>
+                        <select id="rt-x-provider" class="apple-input select-input">
+                          <option value="auto">auto（自动选用已配置凭据的服务）</option>
+                          <option value="official">official（X API v2 Bearer）</option>
+                          <option value="twitterapi-io">twitterapi-io（第三方聚合）</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-x-bearer">X Official Bearer Token</label>
+                        <div class="inline-field">
+                          <input id="rt-x-bearer" class="apple-input" type="password" autocomplete="new-password" placeholder="未配置" />
+                          <button id="rt-clear-x-bearer" class="btn ghost compact" type="button" hidden>清除</button>
+                        </div>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-twitterapi-key">twitterapi.io API Key</label>
+                        <div class="inline-field">
+                          <input id="rt-twitterapi-key" class="apple-input" type="password" autocomplete="new-password" placeholder="未配置" />
+                          <button id="rt-clear-twitterapi-key" class="btn ghost compact" type="button" hidden>清除</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="field-row">
+                      <label for="rt-x-accounts">X 主动观察账号名单（逗号分隔，留空使用内置 AI 机构名单）</label>
+                      <input id="rt-x-accounts" class="apple-input" type="text" autocomplete="off" placeholder="例如 OpenAI, AnthropicAI, GoogleDeepMind, QwenLM" />
+                      <small id="rt-x-accounts-effective" class="field-hint"></small>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="rt-save-bar" class="apple-card card-footer-actions runtime-save-bar" hidden>
+                  <small id="rt-hint" class="field-hint">模型、Key、HF 镜像与编码器修改写入 .env 并立即热生效；更改输出/缓存目录后请重启服务</small>
+                  <button id="rt-save-btn" class="btn mono-primary compact pill" type="submit">保存全局配置</button>
+                </div>
+              </form>
+
+              <!-- Sub-tab 4: 新闻数据源 -->
+              <div data-env-pane="sources" class="env-pane" hidden>
+                <div id="sources-manager-card" class="apple-card settings-card">
                   <div class="settings-card-head">
                     <div>
-                      <h2>B 站自动投稿账号（biliup）</h2>
-                      <p>凭据隔离保存在项目 .cache/bilibili/cookies.json</p>
+                      <div class="page-title-line">
+                        <h2>频道新闻数据源管理</h2>
+                        <span id="src-dirty-badge" class="env-scope-tag" hidden>未保存</span>
+                      </div>
+                      <p>为每个频道开关内置信源、添加自定义 RSS / API 订阅或测试连通，也可将 AI 频道切换为独立多源采集。</p>
                     </div>
-                    <span id="env-bili-pill" class="status-pill">检测中…</span>
+                    <div class="src-head-actions">
+                      <select id="src-channel-select" class="apple-input select-input" aria-label="选择要配置信源的频道"></select>
+                      <button id="src-new-channel-toggle" class="btn secondary compact" type="button">+ 新建频道</button>
+                      <button id="src-delete-channel-btn" class="btn ghost compact" type="button" hidden>删除自定义频道</button>
+                      <button id="src-reset-btn" class="btn ghost compact" type="button">恢复默认</button>
+                      <button id="src-save-btn" class="btn mono-primary compact pill" type="button">保存信源配置</button>
+                    </div>
                   </div>
-                  <p id="env-bili-detail" class="apple-subcard env-bili-detail">正在检测 biliup 工具与 B 站登录态…</p>
-                  <div class="bili-env-actions">
-                    <button id="env-bili-install" class="btn secondary compact" type="button" hidden>一键安装 biliup</button>
-                    <button id="env-bili-qr" class="btn primary compact pill" type="button">扫码登录 B 站</button>
-                    <button id="env-bili-renew" class="btn secondary compact" type="button" hidden>验证 / 续期</button>
-                    <button id="env-bili-logout" class="btn ghost compact" type="button" hidden>退出登录</button>
-                  </div>
-                  <div id="env-bili-qr-box" class="bili-qr-box" hidden>
-                    <img id="env-bili-qr-img" alt="B 站登录二维码" />
-                    <p id="env-bili-qr-msg"></p>
-                    <button id="env-bili-qr-cancel" class="btn ghost compact" type="button">取消扫码</button>
-                  </div>
-                </div>
-              </div>
 
-              <div class="apple-card settings-card">
-                <div class="settings-card-head">
-                  <div class="page-title-line">
-                    <h2>磁盘空间与缓存清理</h2>
-                    <span class="channel-badge" data-channel-badge hidden></span>
+                  <div id="src-new-channel-box" class="src-new-channel-box" hidden>
+                    <div class="src-add-head">
+                      <strong>新建自定义频道</strong>
+                      <small class="field-hint">创建后将立即出现在左侧导航与数据源列表，可继续在其下添加 RSS / API 订阅</small>
+                    </div>
+                    <div class="src-add-grid">
+                      <input id="new-ch-id" class="apple-input" type="text" placeholder="英文 ID，如 finance (2-24位小写)" autocomplete="off" />
+                      <input id="new-ch-label" class="apple-input" type="text" placeholder="频道名称，如 财经前线" autocomplete="off" />
+                      <input id="new-ch-accent" class="apple-input" type="color" value="#0f766e" title="频道主题色" aria-label="频道主题色" />
+                      <input id="new-ch-sections" class="apple-input" type="text" placeholder="栏目名（逗号分隔），如 宏观, 市场, 公司" autocomplete="off" />
+                      <input id="new-ch-scope" class="apple-input" type="text" placeholder="选材范围简述（可选）" autocomplete="off" />
+                      <div class="inline-field">
+                        <button id="new-ch-create-btn" class="btn mono-primary compact pill" type="button">创建频道</button>
+                        <button id="new-ch-cancel-btn" class="btn ghost compact" type="button">取消</button>
+                      </div>
+                    </div>
                   </div>
-                  <button id="cleanup-btn" class="btn secondary compact" type="button">
-                    <span data-icon="trash"></span><span>清理旧缓存</span>
-                  </button>
-                </div>
-                <div id="disk-metrics" class="disk-metrics">
-                  <span class="field-hint">正在统计磁盘占用…</span>
+
+                  <div class="src-controls-grid">
+                    <div id="src-mode-row" class="field-row" hidden>
+                      <label for="src-mode">AI 频道采集来源模式</label>
+                      <select id="src-mode" class="apple-input select-input">
+                        <option value="hex2077">聚合日报网页 (hex2077 页面提取)</option>
+                        <option value="multi_source">独立多源 RSS / GitHub / HN 采集（无需依赖上游站）</option>
+                      </select>
+                    </div>
+                    <div id="src-template-row" class="field-row" hidden>
+                      <label for="src-digest-template">聚合日报 URL 模板（支持 {date} / {year} / {month} / {day}）</label>
+                      <input id="src-digest-template" class="apple-input" type="url" autocomplete="off" placeholder="https://hex2077.dev/docs/{year}-{month:02d}/{date}/" />
+                    </div>
+                    <div class="field-row">
+                      <label for="src-target-count">每期候选筛选目标条数 (3–30)</label>
+                      <input id="src-target-count" class="apple-input" type="number" min="3" max="30" step="1" placeholder="12" />
+                    </div>
+                  </div>
+
+                  <div id="src-feed-list" class="src-feed-list">
+                    <span class="field-hint">正在加载信源配置…</span>
+                  </div>
+
+                  <div class="src-add-box">
+                    <div class="src-add-head">
+                      <strong>添加自定义新闻源</strong>
+                      <small class="field-hint">支持标准 RSS/Atom，以及 Spaceflight / GitHub Trending / Hacker News JSON API</small>
+                    </div>
+                    <div class="src-add-grid">
+                      <input id="src-add-name" class="apple-input" type="text" placeholder="名称，如 MIT Tech Review" autocomplete="off" />
+                      <input id="src-add-url" class="apple-input" type="url" placeholder="订阅 URL，如 https://example.com/feed.xml" autocomplete="off" />
+                      <select id="src-add-section" class="apple-input select-input" aria-label="所属栏目"></select>
+                      <select id="src-add-kind" class="apple-input select-input" aria-label="接口类型">
+                        <option value="rss">RSS / Atom</option>
+                        <option value="hn_api">HN Algolia API</option>
+                        <option value="github_repos_api">GitHub Repos API</option>
+                        <option value="spaceflight_api">Spaceflight News API</option>
+                      </select>
+                      <select id="src-add-tier" class="apple-input select-input" aria-label="信源层级">
+                        <option value="media">媒体 / 社区</option>
+                        <option value="official">官方发布</option>
+                      </select>
+                      <label class="src-check-inline">
+                        <input id="src-add-require-topic" type="checkbox" />
+                        <span>需匹配频道关键词</span>
+                      </label>
+                      <button id="src-add-btn" class="btn secondary compact" type="button">添加到列表</button>
+                    </div>
+                  </div>
+
+                  <small id="src-config-path" class="field-hint"></small>
                 </div>
               </div>
             </section>

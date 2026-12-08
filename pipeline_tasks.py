@@ -284,17 +284,20 @@ def explain(exc, task):
     from openai import APIConnectionError, APIStatusError
 
     from bilibili_publish import BilibiliPublishError
+    from llm_client import LLMError
 
     if isinstance(exc, BilibiliPublishError):
         return sanitize_text(str(exc), max_len=240)
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
         return "该日期的日报页面尚未发布或已移动。核对期号，稍后重试。"
     if (
-        isinstance(exc, (APIStatusError, APIConnectionError))
-        or isinstance(exc, KeyError)
-        and "MAGPIE_API_KEY" in str(exc)
+        isinstance(exc, (APIStatusError, APIConnectionError, LLMError))
+        or (
+            isinstance(exc, KeyError)
+            and ("MAGPIE_API_KEY" in str(exc) or "LLM_API_KEY" in str(exc))
+        )
     ):
-        return "Magpie 写稿请求失败。检查制作环境中的 Key、模型及网关连接后重试。"
+        return "大模型写稿请求失败。请检查「制作环境 → 文稿大模型」中的协议、Key、模型及网关连接后重试。"
     if isinstance(exc, httpx.HTTPError):
         return "日报连接失败。检查网络后重试。"
     failed = next(
@@ -303,7 +306,7 @@ def explain(exc, task):
     )
     return {
         "collect": "日报日期或页面结构不匹配，请核对期号。",
-        "write": "写稿失败，请检查 Magpie 配置和网关后重试。",
+        "write": "写稿失败，请检查大模型配置和网关连接后重试。",
         "evidence": "截图失败，请检查 Chrome、Node.js 和来源页面后重试。",
         "voice": "配音失败，请检查本机 TTS 权重、参考音频及磁盘空间。",
         "render": "视频合成失败，请检查 FFmpeg、素材及磁盘空间。",
@@ -419,8 +422,11 @@ def execute(root, task):
             day, key = eid.split("_")
             folder = root / day / key
         else:
+            from sources_config import effective_channel_profile
+
             langs = ("zh", "en") if lang == "both" else (lang,)
-            if channel == "ai":
+            eff_ch = effective_channel_profile(channel)
+            if eff_ch.source_kind == "hex2077":
                 folder = run_edition(
                     SimpleNamespace(date=date.fromisoformat(task["day"]), output_dir=root, html=None, topics_only=False),
                     languages=langs if kind == "prepare" else (),
@@ -476,13 +482,42 @@ def execute(root, task):
     return {"edition": eid, **film_result(eid, target, version, channel)}
 
 
-def drain(root, *, idle_seconds: float = 0.0):
-    from dotenv import load_dotenv
+def _read_idle_seconds(default: float = 240.0) -> float:
+    try:
+        return max(0.0, float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", str(default))))
+    except ValueError:
+        return default
 
+
+def _sync_env_file(env_path: Path, prev_keys: set[str]) -> set[str]:
+    from dotenv import dotenv_values
+
+    new_vals = dotenv_values(env_path) if env_path.is_file() else {}
+    for removed_k in prev_keys - set(new_vals.keys()):
+        os.environ.pop(removed_k, None)
+    for k, v in new_vals.items():
+        if v is not None:
+            os.environ[k] = v
+    if (
+        os.getenv("STUDIO_HF_HUB_CACHE_AUTO") == "1"
+        and "HF_HUB_CACHE" not in new_vals
+        and "HUGGINGFACE_HUB_CACHE" not in new_vals
+    ):
+        from hexmedia import resolve_hf_cache_dir
+
+        hub = str(resolve_hf_cache_dir())
+        os.environ["HF_HUB_CACHE"] = hub
+        os.environ["HUGGINGFACE_HUB_CACHE"] = hub
+    return set(new_vals.keys())
+
+
+def drain(root, *, idle_seconds: float = 0.0, use_env_idle: bool = False):
     import job_progress
 
     env_path = Path(__file__).with_name(".env")
-    load_dotenv(env_path)
+    tracked_env_keys = _sync_env_file(env_path, set())
+    if use_env_idle:
+        idle_seconds = _read_idle_seconds(240.0)
     store = TaskStore(root)
     with (store.directory / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -507,8 +542,10 @@ def drain(root, *, idle_seconds: float = 0.0):
                     time.sleep(0.3)
                     continue
                 idle_deadline = None
-                # Reload .env so hot-changed model / encoder settings apply immediately to warm worker.
-                load_dotenv(env_path, override=True)
+                # Sync .env (including removed keys) so hot changes apply immediately to warm worker.
+                tracked_env_keys = _sync_env_file(env_path, tracked_env_keys)
+                if use_env_idle:
+                    idle_seconds = _read_idle_seconds(240.0)
                 tid = task["id"]
                 job_progress.observer = partial(store.step, tid)
                 try:
@@ -542,8 +579,5 @@ def drain(root, *, idle_seconds: float = 0.0):
 
 
 if __name__ == "__main__":
-    try:
-        idle = max(0.0, float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", "240")))
-    except ValueError:
-        idle = 240.0
-    drain(Path(sys.argv[1]), idle_seconds=idle)
+    idle = _read_idle_seconds(240.0)
+    drain(Path(sys.argv[1]), idle_seconds=idle, use_env_idle=True)

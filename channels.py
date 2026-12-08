@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import fcntl
+import json
+import os
+import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from media_utils import ROOT, resolve_cache_dir
 
 DEFAULT_CHANNEL = "ai"
 
@@ -420,6 +429,64 @@ AUTO_FEEDS: tuple[FeedSpec, ...] = (
 )
 
 
+AI_DEFAULT_FEEDS: tuple[FeedSpec, ...] = (
+    FeedSpec(
+        url="https://openai.com/news/rss.xml",
+        name="OpenAI News",
+        section="产品与功能更新",
+        tier="official",
+    ),
+    FeedSpec(
+        url="https://deepmind.google/blog/rss.xml",
+        name="Google DeepMind",
+        section="前沿研究",
+        tier="official",
+    ),
+    FeedSpec(
+        url="https://huggingface.co/blog/feed.xml",
+        name="Hugging Face Blog",
+        section="开源TOP项目",
+        tier="official",
+    ),
+    FeedSpec(
+        url="https://techcrunch.com/category/artificial-intelligence/feed/",
+        name="TechCrunch AI",
+        section="行业展望与社会影响",
+        exclude_deals=True,
+    ),
+    FeedSpec(
+        url="https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+        name="The Verge AI",
+        section="产品与功能更新",
+        exclude_deals=True,
+    ),
+    FeedSpec(
+        url="https://www.technologyreview.com/feed/",
+        name="MIT Tech Review",
+        section="前沿研究",
+    ),
+    FeedSpec(
+        url="https://simonwillison.net/atom/everything/",
+        name="Simon Willison",
+        section="开源TOP项目",
+    ),
+    FeedSpec(
+        url="https://hn.algolia.com/api/v1/search",
+        name="Hacker News",
+        section="行业展望与社会影响",
+        kind="hn_api",
+        require_topic=True,
+    ),
+    FeedSpec(
+        url="https://api.github.com/search/repositories",
+        name="GitHub Trending",
+        section="开源TOP项目",
+        kind="github_repos_api",
+        require_topic=True,
+    ),
+)
+
+
 CHANNELS: dict[str, ChannelProfile] = {
     "ai": ChannelProfile(
         id="ai",
@@ -468,6 +535,14 @@ CHANNELS: dict[str, ChannelProfile] = {
         title_role_en="a top YouTube tech & AI channel strategist",
         example_tags_zh=("AI日报", "OpenAI"),
         example_tags_en=("AI News", "OpenAI"),
+        topic_pattern_en=r"\b(?:ai|llm|gpt|claude|gemini|openai|anthropic|deepmind|deepseek|qwen|llama|mistral|model|agent|inference|rag|diffusion|transformer|robotics|open[- ]source)\b",
+        topic_pattern_zh=r"AI|大模型|模型|智能体|Agent|OpenAI|Claude|Gemini|DeepSeek|千问|Qwen|开源|算力|推理|微调|多模态|芯片|具身",
+        scope_zh="大模型产品更新、AI 前沿研究、行业与商业影响、开源 AI 项目",
+        scope_en="AI product launches, frontier research, industry shifts, and open-source releases",
+        curation_rules_zh=(
+            "2. section 必须严格从以下栏目中选一个：{sections}。4 个栏目尽量均衡分配，每个栏目尽量选 2 至 4 条（大模型/AI 产品与 API 更新归入「产品与功能更新」；论文与技术突破归入「前沿研究」；行业政策、投融资与商业影响归入「行业展望与社会影响」；开源模型与 GitHub 项目归入「开源TOP项目」）。单个来源（source）最多选 4 条。\n"
+            "3. 剔除纯促销导购、与 AI/科技无关的娱乐八卦及无实质更新的灌水帖；优先挑选官方发布与权威技术一手报道。"
+        ),
     ),
     "hardtech": ChannelProfile(
         id="hardtech",
@@ -665,45 +740,328 @@ CHANNELS: dict[str, ChannelProfile] = {
     ),
 }
 
+BUILTIN_CHANNELS = CHANNELS
+_CHANNEL_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_CUSTOM_CHANNELS_CACHE: dict[str, Any] = {"sig": None, "data": {}}
+
+
+def resolve_channels_config_path() -> Path:
+    raw = os.getenv("STUDIO_CHANNELS_CONFIG", "").strip()
+    if raw:
+        cand = Path(raw).expanduser()
+        return (cand if cand.is_absolute() else (ROOT / cand)).resolve()
+    return (resolve_cache_dir(ROOT) / "config" / "channels.json").resolve()
+
+
+class CustomChannelCreate(BaseModel):
+    id: str = Field(min_length=2, max_length=24)
+    label_zh: str = Field(min_length=1, max_length=32)
+    label_en: str = Field(default="", max_length=48)
+    accent: str = Field(default="#007aff")
+    sections: list[str] = Field(min_length=1, max_length=6)
+    scope_zh: str = Field(default="", max_length=200)
+    douyin_tags: str = Field(default="", max_length=160)
+    default_opening: str = Field(default="", max_length=200)
+    default_closing: str = Field(default="", max_length=200)
+    default_en_voice: Literal["Ryan", "Aiden", "Serena", "Vivian"] = "Ryan"
+    topic_pattern_en: str = Field(default="", max_length=400)
+    topic_pattern_zh: str = Field(default="", max_length=400)
+    feeds: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _validate_id(cls, value: Any) -> str:
+        cid = str(value or "").strip().lower()
+        if not _CHANNEL_ID_RE.match(cid):
+            raise ValueError("频道 ID 须为 2–24 位小写字母、数字、- 或 _，且以字母开头")
+        if cid in CHANNELS or cid in ("all", "default"):
+            raise ValueError(f"频道 ID「{cid}」为内置保留标识")
+        return cid
+
+    @field_validator("label_zh", "label_en", "scope_zh", "douyin_tags", "default_opening", "default_closing", "topic_pattern_en", "topic_pattern_zh", mode="before")
+    @classmethod
+    def _clean_str(cls, value: Any) -> str:
+        text = str(value or "").strip()
+        if any(ch in text for ch in ("\r", "\n", "\x00")):
+            raise ValueError("配置项不能包含换行符")
+        return text
+
+    @field_validator("accent", mode="before")
+    @classmethod
+    def _validate_accent(cls, value: Any) -> str:
+        text = str(value or "#007aff").strip()
+        if not _HEX_COLOR_RE.match(text):
+            raise ValueError("主题色须为 #RRGGBB 十六进制颜色")
+        return text.lower()
+
+    @field_validator("sections", mode="before")
+    @classmethod
+    def _clean_sections(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            items = [s.strip() for s in re.split(r"[,，/、\n]+", value) if s.strip()]
+        elif isinstance(value, list):
+            items = [str(s or "").strip() for s in value if str(s or "").strip()]
+        else:
+            items = []
+        unique = list(dict.fromkeys(items))
+        if not unique:
+            raise ValueError("请至少填写 1 个新闻栏目名称")
+        return unique[:6]
+
+
+def _build_custom_profile(raw: dict[str, Any]) -> ChannelProfile | None:
+    try:
+        cid = str(raw.get("id") or "").strip().lower()
+        if not _CHANNEL_ID_RE.match(cid) or cid in CHANNELS:
+            return None
+        label_zh = str(raw.get("label_zh") or "").strip() or cid
+        label_en = str(raw.get("label_en") or "").strip() or f"{cid.upper()} Daily"
+        accent = str(raw.get("accent") or "#007aff").strip()
+        if not _HEX_COLOR_RE.match(accent):
+            accent = "#007aff"
+        sections = tuple(
+            dict.fromkeys(
+                str(s).strip()
+                for s in (raw.get("sections") or ["要闻"])
+                if str(s).strip()
+            )
+        ) or ("要闻",)
+        scope_zh = str(raw.get("scope_zh") or "").strip() or f"{label_zh}领域核心新闻、产品发布与行业动态"
+        douyin_tags = str(raw.get("douyin_tags") or "").strip() or f"#{label_zh}"
+        default_opening = (
+            str(raw.get("default_opening") or "").strip()
+            or f"欢迎收看今天的{label_zh}，我们来关注最新核心动态。"
+        )
+        default_closing = (
+            str(raw.get("default_closing") or "").strip()
+            or f"今天的{label_zh}就到这里。感谢收看，我们下期再见。"
+        )
+        default_en_voice = str(raw.get("default_en_voice") or "Ryan").strip()
+        if default_en_voice not in ("Ryan", "Aiden", "Serena", "Vivian"):
+            default_en_voice = "Ryan"
+        palette = (accent, "#0f766e", "#5b3fd9", "#a33d24", "#2a5ec4")
+        section_colors = {sec: palette[i % len(palette)] for i, sec in enumerate(sections)}
+        feeds: list[FeedSpec] = []
+        for f in raw.get("feeds") or []:
+            if not isinstance(f, dict):
+                continue
+            url = str(f.get("url") or "").strip()
+            name = str(f.get("name") or "").strip()
+            if not url.startswith(("http://", "https://")) or not name:
+                continue
+            kind = str(f.get("kind") or "rss").strip()
+            if kind not in ("rss", "spaceflight_api", "github_repos_api", "hn_api"):
+                kind = "rss"
+            tier = "official" if f.get("tier") == "official" else "media"
+            feeds.append(
+                FeedSpec(
+                    url=url,
+                    name=name,
+                    section=str(f.get("section") or sections[0]).strip() or sections[0],
+                    kind=kind,  # type: ignore[arg-type]
+                    tier=tier,  # type: ignore[arg-type]
+                    require_topic=bool(f.get("require_topic")),
+                    exclude_deals=bool(f.get("exclude_deals")),
+                )
+            )
+        return ChannelProfile(
+            id=cid,
+            storage_subdir=cid,
+            label_zh=label_zh,
+            label_en=label_en,
+            bookend_title_zh=label_zh,
+            bookend_title_en=label_en,
+            source_label_zh="多源 RSS / API 订阅精选",
+            source_label_en="Multi-source RSS / API Curation",
+            source_kind="multi_source",
+            palette=palette,
+            ui_accent=accent,
+            cyber_palette=palette[:4],
+            section_colors=section_colors,
+            sections=sections,
+            section_en={sec: sec for sec in sections} | {"要闻": "Top Stories"},
+            section_short={sec: sec[:6] for sec in sections},
+            default_opening=default_opening,
+            default_closing=default_closing,
+            default_opening_en=f"Welcome to {label_en}. Let's review today's top stories.",
+            default_closing_en=f"That's all for today's {label_en}. Thanks for watching.",
+            dynamic_topic_zh=label_zh,
+            dynamic_topic_en=label_en,
+            default_en_voice=default_en_voice,  # type: ignore[arg-type]
+            douyin_tags=douyin_tags,
+            title_role_zh=f"B 站的中文{label_zh}栏目（聚焦{scope_zh}）",
+            title_role_en=f"a YouTube daily news strategist covering {label_en}",
+            topic_pattern_en=str(raw.get("topic_pattern_en") or "").strip(),
+            topic_pattern_zh=str(raw.get("topic_pattern_zh") or "").strip(),
+            scope_zh=scope_zh,
+            scope_en=label_en,
+            curation_rules_zh=(
+                "2. section 必须严格从以下栏目中选一个：{sections}。各栏目尽量均衡分配，单个来源最多选 4 条。\n"
+                f"3. 聚焦{scope_zh}，剔除无关营销广告与水文。"
+            ),
+            feeds=tuple(feeds),
+        )
+    except Exception:
+        return None
+
+
+def load_custom_channels() -> dict[str, ChannelProfile]:
+    path = resolve_channels_config_path()
+    try:
+        st = path.stat()
+        sig = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        _CUSTOM_CHANNELS_CACHE["sig"] = None
+        _CUSTOM_CHANNELS_CACHE["data"] = {}
+        return {}
+    if _CUSTOM_CHANNELS_CACHE["sig"] == sig:
+        return dict(_CUSTOM_CHANNELS_CACHE["data"])
+    try:
+        raw = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    loaded: dict[str, ChannelProfile] = {}
+    if isinstance(raw, dict):
+        for cid, entry in raw.items():
+            if isinstance(entry, dict):
+                prof = _build_custom_profile({**entry, "id": cid})
+                if prof is not None:
+                    loaded[prof.id] = prof
+    _CUSTOM_CHANNELS_CACHE["sig"] = sig
+    _CUSTOM_CHANNELS_CACHE["data"] = loaded
+    return dict(loaded)
+
+
+def _write_custom_channels_raw(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as f:
+            tmp_path = Path(f.name)
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        tmp_path.replace(path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    _CUSTOM_CHANNELS_CACHE["sig"] = None
+
+
+def is_builtin_channel(channel_id: str) -> bool:
+    return channel_id in CHANNELS
+
+
+def all_channels() -> dict[str, ChannelProfile]:
+    """Return built-in channels merged with runtime-defined custom channels."""
+    merged = dict(CHANNELS)
+    merged.update(load_custom_channels())
+    return merged
+
+
+def create_custom_channel(spec: CustomChannelCreate) -> ChannelProfile:
+    path = resolve_channels_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            raw = json.loads(path.read_bytes()) if path.is_file() else {}
+            if not isinstance(raw, dict):
+                raw = {}
+        except (OSError, ValueError):
+            raw = {}
+        if spec.id in CHANNELS or spec.id in raw:
+            raise ValueError(f"频道 ID「{spec.id}」已存在")
+        entry = spec.model_dump()
+        prof = _build_custom_profile(entry)
+        if prof is None:
+            raise ValueError("自定义频道配置无效")
+        raw[spec.id] = entry
+        _write_custom_channels_raw(path, raw)
+    return prof
+
+
+def delete_custom_channel(channel_id: str) -> None:
+    cid = (channel_id or "").strip()
+    if cid in CHANNELS:
+        raise ValueError("内置频道不可删除")
+    path = resolve_channels_config_path()
+    if not path.is_file():
+        raise ValueError(f"未找到自定义频道：{cid}")
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            raw = json.loads(path.read_bytes())
+            if not isinstance(raw, dict) or cid not in raw:
+                raise ValueError(f"未找到自定义频道：{cid}")
+            raw.pop(cid, None)
+            if raw:
+                _write_custom_channels_raw(path, raw)
+            else:
+                path.unlink(missing_ok=True)
+                _CUSTOM_CHANNELS_CACHE["sig"] = None
+        except ValueError:
+            raise
+        except OSError as exc:
+            raise ValueError(f"删除自定义频道失败：{exc}") from exc
+
 
 def get_channel(channel_id: str | None = None) -> ChannelProfile:
     """Return a registered channel profile or raise ValueError for unknown IDs."""
+    channels = all_channels()
     cid = (channel_id or DEFAULT_CHANNEL).strip() or DEFAULT_CHANNEL
-    if cid not in CHANNELS:
-        raise ValueError(f"未知频道：{cid}（可选：{', '.join(CHANNELS)}）")
-    return CHANNELS[cid]
+    if cid not in channels:
+        raise ValueError(f"未知频道：{cid}（可选：{', '.join(channels)}）")
+    return channels[cid]
 
 
 def channel_for_brief(brief) -> ChannelProfile:
     """Resolve the ChannelProfile referenced by a Brief instance or mapping."""
+    channels = all_channels()
     cid = (
         brief.get("channel")
         if isinstance(brief, dict)
         else getattr(brief, "channel", None)
     )
-    if cid in CHANNELS:
-        return CHANNELS[cid]
-    return CHANNELS[DEFAULT_CHANNEL]
+    if cid in channels:
+        return channels[cid]
+    return channels[DEFAULT_CHANNEL]
 
 
 def channel_for_root(root: Path | str) -> ChannelProfile:
     """Infer the channel profile from an output root directory name."""
+    channels = all_channels()
     name = Path(root).resolve().name
-    for ch in CHANNELS.values():
+    for ch in channels.values():
         if name in (ch.storage_subdir, ch.id):
             return ch
-    return CHANNELS[DEFAULT_CHANNEL]
+    return channels[DEFAULT_CHANNEL]
 
 
 def channel_metadata(ch: ChannelProfile) -> dict:
     """Serialize channel display metadata for the local editor API."""
+    source_kind = ch.source_kind
+    source_label = ch.source_label_zh
+    try:
+        from sources_config import effective_channel_profile
+
+        eff = effective_channel_profile(ch.id)
+        source_kind = eff.source_kind
+        if ch.id == "ai" and source_kind == "multi_source":
+            source_label = "多源 AI RSS / GitHub / HN 精选"
+    except Exception:
+        pass
     return {
         "id": ch.id,
         "label": ch.label_zh,
         "label_en": ch.label_en,
-        "source_label": ch.source_label_zh,
-        "source_kind": ch.source_kind,
+        "source_label": source_label,
+        "source_kind": source_kind,
         "accent": ch.ui_accent or ch.palette[0],
         "douyin_tags": ch.douyin_tags,
         "sections": list(ch.sections),
+        "builtin": is_builtin_channel(ch.id),
     }

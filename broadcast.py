@@ -17,12 +17,12 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 from huggingface_hub import try_to_load_from_cache
-from open_vivid_dub.atoms.render import SubtitleCue, write_srt_file
-from open_vivid_dub.media_tools import resolve_ffmpeg
 
 from artwork import spaced_text
 from editorial import Beat
+from hexmedia import aligner_model_id, resolve_hf_cache_dir
 from job_progress import report, stage
+from media_utils import SubtitleCue, resolve_ffmpeg, write_srt_file
 from narration import CUSTOM_VOICE, CUSTOM_REVISION, read_pcm
 from studio import W, H, Shot, envelope, text_bitmap
 
@@ -433,17 +433,30 @@ def export_broadcast(
     is_en = effective_lang == "en"
     report("render", done=0, total=len(paths), note="正在对齐字幕和配音")
     aligner = None
-    weights = try_to_load_from_cache(
-        "mlx-community/Qwen3-ForcedAligner-0.6B-8bit", "model.safetensors"
-    )
-    if not isinstance(weights, str):
-        home_hub = Path.home() / ".cache" / "huggingface" / "hub"
-        if home_hub.is_dir():
+    aligner_repo = aligner_model_id()
+    local_aligner = Path(aligner_repo).expanduser()
+    if local_aligner.is_dir() and (local_aligner / "model.safetensors").is_file():
+        weights: str | None = str(local_aligner.resolve() / "model.safetensors")
+    else:
+        weights = try_to_load_from_cache(aligner_repo, "model.safetensors")
+        if not isinstance(weights, str) and (
+            os.getenv("HF_HUB_CACHE", "").strip()
+            or os.getenv("HUGGINGFACE_HUB_CACHE", "").strip()
+            or os.getenv("HF_HOME", "").strip()
+        ):
             weights = try_to_load_from_cache(
-                "mlx-community/Qwen3-ForcedAligner-0.6B-8bit",
+                aligner_repo,
                 "model.safetensors",
-                cache_dir=str(home_hub),
+                cache_dir=str(resolve_hf_cache_dir()),
             )
+        if not isinstance(weights, str):
+            home_hub = Path.home() / ".cache" / "huggingface" / "hub"
+            if home_hub.is_dir():
+                weights = try_to_load_from_cache(
+                    aligner_repo,
+                    "model.safetensors",
+                    cache_dir=str(home_hub),
+                )
     if isinstance(weights, str):
         from mlx_audio.stt import load
 

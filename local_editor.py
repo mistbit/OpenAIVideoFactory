@@ -1,10 +1,13 @@
 """Local editorial workspace for Hex2077 issues and their production assets."""
 
+import base64
 import fcntl
 import hashlib
 import json
 import os
+import plistlib
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,12 +20,14 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
+from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import bilibili_publish
 from bilibili_publish import (
     QR_LOGIN_MANAGER,
     BilibiliPublishConfig,
@@ -39,28 +44,43 @@ from bilibili_publish import (
     resolve_cookies_path,
     save_bilibili_config,
 )
+import llm_client
+import media_utils
+import model_hub
+import sources_config
+import tts_backends
+import xnews
 from channels import (
     CHANNELS,
+    CustomChannelCreate,
     DEFAULT_CHANNEL,
+    all_channels,
     channel_for_brief,
     channel_for_root,
     channel_metadata,
+    create_custom_channel,
+    delete_custom_channel,
     get_channel,
+    is_builtin_channel,
 )
 from digest import localize_section
 from editorial import Brief, Script, generate_edition_titles, save_json
 from hexmedia import (
-    EN_MODEL,
-    EN_REVISION,
-    MODEL,
-    REVISION,
     ROOT,
+    aligner_model_id,
     anchor_audio,
+    en_tts_spec,
+    resolve_hf_cache_dir,
     verify_film,
     voice_cache_name,
+    zh_ref_audio_path,
+    zh_ref_text,
+    zh_tts_spec,
 )
 from job_progress import report
-from maintenance import cleanup_storage, disk_summary
+from llm_client import LLM_PRESETS, resolve_llm_config
+from maintenance import cleanup_storage, disk_summary, resolve_cache_dir
+from media_utils import resolve_ffmpeg
 from pipeline_tasks import STAGES, TaskStore, read_worker_logs, sanitize_text
 from program_audio import ProgramSettings, TURN_FILE, load_program
 from video_targets import TARGETS, TargetId, daily_targets, full_target
@@ -390,25 +410,66 @@ def waveform(path, modified):
     return {"seconds": seconds, "peaks": peaks.round(3).tolist()}
 
 
-def _update_env_file(env_path: Path, updates: dict[str, str]):
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.is_file() else []
-    remaining = dict(updates)
-    out = []
-    for line in lines:
-        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
-        if m and m.group(1) in remaining:
-            key = m.group(1)
-            out.append(f"{key}={remaining.pop(key)}")
-        else:
-            out.append(line)
-    for key, value in remaining.items():
-        out.append(f"{key}={value}")
-    env_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=env_path.parent, delete=False
-    ) as f:
-        f.write("\n".join(out) + "\n")
-    Path(f.name).replace(env_path)
+def _format_env_value(value: str) -> str:
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError("环境变量值不能包含换行符")
+    if value == "":
+        return ""
+    if any(ch.isspace() or ch in ("#", '"', "'", "$", "`", "\\") for ch in value):
+        if "'" not in value:
+            return f"'{value}'"
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return value
+
+
+def _update_env_file(
+    env_path: Path, updates: dict[str, str], *, remove: set[str] | None = None
+):
+    resolved_env = Path(env_path).resolve()
+    lock_dir = (
+        (resolve_cache_dir(ROOT) / "run")
+        if resolved_env.parent == ROOT.resolve()
+        else resolved_env.parent
+    )
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    remove_keys = set(remove or ())
+    with (lock_dir / ".env.lock").open("a") as env_lock:
+        fcntl.flock(env_lock, fcntl.LOCK_EX)
+        lines = resolved_env.read_text(encoding="utf-8").splitlines() if resolved_env.is_file() else []
+        remaining = {k: v for k, v in updates.items() if k not in remove_keys}
+        written: set[str] = set()
+        out = []
+        for line in lines:
+            m = re.match(r"^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=.*$", line)
+            if m and m.group(2) in remove_keys:
+                continue
+            if m and m.group(2) in remaining:
+                prefix = m.group(1) or ""
+                key = m.group(2)
+                val = remaining.pop(key)
+                written.add(key)
+                out.append(f"{prefix}{key}={_format_env_value(val)}")
+            elif m and m.group(2) in written:
+                continue
+            else:
+                out.append(line)
+        for key, value in remaining.items():
+            out.append(f"{key}={_format_env_value(value)}")
+        resolved_env.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=resolved_env.parent, delete=False
+            ) as f:
+                tmp_path = Path(f.name)
+                f.write("\n".join(out) + "\n")
+            os.chmod(tmp_path, 0o600)
+            tmp_path.replace(resolved_env)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
 
 
 class Edit(BaseModel):
@@ -437,11 +498,321 @@ class Task(BaseModel):
     publish: dict | None = None
 
 
+def _check_no_newlines(value: str | None) -> str | None:
+    if value is not None and any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError("配置项不能包含换行符")
+    return value
+
+
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return _check_no_newlines(str(value)).strip()
+
+
+def _clean_optional_url(
+    value: str | None,
+    *,
+    label: str,
+    allow_empty: bool = False,
+    schemes: tuple[str, ...] = ("http://", "https://"),
+) -> str | None:
+    if value is None:
+        return None
+    text = _check_no_newlines(str(value)).strip().rstrip("/")
+    if not text:
+        if allow_empty:
+            return ""
+        raise ValueError(f"{label}不能为空")
+    if not text.startswith(schemes):
+        scheme_hint = " 或 ".join(schemes)
+        raise ValueError(f"{label}必须以 {scheme_hint} 开头")
+    return text
+
+
+_CLEARABLE_ENV_FIELDS: tuple[tuple[str, str], ...] = (
+    ("hf_endpoint", "HF_ENDPOINT"),
+    ("hf_home", "HF_HOME"),
+    ("zh_tts_model", "STUDIO_ZH_TTS_MODEL"),
+    ("zh_tts_revision", "STUDIO_ZH_TTS_REVISION"),
+    ("en_tts_model", "STUDIO_EN_TTS_MODEL"),
+    ("en_tts_revision", "STUDIO_EN_TTS_REVISION"),
+    ("aligner_model", "STUDIO_ALIGNER_MODEL"),
+    ("zh_ref_audio", "STUDIO_ZH_REF_AUDIO"),
+    ("zh_ref_text", "STUDIO_ZH_REF_TEXT"),
+    ("tts_base_url", "STUDIO_TTS_BASE_URL"),
+    ("tts_model", "STUDIO_TTS_MODEL"),
+    ("tts_zh_voice", "STUDIO_TTS_ZH_VOICE"),
+    ("tts_en_voice", "STUDIO_TTS_EN_VOICE"),
+    ("tts_edge_zh_voice", "STUDIO_TTS_EDGE_ZH_VOICE"),
+    ("tts_edge_en_voice", "STUDIO_TTS_EDGE_EN_VOICE"),
+    ("output_dir", "STUDIO_OUTPUT_DIR"),
+    ("cache_dir", "STUDIO_CACHE_DIR"),
+    ("sources_config", "STUDIO_SOURCES_CONFIG"),
+    ("ffmpeg_bin", "OVD_FFMPEG_BIN"),
+    ("ffprobe_bin", "OVD_FFPROBE_BIN"),
+    ("biliup_bin", "BILIUP_BIN"),
+    ("biliup_cookies", "BILIUP_COOKIES"),
+    ("http_proxy", "HTTP_PROXY"),
+    ("https_proxy", "HTTPS_PROXY"),
+    ("no_proxy", "NO_PROXY"),
+    ("x_accounts", "STUDIO_X_ACCOUNTS"),
+)
+
+
 class RuntimeSettingsUpdate(BaseModel):
-    magpie_model: str | None = Field(default=None, min_length=1, max_length=160)
+    # Canonical multi-protocol LLM config
+    llm_provider: Literal["openai", "anthropic", "gemini"] | None = None
+    llm_base_url: str | None = Field(default=None, max_length=300)
+    llm_api_key: str | None = Field(default=None, max_length=400)
+    clear_llm_api_key: bool = False
+    llm_model: str | None = Field(default=None, max_length=160)
+    llm_reasoning_effort: Literal["low", "medium", "high", "off"] | None = None
+    llm_max_tokens: int | None = Field(default=None, ge=1024, le=32768)
+
+    # Backwards-compatible Magpie aliases
+    magpie_base_url: str | None = Field(default=None, max_length=300)
+    magpie_api_key: str | None = Field(default=None, max_length=400)
+    magpie_model: str | None = Field(default=None, max_length=160)
     magpie_reasoning_effort: Literal["low", "medium", "high", "off"] | None = None
+
+    # HuggingFace / TTS Backend / Aligner / Voice Reference
+    hf_endpoint: str | None = Field(default=None, max_length=300)
+    hf_home: str | None = Field(default=None, max_length=400)
+    zh_tts_model: str | None = Field(default=None, max_length=240)
+    zh_tts_revision: str | None = Field(default=None, max_length=120)
+    en_tts_model: str | None = Field(default=None, max_length=240)
+    en_tts_revision: str | None = Field(default=None, max_length=120)
+    aligner_model: str | None = Field(default=None, max_length=240)
+    zh_ref_audio: str | None = Field(default=None, max_length=400)
+    zh_ref_text: str | None = Field(default=None, max_length=500)
+    tts_provider: Literal["mlx", "openai", "edge", "http"] | None = None
+    tts_base_url: str | None = Field(default=None, max_length=300)
+    tts_api_key: str | None = Field(default=None, max_length=400)
+    clear_tts_api_key: bool = False
+    tts_model: str | None = Field(default=None, max_length=160)
+    tts_zh_voice: str | None = Field(default=None, max_length=120)
+    tts_en_voice: str | None = Field(default=None, max_length=120)
+    tts_edge_zh_voice: str | None = Field(default=None, max_length=120)
+    tts_edge_en_voice: str | None = Field(default=None, max_length=120)
+
+    # Paths & External Binaries
+    output_dir: str | None = Field(default=None, max_length=400)
+    cache_dir: str | None = Field(default=None, max_length=400)
+    sources_config: str | None = Field(default=None, max_length=400)
+    ffmpeg_bin: str | None = Field(default=None, max_length=400)
+    ffprobe_bin: str | None = Field(default=None, max_length=400)
+    biliup_bin: str | None = Field(default=None, max_length=400)
+    biliup_cookies: str | None = Field(default=None, max_length=400)
+
+    # Render, Capture & Worker
     video_encoder: Literal["auto", "videotoolbox", "libx264"] | None = None
+    vt_quality: int | None = Field(default=None, ge=30, le=100)
     capture_skip_hosts: str | None = Field(default=None, max_length=400)
+    capture_timeout_ms: int | None = Field(default=None, ge=3000, le=120000)
+    worker_idle_seconds: int | None = Field(default=None, ge=0, le=3600)
+
+    # Proxy & X/Twitter API
+    http_proxy: str | None = Field(default=None, max_length=300)
+    https_proxy: str | None = Field(default=None, max_length=300)
+    no_proxy: str | None = Field(default=None, max_length=400)
+    x_provider: Literal["auto", "official", "twitterapi-io"] | None = None
+    x_bearer_token: str | None = Field(default=None, max_length=400)
+    clear_x_bearer_token: bool = False
+    twitterapi_io_key: str | None = Field(default=None, max_length=400)
+    clear_twitterapi_io_key: bool = False
+    x_accounts: str | None = Field(default=None, max_length=600)
+
+    @field_validator("magpie_model", "llm_model", mode="before")
+    @classmethod
+    def _validate_model(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        if not text:
+            raise ValueError("写稿模型名称不能为空")
+        return text
+
+    @field_validator("magpie_base_url", "llm_base_url", mode="before")
+    @classmethod
+    def _validate_base_url(cls, value):
+        return _clean_optional_url(value, label="LLM 网关地址", allow_empty=False)
+
+    @field_validator("hf_endpoint", "tts_base_url", mode="before")
+    @classmethod
+    def _validate_hf_or_tts_endpoint(cls, value):
+        return _clean_optional_url(value, label="服务或镜像地址", allow_empty=True)
+
+    @field_validator("http_proxy", "https_proxy", mode="before")
+    @classmethod
+    def _validate_proxy_url(cls, value):
+        return _clean_optional_url(
+            value,
+            label="网络代理地址",
+            allow_empty=True,
+            schemes=("http://", "https://", "socks5://", "socks5h://", "socks4://"),
+        )
+
+    @field_validator(
+        "magpie_api_key",
+        "llm_api_key",
+        "tts_api_key",
+        "x_bearer_token",
+        "twitterapi_io_key",
+        mode="before",
+    )
+    @classmethod
+    def _validate_secret_key(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        return text or None
+
+    @field_validator(
+        "hf_home",
+        "zh_tts_model",
+        "zh_tts_revision",
+        "en_tts_model",
+        "en_tts_revision",
+        "aligner_model",
+        "zh_ref_audio",
+        "zh_ref_text",
+        "tts_model",
+        "tts_zh_voice",
+        "tts_en_voice",
+        "tts_edge_zh_voice",
+        "tts_edge_en_voice",
+        "output_dir",
+        "cache_dir",
+        "sources_config",
+        "ffmpeg_bin",
+        "ffprobe_bin",
+        "biliup_bin",
+        "biliup_cookies",
+        "no_proxy",
+        mode="before",
+    )
+    @classmethod
+    def _validate_optional_text_fields(cls, value):
+        return _clean_optional_text(value)
+
+    @field_validator("x_accounts", mode="before")
+    @classmethod
+    def _validate_x_accounts(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        if not text:
+            return ""
+        accounts = []
+        for raw in re.split(r"[,，\s]+", text):
+            handle = raw.strip().lstrip("@")
+            if not handle:
+                continue
+            if "#" in handle or any(ch.isspace() for ch in handle):
+                raise ValueError("X 观察账号名不能包含空格或 #")
+            accounts.append(handle)
+        return ", ".join(dict.fromkeys(accounts))
+
+    @field_validator("capture_skip_hosts", mode="before")
+    @classmethod
+    def _validate_skip_hosts(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        if not text:
+            return ""
+        hosts = []
+        for raw in re.split(r"[,，]+", text):
+            token = raw.strip()
+            if not token:
+                continue
+            if any(ch.isspace() or ch == "#" for ch in token):
+                raise ValueError("截图跳过域名不能包含空格或 #")
+            hosts.append(token)
+        return ", ".join(dict.fromkeys(hosts))
+
+
+class MagpieTestRequest(BaseModel):
+    provider: Literal["openai", "anthropic", "gemini"] | None = None
+    model: str | None = Field(default=None, max_length=160)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=400)
+
+    @field_validator("model", "api_key", mode="before")
+    @classmethod
+    def _clean_optional_text(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        return text or None
+
+    @field_validator("base_url", mode="before")
+    @classmethod
+    def _clean_base_url(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip().rstrip("/")
+        if not text:
+            return None
+        if not text.startswith(("http://", "https://")):
+            raise ValueError("LLM 网关地址必须以 http:// 或 https:// 开头")
+        return text
+
+
+class ModelDownloadRequest(BaseModel):
+    target_id: Literal["zh_tts", "en_tts", "aligner", "all_required", "all"] = "all_required"
+
+
+class TTSTestRequest(BaseModel):
+    provider: Literal["mlx", "openai", "edge", "http"] | None = None
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=400)
+    model: str | None = Field(default=None, max_length=160)
+    zh_voice: str | None = Field(default=None, max_length=120)
+    edge_zh_voice: str | None = Field(default=None, max_length=120)
+
+    @field_validator("base_url", mode="before")
+    @classmethod
+    def _clean_tts_base_url(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip().rstrip("/")
+        if not text:
+            return None
+        if not text.startswith(("http://", "https://")):
+            raise ValueError("TTS 接口地址必须以 http:// 或 https:// 开头")
+        return text
+
+    @field_validator("api_key", "model", "zh_voice", "edge_zh_voice", mode="before")
+    @classmethod
+    def _clean_tts_opt_text(cls, value):
+        if value is None:
+            return None
+        text = _check_no_newlines(str(value)).strip()
+        return text or None
+
+
+class RefAudioUploadRequest(BaseModel):
+    filename: str = Field(default="reference.wav", min_length=1, max_length=160)
+    data_base64: str = Field(min_length=8, max_length=15_000_000)
+
+    @field_validator("filename", mode="before")
+    @classmethod
+    def _clean_filename(cls, value):
+        text = _check_no_newlines(str(value or "reference.wav")).strip()
+        return Path(text).name or "reference.wav"
+
+
+class ScheduleInstallRequest(BaseModel):
+    channel: str = DEFAULT_CHANNEL
+    hour: int = Field(default=9, ge=0, le=23)
+    minute: int = Field(default=30, ge=0, le=59)
+    mode: Literal["prepare", "daily"] = "prepare"
+
+
+class ScheduleChannelRequest(BaseModel):
+    channel: str = DEFAULT_CHANNEL
 
 
 class CleanupRequest(BaseModel):
@@ -462,7 +833,7 @@ class TitleSelectRequest(BaseModel):
     lang: Literal["zh", "en"] = "zh"
 
 
-def create_app(root, *, channel_roots: dict[str, Path] | None = None):
+def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: Path | None = None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     default_ch = channel_for_root(root)
@@ -484,9 +855,71 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
     )
     lock = threading.RLock()
+
+    def _active_env_file() -> Path:
+        return Path(env_file) if env_file is not None else ENV_FILE
+
+    def _env_sig(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    init_env = _active_env_file()
+    env_state: dict = {
+        "path": init_env,
+        "sig": _env_sig(init_env),
+        "keys": set(dotenv_values(init_env).keys()) if init_env.is_file() else set(),
+        "restart_required": False,
+    }
+
+    def root_for_channel(cid: str) -> Path:
+        if cid in roots:
+            return roots[cid]
+        ch_obj = get_channel(cid)
+        if root.name == default_ch.storage_subdir:
+            p = (root.parent / ch_obj.storage_subdir).resolve()
+        else:
+            p = (root / ".channels" / ch_obj.id).resolve()
+        roots[cid] = p
+        return p
+
+    def all_channel_roots_map() -> dict[str, Path]:
+        return {cid: root_for_channel(cid) for cid in all_channels()}
+
+    def _sync_auto_hf_hub_cache() -> None:
+        if (
+            os.getenv("STUDIO_HF_HUB_CACHE_AUTO", "").strip() == "1"
+            and "HF_HUB_CACHE" not in env_state["keys"]
+            and "HUGGINGFACE_HUB_CACHE" not in env_state["keys"]
+        ):
+            hub = str(resolve_hf_cache_dir())
+            os.environ["HF_HUB_CACHE"] = hub
+            os.environ["HUGGINGFACE_HUB_CACHE"] = hub
+
+    def _reload_env_if_changed() -> None:
+        path = _active_env_file()
+        sig = _env_sig(path)
+        with lock:
+            same_path = path == env_state["path"]
+            if same_path and sig == env_state["sig"]:
+                return
+            new_vals = dotenv_values(path) if path.is_file() else {}
+            if same_path:
+                for removed_k in env_state["keys"] - set(new_vals.keys()):
+                    os.environ.pop(removed_k, None)
+            for k, v in new_vals.items():
+                if v is not None:
+                    os.environ[k] = v
+            env_state["path"] = path
+            env_state["sig"] = sig
+            env_state["keys"] = set(new_vals.keys())
+            _sync_auto_hf_hub_cache()
+
     stores: dict[str, TaskStore] = {default_ch.id: TaskStore(roots[default_ch.id])}
     stores[default_ch.id].recover_if_needed()
-    for cid, ch_root in roots.items():
+    for cid, ch_root in list(roots.items()):
         if cid not in stores and (ch_root / ".tasks" / "history.sqlite3").is_file():
             stores[cid] = TaskStore(ch_root)
             stores[cid].recover_if_needed()
@@ -496,7 +929,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             ch_obj = get_channel(channel or DEFAULT_CHANNEL)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        ch_root = roots.get(ch_obj.id) or (root / ".channels" / ch_obj.id).resolve()
+        ch_root = root_for_channel(ch_obj.id)
         ch_root.mkdir(parents=True, exist_ok=True)
         with lock:
             if ch_obj.id not in stores:
@@ -511,10 +944,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
     def channel_active_counts() -> dict[str, int]:
         counts: dict[str, int] = {}
         with lock:
-            for cid in CHANNELS:
+            for cid in all_channels():
                 store = stores.get(cid)
                 if store is None:
-                    ch_root = roots.get(cid) or (root / ".channels" / cid).resolve()
+                    ch_root = root_for_channel(cid)
                     if (ch_root / ".tasks" / "history.sqlite3").is_file():
                         store = TaskStore(ch_root)
                         store.recover_if_needed()
@@ -557,7 +990,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             return {
                 "channel": ch_obj.id,
                 "default_channel": default_ch.id,
-                "channels": [channel_metadata(c) for c in CHANNELS.values()],
+                "channels": [channel_metadata(c) for c in all_channels().values()],
                 "channel_active": channel_active_counts(),
                 "editions": [
                     {"id": p.parent.name + "_" + p.name, "date": p.parent.name}
@@ -1200,144 +1633,807 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         import shutil
 
         from hexmedia import resolve_cached_hf_model
-        from open_vivid_dub.media_tools import resolve_ffmpeg
 
-        def weights(repo, rev=None):
-            return bool(resolve_cached_hf_model(repo, ("model.safetensors",), revision=rev))
+        _reload_env_if_changed()
+        llm_cfg = resolve_llm_config()
+        tts_cfg = tts_backends.resolve_tts_config()
+        zh_repo, zh_rev = zh_tts_spec()
+        en_repo, en_rev = en_tts_spec()
+        align_repo = aligner_model_id()
+        ref_audio = zh_ref_audio_path()
+
+        def weights(
+            repo,
+            rev=None,
+            required_files: tuple[str, ...] = ("model.safetensors",),
+        ):
+            return bool(
+                resolve_cached_hf_model(repo, required_files, revision=rev)
+            )
 
         try:
             ff = Path(resolve_ffmpeg())
+            ffprobe_env = os.getenv("OVD_FFPROBE_BIN", "").strip()
             media = ff.is_file() and (
-                ff.with_name("ffprobe").is_file() or bool(shutil.which("ffprobe"))
+                ff.with_name("ffprobe").is_file()
+                or (bool(ffprobe_env) and Path(ffprobe_env).is_file())
+                or bool(shutil.which("ffprobe"))
             )
         except (RuntimeError, FileNotFoundError):
             media = False
+
+        has_chrome = Path("/Applications/Google Chrome.app").is_dir() or bool(
+            shutil.which("google-chrome")
+        )
+        has_local_pw = (
+            ROOT / ".tools/playwright-cli/node_modules/.bin/playwright-cli"
+        ).is_file() or bool(shutil.which("playwright-cli"))
+        has_npx = bool(shutil.which("npx"))
+        capture_ready = has_chrome and (has_local_pw or has_npx)
+        capture_degraded = bool(capture_ready and not has_local_pw)
+        if not has_chrome:
+            capture_hint = "未检测到 Google Chrome，请先安装 Google Chrome。"
+        elif capture_degraded:
+            capture_hint = (
+                "未检测到项目隔离版 Playwright CLI，当前将回退使用 npx 临时拉取执行（建议运行 ./studio setup 安装至 .tools/playwright-cli）。"
+            )
+        else:
+            capture_hint = "截图使用 Chrome 和隔离在项目目录内的 Playwright CLI。"
+
+        bili_bin = resolve_biliup_bin()
+        bili_ver = bilibili_publish.biliup_version(bili_bin) if bili_bin else ""
+        bili_cookies = bilibili_publish.inspect_cookies(resolve_cookies_path())
+        bili_ready = bool(bili_bin and bili_ver and bili_cookies["has_session"])
+
+        if tts_cfg["provider"] == "mlx":
+            voice_card = {
+                "label": "Serena 中文配音",
+                "ready": weights(
+                    zh_repo,
+                    zh_rev,
+                    ("model.safetensors", "speech_tokenizer/model.safetensors"),
+                )
+                and ref_audio.is_file(),
+                "hint": f"模型：{zh_repo}；参考音频：{ref_audio}。可在「TTS 与本地模型」管理权重下载与音色参考。",
+            }
+        else:
+            voice_card = {
+                "label": f"TTS 配音引擎 ({tts_cfg['provider']})",
+                "ready": bool(tts_cfg["ready"]),
+                "hint": tts_cfg["status_hint"],
+            }
+
         return [
             {
-                "label": "Magpie 写稿",
-                "ready": bool(os.getenv("MAGPIE_API_KEY")),
-                "hint": "在项目 .env 填写 MAGPIE_API_KEY 后可直接使用，支持在此面板热切换模型。",
+                "label": "文稿大模型 (LLM)",
+                "ready": llm_cfg["ready"],
+                "hint": (
+                    f"当前协议：{llm_cfg['provider']} · 模型：{llm_cfg['model']} · 接口：{llm_cfg['base_url']}。"
+                    "支持 OpenAI 兼容网关 / Claude / Gemini / Ollama 本地。"
+                ),
             },
-            {
-                "label": "Serena 中文配音",
-                "ready": weights(MODEL, REVISION)
-                and (ROOT / "assets/serena-reference.wav").is_file(),
-                "hint": "首次配音会下载 Qwen3-TTS Base 权重，并使用项目内的参考音频。",
-            },
+            voice_card,
             {
                 "label": "英文主播配音",
-                "ready": weights(EN_MODEL, EN_REVISION),
+                "ready": weights(
+                    en_repo,
+                    en_rev,
+                    ("model.safetensors", "speech_tokenizer/model.safetensors"),
+                )
+                if tts_cfg["provider"] == "mlx"
+                else bool(tts_cfg["ready"]),
                 "optional": True,
-                "hint": "用于 YouTube 英文横屏版（Qwen3-TTS CustomVoice，支持 Ryan/Aiden/Serena/Vivian）。",
+                "hint": (
+                    f"用于 YouTube 英文横屏版（模型：{en_repo}，支持 Ryan/Aiden/Serena/Vivian）。"
+                    if tts_cfg["provider"] == "mlx"
+                    else f"由当前外部 TTS 引擎 ({tts_cfg['provider']}) 统一合成英文配音。"
+                ),
             },
             {
                 "label": "来源截图",
-                "ready": bool(shutil.which("npx") or shutil.which("playwright-cli"))
-                and (
-                    Path("/Applications/Google Chrome.app").is_dir()
-                    or bool(shutil.which("google-chrome"))
-                ),
-                "hint": "截图使用 Chrome 和隔离在项目目录内的 Playwright CLI。",
+                "ready": capture_ready,
+                "degraded": capture_degraded,
+                "hint": capture_hint,
             },
             {
                 "label": "视频合成与校验",
                 "ready": media,
-                "hint": "需要可用的 FFmpeg 和 ffprobe（支持 Apple Silicon VideoToolbox 硬编）。",
+                "hint": "需要可用的 FFmpeg 和 ffprobe（支持自定义 OVD_FFMPEG_BIN 与 Apple Silicon VideoToolbox）。",
             },
             {
                 "label": "字幕精确对齐",
-                "ready": weights("mlx-community/Qwen3-ForcedAligner-0.6B-8bit"),
+                "ready": weights(align_repo),
                 "optional": True,
-                "hint": "可选。缺少模型时，仍可按文本比例生成字幕。",
+                "hint": f"可选（{align_repo}）。缺少模型时仍可按文本比例生成字幕。",
             },
             {
                 "label": "B 站自动投稿 (biliup)",
-                "ready": bool(resolve_biliup_bin() and resolve_cookies_path().is_file()),
+                "ready": bili_ready,
                 "optional": True,
-                "hint": "运行 ./studio bilibili install 安装工具，再执行 ./studio bilibili login 扫码登录。",
+                "hint": "可在「总览与账户」一键安装 biliup 并扫码登录，或运行 ./studio bilibili install / login。",
             },
         ]
 
     @app.get("/api/settings/runtime")
     def runtime_settings():
         from broadcast import _supports_videotoolbox
-        from open_vivid_dub.media_tools import resolve_ffmpeg
 
+        _reload_env_if_changed()
+        llm_cfg = resolve_llm_config()
+        tts_cfg = tts_backends.resolve_tts_config()
+        zh_repo, zh_rev = zh_tts_spec()
+        en_repo, en_rev = en_tts_spec()
         try:
-            vt_ok = _supports_videotoolbox(resolve_ffmpeg())
+            ffmpeg_eff = resolve_ffmpeg()
+            vt_ok = _supports_videotoolbox(ffmpeg_eff)
         except Exception:
+            ffmpeg_eff = ""
             vt_ok = False
+        try:
+            ffprobe_eff = media_utils.resolve_ffprobe()
+        except Exception:
+            ffprobe_eff = ""
+        bili_bin_eff = resolve_biliup_bin()
+        bili_cookies_eff = resolve_cookies_path()
+        raw_encoder = os.getenv("STUDIO_VIDEO_ENCODER", "auto").strip().lower()
+        if raw_encoder in ("videotoolbox", "h264_videotoolbox"):
+            encoder = "videotoolbox"
+        elif raw_encoder == "libx264":
+            encoder = "libx264"
+        else:
+            encoder = "auto"
+        try:
+            vt_quality = max(
+                30, min(100, int(float(os.getenv("STUDIO_VT_QUALITY", "76"))))
+            )
+        except ValueError:
+            vt_quality = 76
+        try:
+            capture_timeout_ms = max(
+                3000,
+                min(120000, int(float(os.getenv("STUDIO_CAPTURE_TIMEOUT_MS", "12000")))),
+            )
+        except ValueError:
+            capture_timeout_ms = 12000
+        try:
+            idle_seconds = max(
+                0, min(3600, int(float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", "240"))))
+            )
+        except ValueError:
+            idle_seconds = 240
+        raw_x_provider = os.getenv("X_PROVIDER", "auto").strip().lower()
+        x_provider = (
+            raw_x_provider
+            if raw_x_provider in ("auto", "official", "twitterapi-io")
+            else "auto"
+        )
+        default_root = roots[DEFAULT_CHANNEL]
+        base_output_dir = (
+            default_root.parent
+            if default_root.name == default_ch.storage_subdir
+            else default_root
+        )
         return {
-            "magpie_base_url": os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1"),
-            "magpie_model": os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017"),
-            "magpie_key_configured": bool(os.getenv("MAGPIE_API_KEY")),
-            "magpie_reasoning_effort": os.getenv("MAGPIE_REASONING_EFFORT", "").strip().lower() or "off",
-            "video_encoder": os.getenv("STUDIO_VIDEO_ENCODER", "auto"),
+            # Canonical multi-protocol LLM fields
+            "llm_provider": llm_cfg["provider"],
+            "llm_base_url": llm_cfg["base_url"],
+            "llm_model": llm_cfg["model"],
+            "llm_key_configured": llm_cfg["key_configured"],
+            "llm_is_local": llm_cfg["is_local"],
+            "llm_ready": llm_cfg["ready"],
+            "llm_reasoning_effort": llm_cfg["reasoning_effort"],
+            "llm_max_tokens": llm_cfg["max_tokens"],
+            "llm_presets": LLM_PRESETS,
+
+            # Legacy Magpie aliases (backwards compatible)
+            "magpie_base_url": llm_cfg["base_url"],
+            "magpie_model": llm_cfg["model"],
+            "magpie_key_configured": llm_cfg["key_configured"],
+            "magpie_reasoning_effort": llm_cfg["reasoning_effort"],
+
+            # HuggingFace, TTS & Aligner
+            "hf_endpoint": os.getenv("HF_ENDPOINT", "").strip(),
+            "hf_home": os.getenv("HF_HOME", "").strip(),
+            "hf_cache_dir": str(resolve_hf_cache_dir()),
+            "zh_tts_model": zh_repo,
+            "zh_tts_revision": os.getenv("STUDIO_ZH_TTS_REVISION", "").strip(),
+            "zh_tts_revision_effective": zh_rev or "",
+            "en_tts_model": en_repo,
+            "en_tts_revision": os.getenv("STUDIO_EN_TTS_REVISION", "").strip(),
+            "en_tts_revision_effective": en_rev or "",
+            "aligner_model": aligner_model_id(),
+            "zh_ref_audio": os.getenv("STUDIO_ZH_REF_AUDIO", "").strip(),
+            "zh_ref_audio_effective": str(zh_ref_audio_path()),
+            "zh_ref_text": os.getenv("STUDIO_ZH_REF_TEXT", "").strip(),
+            "zh_ref_text_effective": zh_ref_text(),
+            "tts_provider": tts_cfg["provider"],
+            "tts_base_url": os.getenv("STUDIO_TTS_BASE_URL", "").strip(),
+            "tts_base_url_effective": tts_cfg["base_url"],
+            "tts_key_configured": tts_cfg["key_configured"],
+            "tts_is_local": tts_cfg["is_local"],
+            "tts_ready": tts_cfg["ready"],
+            "tts_status_hint": tts_cfg["status_hint"],
+            "tts_model": tts_cfg["model"],
+            "tts_zh_voice": tts_cfg["zh_voice"],
+            "tts_en_voice": tts_cfg["en_voice"],
+            "tts_edge_zh_voice": tts_cfg["edge_zh_voice"],
+            "tts_edge_en_voice": tts_cfg["edge_en_voice"],
+
+            # Paths & Tools
+            "output_dir": os.getenv("STUDIO_OUTPUT_DIR", "").strip(),
+            "effective_output_dir": str(base_output_dir),
+            "cache_dir": os.getenv("STUDIO_CACHE_DIR", "").strip(),
+            "effective_cache_dir": str(resolve_cache_dir(ROOT)),
+            "sources_config": os.getenv("STUDIO_SOURCES_CONFIG", "").strip(),
+            "effective_sources_config": str(sources_config.resolve_sources_config_path()),
+            "ffmpeg_bin": os.getenv("OVD_FFMPEG_BIN", "").strip(),
+            "ffmpeg_bin_effective": ffmpeg_eff,
+            "ffprobe_bin": os.getenv("OVD_FFPROBE_BIN", "").strip(),
+            "ffprobe_bin_effective": ffprobe_eff,
+            "biliup_bin": os.getenv("BILIUP_BIN", "").strip(),
+            "biliup_bin_effective": str(bili_bin_eff or ""),
+            "biliup_cookies": os.getenv("BILIUP_COOKIES", "").strip(),
+            "biliup_cookies_effective": str(bili_cookies_eff),
+
+            # Render, Capture & Worker
+            "video_encoder": encoder,
             "videotoolbox_available": vt_ok,
-            "capture_skip_hosts": os.getenv("STUDIO_CAPTURE_SKIP_HOSTS", ""),
-            "worker_idle_seconds": int(float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", "240"))),
+            "vt_quality": vt_quality,
+            "capture_skip_hosts": os.getenv("STUDIO_CAPTURE_SKIP_HOSTS", "").strip(),
+            "capture_timeout_ms": capture_timeout_ms,
+            "worker_idle_seconds": idle_seconds,
+
+            # Proxy & X/Twitter
+            "http_proxy": os.getenv("HTTP_PROXY", "").strip(),
+            "https_proxy": os.getenv("HTTPS_PROXY", "").strip(),
+            "no_proxy": os.getenv("NO_PROXY", "").strip(),
+            "x_provider": x_provider,
+            "x_bearer_configured": bool(os.getenv("X_BEARER_TOKEN", "").strip()),
+            "twitterapi_io_key_configured": bool(os.getenv("TWITTERAPI_IO_KEY", "").strip()),
+            "x_accounts": os.getenv("STUDIO_X_ACCOUNTS", "").strip(),
+            "effective_x_accounts": list(xnews.watched_accounts()),
+
+            "restart_required": bool(env_state.get("restart_required", False)),
         }
 
     @app.get("/api/settings/magpie/models")
-    def magpie_models():
-        key = os.getenv("MAGPIE_API_KEY", "").strip()
-        base = os.getenv("MAGPIE_BASE_URL", "https://magpie.5111online.uk/v1").rstrip("/")
-        current = os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017")
-        if not key:
-            return {"ok": False, "error": "尚未配置 MAGPIE_API_KEY", "models": [], "current": current}
-        try:
-            with httpx.Client(timeout=10) as client:
-                res = client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
-                res.raise_for_status()
-                data = res.json().get("data") or []
-                models = [
-                    {
-                        "id": item.get("id", ""),
-                        "label": item.get("magpie_label") or item.get("display_name") or item.get("id", ""),
-                    }
-                    for item in data
-                    if isinstance(item, dict) and item.get("id")
-                ]
-            return {"ok": True, "models": models, "current": current}
-        except Exception as exc:
-            return {
-                "ok": False,
-                "error": sanitize_text(f"{type(exc).__name__}: {exc}", max_len=240),
-                "models": [],
-                "current": current,
-            }
+    def magpie_models(model: str | None = None):
+        _reload_env_if_changed()
+        return llm_client.probe_llm_models(
+            checked_model=model,
+            http_client_cls=httpx.Client,
+        )
+
+    @app.post("/api/settings/magpie/test")
+    @app.post("/api/settings/llm/test")
+    def test_magpie_settings(body: MagpieTestRequest | None = None):
+        _reload_env_if_changed()
+        req = body or MagpieTestRequest()
+        return llm_client.probe_llm_models(
+            provider=req.provider,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            checked_model=req.model,
+            http_client_cls=httpx.Client,
+        )
 
     @app.put("/api/settings/runtime")
     def update_runtime_settings(body: RuntimeSettingsUpdate):
-        updates = {}
+        _reload_env_if_changed()
+        updates: dict[str, str] = {}
+        removals: set[str] = set()
+        current_llm = resolve_llm_config()
+        target_provider = body.llm_provider or current_llm["provider"]
+
+        # Track whether caller sent canonical LLM_* vs legacy MAGPIE_*
+        sent_canonical_llm = any(
+            v is not None
+            for v in (
+                body.llm_provider,
+                body.llm_base_url,
+                body.llm_api_key,
+                body.llm_model,
+                body.llm_reasoning_effort,
+                body.llm_max_tokens,
+            )
+        ) or body.clear_llm_api_key
+
+        if body.llm_provider is not None:
+            updates["LLM_PROVIDER"] = body.llm_provider
+        if body.llm_base_url is not None:
+            updates["LLM_BASE_URL"] = body.llm_base_url
+        if body.clear_llm_api_key:
+            removals.add("LLM_API_KEY")
+            if target_provider == "openai":
+                removals.add("MAGPIE_API_KEY")
+        elif body.llm_api_key is not None:
+            updates["LLM_API_KEY"] = body.llm_api_key
+        if body.llm_model is not None:
+            updates["LLM_MODEL"] = body.llm_model
+        if body.llm_reasoning_effort is not None:
+            updates["LLM_REASONING_EFFORT"] = body.llm_reasoning_effort
+        if body.llm_max_tokens is not None:
+            updates["LLM_MAX_TOKENS"] = str(body.llm_max_tokens)
+
+        # Legacy Magpie keys (backwards compatibility)
+        if body.magpie_base_url is not None:
+            updates["MAGPIE_BASE_URL"] = body.magpie_base_url
+            if body.llm_base_url is None and "LLM_BASE_URL" in env_state["keys"]:
+                updates["LLM_BASE_URL"] = body.magpie_base_url
+        if body.magpie_api_key is not None:
+            updates["MAGPIE_API_KEY"] = body.magpie_api_key
+            if body.llm_api_key is None and "LLM_API_KEY" in env_state["keys"]:
+                updates["LLM_API_KEY"] = body.magpie_api_key
         if body.magpie_model is not None:
-            updates["MAGPIE_MODEL"] = body.magpie_model.strip()
+            updates["MAGPIE_MODEL"] = body.magpie_model
+            if body.llm_model is None and "LLM_MODEL" in env_state["keys"]:
+                updates["LLM_MODEL"] = body.magpie_model
         if body.magpie_reasoning_effort is not None:
             updates["MAGPIE_REASONING_EFFORT"] = body.magpie_reasoning_effort
+            if (
+                body.llm_reasoning_effort is None
+                and "LLM_REASONING_EFFORT" in env_state["keys"]
+            ):
+                updates["LLM_REASONING_EFFORT"] = body.magpie_reasoning_effort
+
+        # If UI updated OpenAI-compatible canonical fields while legacy MAGPIE_* keys exist
+        # in .env, keep them aligned so existing CLI tools/readers stay consistent.
+        if sent_canonical_llm and target_provider == "openai":
+            existing_keys = env_state["keys"]
+            if body.llm_base_url is not None and "MAGPIE_BASE_URL" in existing_keys:
+                updates["MAGPIE_BASE_URL"] = body.llm_base_url
+            if (
+                body.llm_api_key is not None
+                and not body.clear_llm_api_key
+                and "MAGPIE_API_KEY" in existing_keys
+            ):
+                updates["MAGPIE_API_KEY"] = body.llm_api_key
+            if body.llm_model is not None and "MAGPIE_MODEL" in existing_keys:
+                updates["MAGPIE_MODEL"] = body.llm_model
+            if (
+                body.llm_reasoning_effort is not None
+                and "MAGPIE_REASONING_EFFORT" in existing_keys
+            ):
+                updates["MAGPIE_REASONING_EFFORT"] = body.llm_reasoning_effort
+
+        for attr, env_key in _CLEARABLE_ENV_FIELDS:
+            val = getattr(body, attr)
+            if val is not None:
+                if val == "":
+                    removals.add(env_key)
+                else:
+                    updates[env_key] = val
+
         if body.video_encoder is not None:
             updates["STUDIO_VIDEO_ENCODER"] = body.video_encoder
+        if body.vt_quality is not None:
+            updates["STUDIO_VT_QUALITY"] = str(body.vt_quality)
         if body.capture_skip_hosts is not None:
-            updates["STUDIO_CAPTURE_SKIP_HOSTS"] = body.capture_skip_hosts.strip()
-        if updates:
+            updates["STUDIO_CAPTURE_SKIP_HOSTS"] = body.capture_skip_hosts
+        if body.capture_timeout_ms is not None:
+            updates["STUDIO_CAPTURE_TIMEOUT_MS"] = str(body.capture_timeout_ms)
+        if body.worker_idle_seconds is not None:
+            updates["STUDIO_WORKER_IDLE_SECONDS"] = str(body.worker_idle_seconds)
+
+        if body.tts_provider is not None:
+            updates["STUDIO_TTS_PROVIDER"] = body.tts_provider
+        if body.clear_tts_api_key:
+            removals.add("STUDIO_TTS_API_KEY")
+        elif body.tts_api_key is not None:
+            updates["STUDIO_TTS_API_KEY"] = body.tts_api_key
+
+        if body.x_provider is not None:
+            if body.x_provider == "auto" and "X_PROVIDER" in env_state["keys"]:
+                updates["X_PROVIDER"] = "auto"
+            else:
+                updates["X_PROVIDER"] = body.x_provider
+        if body.clear_x_bearer_token:
+            removals.add("X_BEARER_TOKEN")
+        elif body.x_bearer_token is not None:
+            updates["X_BEARER_TOKEN"] = body.x_bearer_token
+        if body.clear_twitterapi_io_key:
+            removals.add("TWITTERAPI_IO_KEY")
+        elif body.twitterapi_io_key is not None:
+            updates["TWITTERAPI_IO_KEY"] = body.twitterapi_io_key
+
+        if updates or removals:
             with lock:
+                before_paths = {
+                    k: os.getenv(k, "").strip()
+                    for k in ("STUDIO_OUTPUT_DIR", "STUDIO_CACHE_DIR")
+                }
+                target_env = _active_env_file()
+                _update_env_file(target_env, updates, remove=removals)
+                for k in removals:
+                    os.environ.pop(k, None)
                 for k, v in updates.items():
-                    os.environ[k] = v
-                _update_env_file(ENV_FILE, updates)
+                    if k not in removals:
+                        os.environ[k] = v
+                after_paths = {
+                    k: os.getenv(k, "").strip()
+                    for k in ("STUDIO_OUTPUT_DIR", "STUDIO_CACHE_DIR")
+                }
+                if before_paths != after_paths:
+                    env_state["restart_required"] = True
+                env_state["path"] = target_env
+                env_state["sig"] = _env_sig(target_env)
+                env_state["keys"] = (
+                    set(dotenv_values(target_env).keys())
+                    if target_env.is_file()
+                    else set()
+                )
+                _sync_auto_hf_hub_cache()
         return runtime_settings()
+
+    @app.post("/api/settings/tts/test")
+    def test_tts_settings(body: TTSTestRequest | None = None):
+        _reload_env_if_changed()
+        req = body or TTSTestRequest()
+        return tts_backends.probe_tts_backend(
+            provider=req.provider,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            model=req.model,
+            zh_voice=req.zh_voice,
+            edge_zh_voice=req.edge_zh_voice,
+            http_client_cls=httpx.Client,
+        )
+
+    @app.get("/api/models/status")
+    def models_status():
+        _reload_env_if_changed()
+        payload = model_hub.list_local_models()
+        ref_path = zh_ref_audio_path()
+        ref_is_custom = bool(os.getenv("STUDIO_ZH_REF_AUDIO", "").strip())
+        ref_text_warning = ref_is_custom and not os.getenv("STUDIO_ZH_REF_TEXT", "").strip()
+        payload["download"] = model_hub.MODEL_DOWNLOAD_MANAGER.status()
+        payload["zh_ref_audio"] = str(ref_path)
+        payload["zh_ref_audio_exists"] = ref_path.is_file()
+        payload["zh_ref_audio_info"] = media_utils.inspect_wav_file(ref_path)
+        payload["zh_ref_is_custom"] = ref_is_custom
+        payload["zh_ref_text"] = zh_ref_text()
+        payload["zh_ref_text_warning"] = ref_text_warning
+        payload["tts_provider"] = tts_backends.resolve_tts_config()["provider"]
+        return payload
+
+    @app.get("/api/models/ref-audio")
+    def models_ref_audio():
+        _reload_env_if_changed()
+        ref_path = zh_ref_audio_path()
+        if not ref_path.is_file():
+            raise HTTPException(404, f"未找到参考音频文件：{ref_path}")
+        return FileResponse(ref_path, media_type="audio/wav", filename=ref_path.name)
+
+    @app.post("/api/models/ref-audio/upload")
+    def models_ref_audio_upload(body: RefAudioUploadRequest):
+        _reload_env_if_changed()
+        raw_b64 = body.data_base64.strip()
+        if raw_b64.startswith("data:") and "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1]
+        try:
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
+        except Exception as exc:
+            raise HTTPException(422, f"音频 Base64 编码无效：{exc}") from exc
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(413, "参考音频大小不能超过 10 MB")
+        suffix = Path(body.filename).suffix or ".wav"
+        voice_dir = resolve_cache_dir(ROOT) / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = (voice_dir / "custom-ref.wav").resolve()
+        try:
+            probe_tmp = voice_dir / "upload-tmp.wav"
+            media_utils.decode_audio_to_pcm16_wav(
+                raw_bytes, probe_tmp, sample_rate=24000, suffix=suffix
+            )
+            info = media_utils.inspect_wav_file(probe_tmp)
+            if not info["valid"] or info["duration_sec"] < 1.0 or info["duration_sec"] > 60.0:
+                probe_tmp.unlink(missing_ok=True)
+                raise HTTPException(
+                    422,
+                    f"参考音频时长须在 1 至 60 秒之间（当前 {info.get('duration_sec', 0)} 秒）",
+                )
+            probe_tmp.replace(dest_path)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, sanitize_text(str(exc), max_len=240)) from exc
+
+        with lock:
+            target_env = _active_env_file()
+            _update_env_file(target_env, {"STUDIO_ZH_REF_AUDIO": str(dest_path)})
+            os.environ["STUDIO_ZH_REF_AUDIO"] = str(dest_path)
+            env_state["path"] = target_env
+            env_state["sig"] = _env_sig(target_env)
+            env_state["keys"] = (
+                set(dotenv_values(target_env).keys())
+                if target_env.is_file()
+                else set()
+            )
+        text_warning = not os.getenv("STUDIO_ZH_REF_TEXT", "").strip()
+        return {
+            "ok": True,
+            "path": str(dest_path),
+            "duration_sec": info["duration_sec"],
+            "sample_rate": info["sample_rate"],
+            "text_warning": text_warning,
+        }
+
+    @app.get("/api/channels")
+    def list_all_channels():
+        return [channel_metadata(c) for c in all_channels().values()]
+
+    @app.post("/api/channels")
+    def create_channel_route(body: CustomChannelCreate):
+        try:
+            created = create_custom_channel(body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        root_for_channel(created.id)
+        return {
+            "channel": channel_metadata(created),
+            "channels": [channel_metadata(c) for c in all_channels().values()],
+        }
+
+    @app.delete("/api/channels/{channel}")
+    def delete_channel_route(channel: str):
+        if is_builtin_channel(channel):
+            raise HTTPException(400, "内置频道不可删除")
+        if channel in channel_active_counts():
+            raise HTTPException(409, "该频道尚有任务在运行或排队，无法删除")
+        try:
+            sources_config.reset_channel_sources(channel)
+            delete_custom_channel(channel)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        with lock:
+            roots.pop(channel, None)
+            stores.pop(channel, None)
+        return {
+            "ok": True,
+            "channels": [channel_metadata(c) for c in all_channels().values()],
+        }
+
+    @app.post("/api/models/download")
+    def models_download(body: ModelDownloadRequest | None = None):
+        _reload_env_if_changed()
+        req = body or ModelDownloadRequest()
+        try:
+            return model_hub.MODEL_DOWNLOAD_MANAGER.start(req.target_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/models/download/status")
+    def models_download_status():
+        status = model_hub.MODEL_DOWNLOAD_MANAGER.status()
+        status["models"] = model_hub.list_local_models()["models"]
+        return status
+
+    @app.get("/api/sources/{channel}")
+    def get_channel_sources(channel: str):
+        _reload_env_if_changed()
+        try:
+            get_channel(channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return sources_config.list_channel_sources(channel)
+
+    @app.put("/api/sources/{channel}")
+    def put_channel_sources(channel: str, body: sources_config.ChannelSourceUpdate):
+        _reload_env_if_changed()
+        try:
+            get_channel(channel)
+            return sources_config.save_channel_sources(channel, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/sources/{channel}/reset")
+    def post_reset_channel_sources(channel: str):
+        _reload_env_if_changed()
+        try:
+            get_channel(channel)
+            return sources_config.reset_channel_sources(channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/sources/test")
+    def post_test_feed_source(body: sources_config.FeedTestRequest):
+        _reload_env_if_changed()
+        try:
+            get_channel(body.channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return sources_config.test_feed_source(body.feed, body.channel)
+
+    def _schedule_label(ch_id: str) -> str:
+        return (
+            "com.newsvideostudio.daily"
+            if ch_id == "ai"
+            else f"com.newsvideostudio.daily.{ch_id}"
+        )
+
+    @app.get("/api/maintenance/schedule")
+    def maintenance_schedule():
+        launch_dir = Path.home() / "Library" / "LaunchAgents"
+        loaded_labels: set[str] = set()
+        if sys.platform == "darwin" and launch_dir.is_dir():
+            try:
+                proc = subprocess.run(
+                    ["launchctl", "list"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    for line in proc.stdout.splitlines():
+                        parts = line.split()
+                        if len(parts) >= 3:
+                            loaded_labels.add(parts[-1])
+            except Exception:
+                pass
+        cache_dir = resolve_cache_dir(ROOT)
+        items = []
+        for ch_id, ch_obj in all_channels().items():
+            label = _schedule_label(ch_id)
+            plist_path = launch_dir / f"{label}.plist"
+            installed = plist_path.is_file()
+            hour = None
+            minute = None
+            mode = ""
+            log_path = ""
+            if installed:
+                try:
+                    plist_data = plistlib.loads(plist_path.read_bytes())
+                    cal = plist_data.get("StartCalendarInterval") or {}
+                    if isinstance(cal, dict):
+                        if isinstance(cal.get("Hour"), int):
+                            hour = cal["Hour"]
+                        if isinstance(cal.get("Minute"), int):
+                            minute = cal["Minute"]
+                    prog_args = plist_data.get("ProgramArguments") or []
+                    if isinstance(prog_args, list):
+                        mode = "prepare" if "--prepare" in prog_args else "daily"
+                    log_path = str(plist_data.get("StandardOutPath") or "")
+                except Exception:
+                    pass
+            cron_h = hour if hour is not None else 9
+            cron_m = minute if minute is not None else 30
+            cron_flag = " --prepare" if (mode or "prepare") == "prepare" else ""
+            cron_log = cache_dir / "logs" / (
+                "schedule.log" if ch_id == "ai" else f"schedule-{ch_id}.log"
+            )
+            cron_line = (
+                f"{cron_m} {cron_h} * * * cd {ROOT} && ./studio edition --channel {ch_id}{cron_flag} "
+                f">> {cron_log} 2>&1"
+            )
+            items.append(
+                {
+                    "channel": ch_id,
+                    "name": ch_obj.label_zh,
+                    "label": label,
+                    "installed": installed,
+                    "loaded": label in loaded_labels,
+                    "hour": hour,
+                    "minute": minute,
+                    "time": (
+                        f"{hour:02d}:{minute:02d}"
+                        if (hour is not None and minute is not None)
+                        else ""
+                    ),
+                    "mode": mode or "prepare",
+                    "plist_path": str(plist_path),
+                    "log_path": log_path,
+                    "cron_line": cron_line,
+                    "install_cmd": f"./studio-schedule.sh install --channel {ch_id} --hour 9 --minute 30",
+                    "uninstall_cmd": f"./studio-schedule.sh uninstall --channel {ch_id}",
+                }
+            )
+        return {"platform": sys.platform, "items": items}
+
+    @app.post("/api/maintenance/schedule/install")
+    def install_schedule_route(body: ScheduleInstallRequest):
+        try:
+            get_channel(body.channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if sys.platform != "darwin":
+            raise HTTPException(
+                400,
+                "LaunchAgents 仅支持 macOS；非 macOS 环境请复制该频道对应的 Cron 表达式加入 crontab。",
+            )
+        label = _schedule_label(body.channel)
+        launch_dir = Path.home() / "Library" / "LaunchAgents"
+        launch_dir.mkdir(parents=True, exist_ok=True)
+        plist_path = launch_dir / f"{label}.plist"
+        log_dir = resolve_cache_dir(ROOT) / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / (
+            "schedule.log" if body.channel == "ai" else f"schedule-{body.channel}.log"
+        )
+        prog_args = [
+            str(ROOT / "studio"),
+            "edition",
+            "--channel",
+            body.channel,
+            *(["--prepare"] if body.mode == "prepare" else []),
+        ]
+        plist_data = {
+            "Label": label,
+            "ProgramArguments": prog_args,
+            "WorkingDirectory": str(ROOT),
+            "StartCalendarInterval": {"Hour": body.hour, "Minute": body.minute},
+            "StandardOutPath": str(log_file),
+            "StandardErrorPath": str(log_file),
+            "EnvironmentVariables": {
+                "PATH": "/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            },
+        }
+        plist_path.write_bytes(plistlib.dumps(plist_data))
+        subprocess.run(
+            ["launchctl", "unload", str(plist_path)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        proc = subprocess.run(
+            ["launchctl", "load", str(plist_path)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = sanitize_text((proc.stderr or proc.stdout or "").strip(), max_len=200)
+            raise HTTPException(500, f"launchctl load 失败：{err or proc.returncode}")
+        return maintenance_schedule()
+
+    @app.post("/api/maintenance/schedule/uninstall")
+    def uninstall_schedule_route(body: ScheduleChannelRequest):
+        try:
+            get_channel(body.channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        label = _schedule_label(body.channel)
+        plist_path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+        if plist_path.is_file():
+            if sys.platform == "darwin":
+                subprocess.run(
+                    ["launchctl", "unload", str(plist_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+            plist_path.unlink(missing_ok=True)
+        return maintenance_schedule()
 
     @app.get("/api/maintenance/disk")
     def maintenance_disk(channel: str = DEFAULT_CHANNEL):
         _, ch_root, _ = ctx(channel)
-        return disk_summary(ch_root, ROOT)
+        return disk_summary(ch_root, ROOT, all_channel_roots=all_channel_roots_map())
 
     @app.post("/api/maintenance/cleanup")
     def maintenance_cleanup(body: CleanupRequest | None = None, channel: str = DEFAULT_CHANNEL):
-        _, ch_root, ch_store = ctx(channel)
-        if any(t["state"] in ("running", "queued") for t in ch_store.history()):
-            raise HTTPException(409, "有任务正在执行或排队中，请等待完成后再清理缓存")
+        ch_obj, ch_root, _ = ctx(channel)
+        active_counts = channel_active_counts()
+        if ch_obj.id in active_counts:
+            raise HTTPException(409, "当前频道有任务正在执行或排队中，请等待完成后再清理缓存")
+        other_busy = (
+            bool(active_counts)
+            or bilibili_publish.is_biliup_installing()
+            or model_hub.is_model_downloading()
+        )
         req = body or CleanupRequest()
         return cleanup_storage(
-            ch_root, ROOT, keep_renders=req.keep_renders, prune_audio=req.prune_audio
+            ch_root,
+            ROOT,
+            keep_renders=req.keep_renders,
+            prune_audio=req.prune_audio,
+            clean_tmp=not other_busy,
+            all_channel_roots=all_channel_roots_map(),
         )
 
     app.mount("/", StaticFiles(directory=WEB, html=True), name="editor")

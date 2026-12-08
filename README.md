@@ -20,42 +20,48 @@
 
 ### 1. 环境准备
 
-需要一台 **Apple Silicon Mac**、**Python 3.12** 和 **Google Chrome**。本项目复用 [OpenVividDub](https://github.com/mistbit/OpenVividDub) 的 Python 环境与本地音视频工具，推荐将两个仓库放在同一父目录（或外置磁盘目录）下：
+需要 **Python 3.12**、**FFmpeg**（推荐 `ffmpeg-full`）与 **Google Chrome / Chromium**。支持独立单仓库安装（推荐），也兼容复用兄弟仓库环境：
 
 ```sh
 brew install uv ffmpeg-full node
 brew install --cask google-chrome
 
-git clone https://github.com/mistbit/OpenVividDub.git
 git clone https://github.com/mistbit/news-video-studio.git
+cd news-video-studio
 
-cd OpenVividDub
-uv sync --frozen --python 3.12 --extra dub-local --extra translate --extra ui --extra eval --extra erase
-uv pip install --python .venv/bin/python Pillow
+# Apple Silicon macOS（包含本机 MLX Qwen3-TTS 与对齐模型）：
+uv sync --extra mlx
+# 若仅使用跨平台 Edge-TTS / OpenAI TTS（Linux / 云主机 / 非 Apple Silicon）：
+# uv sync --extra edge-tts
 
-cd ../news-video-studio
-cp -n .env.example .env
+# 一键初始化 .env、项目隔离版 Playwright CLI 与基础依赖自检（加 --with-models 可预下载 MLX 权重）：
+./studio setup
 ```
 
-> 若两个仓库不在同一父目录，可将环境变量 `OPENVIVIDDUB_DIR` 指向 `OpenVividDub` 目录，或将 `STUDIO_PYTHON` 指向已安装依赖的 Python 解释器路径。
+> 也兼容复用同父目录下的 `OpenVividDub` `.venv` 环境（通过 `OPENVIVIDDUB_DIR` 或 `STUDIO_PYTHON` 指定解释器路径）。
 
-### 2. 配置 `.env`
+### 2. 配置 `.env` 或在编辑室界面配置
 
-编辑项目根目录的 `.env`（参考 [`.env.example`](.env.example)），至少填写 `MAGPIE_API_KEY`：
+编辑项目根目录的 `.env`（参考 [`.env.example`](.env.example)），也可先启动 `./studio-ui.sh start --open` 后直接在右上角 **「制作环境」** 面板可视化配置（支持 `.env` 热生效）：
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `MAGPIE_API_KEY` | *(必填)* | 写稿与标题/简介生成所用 OpenAI 兼容网关密钥 |
-| `MAGPIE_BASE_URL` | `https://magpie.5111online.uk/v1` | OpenAI 兼容 API 地址 |
-| `MAGPIE_MODEL` | `river/deepseek-ai/DeepSeek-V4.1-Flash-1017` | 写稿与发布文案模型名称 |
-| `MAGPIE_REASONING_EFFORT` | `low` | 推理强度（`low` / `medium` / `off`） |
+| `LLM_PROVIDER` | `openai` | 文稿大模型协议：`openai`（兼容 OpenAI / DeepSeek / OpenRouter / 硅基流动 / Ollama）\| `anthropic` \| `gemini` |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | 接口地址（Ollama 本地可填 `http://127.0.0.1:11434/v1` 并留空 Key） |
+| `LLM_API_KEY` | *(必填，本地可留空)* | 对应协议的密钥（向后兼容旧 `MAGPIE_*` 变量） |
+| `LLM_MODEL` | `gpt-4.1-mini` | 写稿与发布文案模型名（如 `claude-sonnet-4-5`、`gemini-2.5-flash`、`deepseek-chat`） |
+| `LLM_REASONING_EFFORT` | `off` | 推理/思考强度（`off` / `low` / `medium` / `high`） |
+| `STUDIO_TTS_PROVIDER` | `mlx` | 语音合成引擎：`mlx`（Apple Silicon 本机）\| `openai` \| `edge` \| `http` |
+| `HF_ENDPOINT` | *(官方源)* | HuggingFace 镜像（国内建议 `https://hf-mirror.com`） |
+| `HF_HOME` | *(自动)* | 模型缓存根目录 |
+| `STUDIO_OUTPUT_DIR` / `STUDIO_CACHE_DIR` | `./output` / `./.cache` | 自定义成片输出目录与运行缓存目录 |
 | `STUDIO_VIDEO_ENCODER` | `auto` | 视频编码器（`auto` 优先 `h264_videotoolbox`，可选 `libx264`） |
 | `STUDIO_WORKER_IDLE_SECONDS` | `240` | 后台 TTS Worker 空闲保活秒数（`0` 表示用完即退） |
 | `STUDIO_CAPTURE_TIMEOUT_MS` | `12000` | 单页证据截图超时时间（毫秒） |
 | `STUDIO_CAPTURE_SKIP_HOSTS` | *(空)* | 跳过截图的逗号分隔域名列表 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(空)* | 可选网络代理，启动脚本会自动透传 |
 
-> 日报模式直接读取「何夕 2077」收录的原文与 X 线索，无需配置 X API。如仅预览当日选题，无需 Key 即可运行 `./studio hex --topics-only`。
+> AI 频道默认支持「何夕 2077 聚合页（可改 URL 模板）」或「独立多源 RSS / GitHub / HN」模式；所有频道均可在 Web UI **「制作环境 → 新闻数据源」** 中开关订阅、添加自定义源或新建自定义频道。仅预览当日选题也可无 Key 运行 `./studio hex --topics-only`。
 
 ### 3. 启动本地编辑室
 
@@ -94,8 +100,8 @@ cp -n .env.example .env
 
 | 模块 | 默认配置与说明 |
 | :--- | :--- |
-| **写稿与文案** | 使用 `.env`（或「制作环境」面板热更新）中配置的 OpenAI 兼容模型；配音与渲染可使用已缓存模型和已审定稿件在本机完成。 |
-| **主播配音** | 中文版使用 `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` + `assets/serena-reference.wav` 合成女声 Serena；英文版使用 `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（支持 `Ryan` / `Aiden` / `Serena` / `Vivian`），按语言和音色独立缓存。 |
+| **写稿与文案** | 支持 OpenAI 兼容 / Anthropic Claude / Google Gemini / Ollama，可在「制作环境 → 文稿大模型」热切换测试并写入 `.env`；配音与渲染可使用本地权重与已审稿件离线完成。 |
+| **主播配音与参考音色** | 默认 `mlx` 引擎使用 `STUDIO_ZH_TTS_MODEL`（默认 `Qwen3-TTS-12Hz-1.7B-Base-8bit`）+ `STUDIO_ZH_REF_AUDIO`（默认内置示例 `assets/serena-reference.wav`，建议开源使用者在「制作环境 → TTS 与本地模型」上传个人授权参考音频并填写匹配参考文本）；英文使用 `STUDIO_EN_TTS_MODEL`。跨平台或无 Apple Silicon 机器可切换为 `edge` / `openai` / `http`。 |
 | **字幕对齐** | 如本机已缓存 `mlx-community/Qwen3-ForcedAligner-0.6B-8bit`，中英文均按模型精确对齐时间戳；否则按音频时长与文本比例切分。 |
 | **开场与收尾** | 开场自动报所选期号的年、月、日（重做旧期也使用该期日期）。节目设置可自定义日期后的开场白和结束语，留空即跳过对应口播。横屏版可选动态导语或栏目过场，竖屏不加这些过场。 |
 | **画面与声音** | 画幅由平台固定，可调整语速；横屏版可加翻书转场音，三版均支持柔和 BGM（支持自动人声闪避；放入 `assets/bgm.wav` 可替换为自定义背景音乐）。 |
@@ -106,10 +112,9 @@ cp -n .env.example .env
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `./studio hex` | 完整执行当日何夕 2077 日报流水线，默认生成 B 站、YouTube、抖音三版。 |
-| `./studio edition --channel hardtech` | 完整执行当日「硬核科技」频道多源精选流水线（芯片、消费电子、新能源与智驾、机器人航天），输出至 `output/hardtech/`。 |
-| `./studio edition --channel dev` | 完整执行当日「开发者资讯」频道多源精选流水线（开源与热门仓库、语言与框架、云原生与基建、开发工具），输出至 `output/dev/`。 |
-| `./studio edition --channel auto` | 完整执行当日「汽车资讯」频道多源精选流水线（新车发布与评测、新能源与三电、智驾与座舱、车企与销量），输出至 `output/auto/`。 |
+| `./studio setup [--with-models]` | 初始化 `.env`、安装隔离 Playwright CLI、检测依赖并可选预下载中文 TTS 权重 |
+| `./studio hex` | 执行 AI 频道流水线（遵循 `sources.json` 模式设置：默认 `hex2077` 聚合页或切换为多源精选） |
+| `./studio edition --channel <id>` | 执行指定内置或自定义频道流水线（如 `hardtech` / `dev` / `auto` / 自定义频道） |
 | `./studio edition --channel <id> --topics-only` | 仅采集并编审指定频道（`hardtech` / `dev` / `auto`）今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
 | `./studio edition --channel <id> --prepare` | 准备指定频道今日中文、英文口播稿及共享证据截图待审。 |
 | `./studio hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本，参数可重复。 |
@@ -172,8 +177,7 @@ cp -n .env.example .env
 
 ### 自动清理与缓存隔离
 
-- `./studio` 启动包装器会自动将 Playwright、Hugging Face、uv、pip、npm 与临时目录全部定向到项目 `.cache/` 与 `OpenVividDub/.cache/`，避免写入 `~/Library/Caches` 或 `/tmp`。
-- 定期执行 `./studio cleanup`（或在编辑室「制作环境」面板点击一键清理），即可回收历史重复渲染与过期音频缓存。
+- **自动隔离与清理**：`./studio` 启动包装器会自动将 Playwright、Hugging Face、缓存与临时目录全部定向到 `STUDIO_CACHE_DIR`（默认 `.cache/`）。可通过 Web UI「制作环境 → 总览与账户」一键启用定时任务、复制 Linux Cron 或清理历史渲染/无引用音频缓存。
 
 ---
 

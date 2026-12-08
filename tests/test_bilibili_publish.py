@@ -1,12 +1,16 @@
+import concurrent.futures
+import io
 import json
 import os
 import subprocess
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -15,11 +19,14 @@ from bilibili_publish import (
     BilibiliPublishError,
     BilibiliQRLoginManager,
     BilibiliUploadRequest,
+    _platform_asset_candidates,
+    bilibili_status,
     build_biliup_command,
     build_publish_payload,
     default_bilibili_config,
     diagnose_upload_error,
     inspect_cookies,
+    install_biliup,
     list_biliup_seasons_structured,
     load_bilibili_config,
     load_publish_history,
@@ -696,6 +703,195 @@ class BilibiliPublishTests(unittest.TestCase):
             self.assertEqual(out.status_code, 200)
             self.assertTrue(out.json()["ok"])
             mock_logout.assert_called_once()
+
+    def test_expired_cookies_and_unrunnable_binary_mark_not_ready_in_status_and_environment(self):
+        expired_cookies = self.cookies_path.with_name("expired-cookies.json")
+        save_json(
+            expired_cookies,
+            {
+                "token_info": {"mid": 12345678, "access_token": "tok_old"},
+                "cookie_info": {
+                    "cookies": [
+                        {"name": "SESSDATA", "value": "sess_old", "expires": int(time.time()) - 3600},
+                        {"name": "DedeUserID", "value": "12345678"},
+                    ]
+                },
+            },
+        )
+        summary = inspect_cookies(expired_cookies)
+        self.assertTrue(summary["exists"])
+        self.assertTrue(summary["expired"])
+        self.assertFalse(summary["has_session"])
+
+        with (
+            patch("bilibili_publish.resolve_biliup_bin", return_value=self.fake_bin),
+            patch("bilibili_publish.resolve_cookies_path", return_value=expired_cookies),
+            patch("bilibili_publish.biliup_version", return_value="biliup-cli 1.3.8"),
+            patch("local_editor.resolve_biliup_bin", return_value=self.fake_bin),
+            patch("local_editor.resolve_cookies_path", return_value=expired_cookies),
+        ):
+            st = bilibili_status(self.root, cookies_path=expired_cookies)
+            self.assertFalse(st["ready"])
+            self.assertTrue(st["binary"]["runnable"])
+            self.assertTrue(st["cookies"]["expired"])
+
+            client = TestClient(create_app(self.root))
+            env_cards = client.get("/api/environment").json()
+            bili_card = next(c for c in env_cards if "biliup" in c["label"])
+            self.assertFalse(bili_card["ready"])
+
+        # Valid cookies but broken/unrunnable binary must mark runnable=False and ready=False.
+        with (
+            patch("bilibili_publish.resolve_biliup_bin", return_value=self.fake_bin),
+            patch("bilibili_publish.resolve_cookies_path", return_value=self.cookies_path),
+            patch("bilibili_publish.biliup_version", return_value=""),
+            patch("local_editor.resolve_biliup_bin", return_value=self.fake_bin),
+            patch("local_editor.resolve_cookies_path", return_value=self.cookies_path),
+        ):
+            st = bilibili_status(self.root, cookies_path=self.cookies_path)
+            self.assertTrue(st["binary"]["installed"])
+            self.assertFalse(st["binary"]["runnable"])
+            self.assertFalse(st["ready"])
+
+            client = TestClient(create_app(self.root))
+            env_cards = client.get("/api/environment").json()
+            bili_card = next(c for c in env_cards if "biliup" in c["label"])
+            self.assertFalse(bili_card["ready"])
+
+    def test_install_biliup_rollback_on_bad_binary_and_intel_mac_candidates(self):
+        with (
+            patch("bilibili_publish.platform.system", return_value="Darwin"),
+            patch("bilibili_publish.platform.machine", return_value="x86_64"),
+        ):
+            cands = _platform_asset_candidates()
+            self.assertEqual(cands, ("x86_64-macos",))
+            self.assertNotIn("aarch64-macos", cands)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("biliup", "#!/bin/sh\nexit 1\n")
+        archive_bytes = buf.getvalue()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "api.github.com" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={
+                        "tag_name": "v1.3.8",
+                        "assets": [
+                            {
+                                "name": "biliupR-v1.3.8-x86_64-macos.zip",
+                                "browser_download_url": "https://downloads.example/biliupR-v1.3.8-x86_64-macos.zip",
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(200, content=archive_bytes)
+
+        orig_client = httpx.Client
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "biliup"
+            dest.write_bytes(b"working-existing-binary")
+            with (
+                patch("bilibili_publish._platform_asset_candidates", return_value=("x86_64-macos",)),
+                patch("bilibili_publish.httpx.Client", side_effect=lambda **kw: orig_client(transport=httpx.MockTransport(handler), **kw)),
+                patch("bilibili_publish.biliup_version", return_value=""),
+            ):
+                with self.assertRaises(BilibiliPublishError):
+                    install_biliup(dest)
+            # Original binary intact and no leftover .tmp staging files.
+            self.assertEqual(dest.read_bytes(), b"working-existing-binary")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["biliup"])
+
+    def test_qr_login_manager_concurrent_start_serializes_without_leak(self):
+        manager = BilibiliQRLoginManager()
+        menu_bytes = "? 选择一种登录方式 ›\r\n  账号密码\r\n❯ 短信登录\r\n  扫码登录\r\n".encode("utf-8")
+        fake_png = b"\x89PNG\r\n\x1a\n" + (b"0" * 128) + b"IEND\xaeB`\x82"
+        target_cookies = self.cookies_path.with_name("concurrent-qr-cookies.json")
+        created_dirs: list[Path] = []
+        opened_fds: list[int] = []
+
+        class _FakeProc:
+            def __init__(self, cwd):
+                self.cwd = Path(cwd)
+                created_dirs.append(self.cwd)
+                self.returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def send_signal(self, sig):
+                del sig
+                self.returncode = -2
+
+            def wait(self, timeout=None):
+                del timeout
+                if self.returncode is None:
+                    self.returncode = 0
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        proc_holder = []
+
+        def fake_openpty():
+            r_fd, w_fd = os.pipe()
+            s_r_fd, s_w_fd = os.pipe()
+            os.write(w_fd, menu_bytes)
+            os.close(w_fd)
+            opened_fds.extend([r_fd, s_r_fd])
+            return r_fd, s_w_fd
+
+        def fake_popen(cmd, **kwargs):
+            del cmd
+            p = _FakeProc(kwargs["cwd"])
+            proc_holder.append(p)
+            return p
+
+        orig_write = os.write
+
+        def fake_write(fd, data):
+            if proc_holder and fd in opened_fds:
+                time.sleep(0.08)
+                (proc_holder[-1].cwd / "qrcode.png").write_bytes(fake_png)
+                return len(data)
+            return orig_write(fd, data)
+
+        try:
+            with (
+                patch("bilibili_publish.pty.openpty", side_effect=fake_openpty),
+                patch("bilibili_publish.subprocess.Popen", side_effect=fake_popen),
+                patch("bilibili_publish.os.write", side_effect=fake_write),
+            ):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(manager.start, cookies_path=target_cookies, binary=self.fake_bin)
+                    f2 = pool.submit(manager.start, cookies_path=target_cookies, binary=self.fake_bin)
+                    r1 = f1.result(timeout=10)
+                    r2 = f2.result(timeout=10)
+
+            self.assertEqual(r1["state"], "waiting")
+            self.assertEqual(r2["state"], "waiting")
+            self.assertEqual(len(created_dirs), 2)
+            # Wait briefly for the superseded session directory to be cleaned up.
+            for _ in range(30):
+                if sum(1 for d in created_dirs if d.exists()) <= 1:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(sum(1 for d in created_dirs if d.exists()), 1)
+
+            manager.cancel()
+            for _ in range(30):
+                if not any(d.exists() for d in created_dirs):
+                    break
+                time.sleep(0.05)
+            self.assertFalse(any(d.exists() for d in created_dirs))
+        finally:
+            for fd in opened_fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":

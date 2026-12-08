@@ -204,11 +204,17 @@ async function api(path, method = "GET", body, channelOverride = currentChannel)
   const r = await fetch("/api/" + withChannelParam(path, channelOverride), opts);
   if (!r.ok) {
     const error = await r.json().catch(() => ({}));
-    const problem = Error(
-      typeof error.detail === "string"
-        ? error.detail
-        : "操作失败，请检查输入后重试",
-    );
+    let msg = "操作失败，请检查输入后重试";
+    if (typeof error.detail === "string" && error.detail) {
+      msg = error.detail;
+    } else if (Array.isArray(error.detail)) {
+      const joined = error.detail
+        .map((d) => String(d?.msg || "").replace(/^Value error,\s*/i, "").trim())
+        .filter(Boolean)
+        .join("；");
+      if (joined) msg = joined;
+    }
+    const problem = Error(msg);
     problem.status = r.status;
     throw problem;
   }
@@ -1103,6 +1109,7 @@ async function switchChannel(nextId) {
   turnPreview.pause();
   closeMobileSidebar();
   currentChannel = nextId;
+  sourcesChannel = nextId;
   try {
     localStorage.setItem("newsvideostudio.channel.v1", currentChannel);
   } catch {}
@@ -1448,8 +1455,9 @@ function setMode(next) {
   if (mode !== "film") video.pause();
   if (mode !== "edit") audio.pause();
   if (mode !== "program") turnPreview.pause();
-  if (mode !== "environment" && biliQrActivePrefix === "env-bili") {
-    cancelBiliQrLogin();
+  if (mode !== "environment") {
+    if (biliQrActivePrefix === "env-bili") cancelBiliQrLogin();
+    stopModelDownloadPoll();
   }
   if (mode !== "tasks") stopInlineLogs();
   if (mode === "edit") requestAnimationFrame(drawWave);
@@ -2561,6 +2569,12 @@ $("voice").onclick = attempt(() => launch("voice"));
 $("voice-all").onclick = attempt(() => launch("voice_all"));
 
 $("refresh-btn").onclick = attempt(async () => {
+  if (
+    (mode === "program" || mode === "environment") &&
+    !(await guardUnsavedSettings())
+  ) {
+    return;
+  }
   const btn = $("refresh-btn");
   btn.classList.add("spinning");
   try {
@@ -2648,6 +2662,22 @@ function defaultScheduleLocalValue() {
   return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
 }
 
+const BILI_MODE_LABELS = {
+  only_self: "仅自己可见",
+  scheduled: "定时发布",
+  public: "立即公开",
+};
+
+function shortCookiesPath(raw) {
+  const str = String(raw || "").trim();
+  if (!str) return ".cache/bilibili/cookies.json";
+  const marker = "/.cache/";
+  const idx = str.indexOf(marker);
+  if (idx >= 0) return str.slice(idx + 1);
+  const parts = str.split("/").filter(Boolean);
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : str;
+}
+
 function paintBilibiliReleaseCard(p, item, film) {
   const btn = $("publish-bilibili-btn");
   const cardBtn = $("publish-card-bili-btn");
@@ -2662,7 +2692,6 @@ function paintBilibiliReleaseCard(p, item, film) {
     return;
   }
   badge.hidden = false;
-  const modeMap = { only_self: "仅自己可见", scheduled: "定时发布", public: "立即公开" };
   const head = node("div", "publish-receipt-head");
   head.append(node("strong", "", "已投稿 B 站"));
   if (pub.url) {
@@ -2674,7 +2703,7 @@ function paintBilibiliReleaseCard(p, item, film) {
   } else if (pub.bvid) {
     head.append(node("span", "meta-pill", pub.bvid));
   }
-  head.append(node("span", "meta-pill", modeMap[pub.publish_mode] || pub.publish_mode));
+  head.append(node("span", "meta-pill", BILI_MODE_LABELS[pub.publish_mode] || pub.publish_mode));
   const matchVer =
     film?.version || film?.url?.match(/\/film\/([a-f0-9]{24}|original)\//)?.[1];
   if (matchVer && pub.render_version && matchVer !== pub.render_version) {
@@ -2781,6 +2810,13 @@ async function startBiliQrLogin(prefix) {
   stopBiliQrPolling();
   hideBiliQrBoxes();
   if (prefix === "bili") $("bili-error").hidden = true;
+  const lockBtns =
+    prefix === "env-bili"
+      ? [$("env-bili-qr"), $("env-bili-renew"), $("env-bili-logout")]
+      : [$("bili-start-qr-btn")];
+  lockBtns.forEach((b) => {
+    if (b) b.disabled = true;
+  });
   showBiliQrBox(prefix, "", "正在向 B 站请求登录二维码…");
   try {
     const started = await api("bilibili/login/start", "POST");
@@ -2824,6 +2860,10 @@ async function startBiliQrLogin(prefix) {
     } else {
       notice(e.message);
     }
+  } finally {
+    lockBtns.forEach((b) => {
+      if (b) b.disabled = false;
+    });
   }
 }
 
@@ -2913,53 +2953,134 @@ function renderEnvBiliStatus(st) {
   biliStatusCache = st;
   const pill = $("env-bili-pill");
   const detail = $("env-bili-detail");
+  const installBtn = $("env-bili-install");
+  const qrBtn = $("env-bili-qr");
+  const renewBtn = $("env-bili-renew");
+  const logoutBtn = $("env-bili-logout");
+  const cookiesHint = $("env-bili-cookies-hint");
+  if (cookiesHint) {
+    cookiesHint.textContent = `凭据隔离保存在 ${shortCookiesPath(st.cookies?.path)}（账号全局共享，默认发布模式按频道保存）`;
+  }
   pill.className = "status-pill";
-  if (st.ready) {
-    pill.classList.add("ready");
-    pill.textContent = st.cookies?.mid_masked ? `已登录 ${st.cookies.mid_masked}` : "已就绪";
-    const exp = st.cookies?.expires_at ? ` · 有效期至 ${st.cookies.expires_at.slice(0, 10)}` : "";
-    detail.textContent = `${st.binary?.version || "biliup"} 已就绪${exp} · 默认模式：${st.config?.publish_mode === "only_self" ? "仅自己可见" : st.config?.publish_mode || "only_self"}`;
-  } else if (!st.binary?.installed) {
+  const runnable = st.binary?.runnable !== false;
+
+  if (!st.binary?.installed) {
     pill.classList.add("dirty");
     pill.textContent = "未安装";
     detail.textContent =
       "尚未安装 biliup 上传工具，点击下方按钮可一键下载安装到项目目录。";
+    installBtn.textContent = "一键安装 biliup";
+    installBtn.hidden = false;
+    qrBtn.hidden = true;
+    renewBtn.hidden = true;
+    logoutBtn.hidden = true;
+    return;
+  }
+  if (!runnable) {
+    pill.classList.add("error");
+    pill.textContent = "工具异常";
+    detail.textContent =
+      "检测到 biliup 二进制文件但无法正常运行，请点击下方按钮重新下载安装。";
+    installBtn.textContent = "重新安装 biliup";
+    installBtn.hidden = false;
+    qrBtn.hidden = true;
+    renewBtn.hidden = true;
+    logoutBtn.hidden = !st.cookies?.exists;
+    return;
+  }
+
+  installBtn.hidden = true;
+  qrBtn.hidden = false;
+  if (st.ready) {
+    pill.classList.add("ready");
+    pill.textContent = st.cookies?.mid_masked ? `已登录 ${st.cookies.mid_masked}` : "已就绪";
+    const exp = st.cookies?.expires_at ? ` · 有效期至 ${st.cookies.expires_at.slice(0, 10)}` : "";
+    const modeLabel = BILI_MODE_LABELS[st.config?.publish_mode] || st.config?.publish_mode || "仅自己可见";
+    detail.textContent = `${st.binary?.version || "biliup"} 已就绪${exp} · 当前频道默认：${modeLabel}`;
+    qrBtn.textContent = "重新扫码登录";
+    renewBtn.hidden = false;
+    logoutBtn.hidden = false;
+  } else if (st.cookies?.expired) {
+    pill.classList.add("dirty");
+    pill.textContent = "登录已过期";
+    const exp = st.cookies?.expires_at ? `（已于 ${st.cookies.expires_at.slice(0, 10)} 过期）` : "";
+    detail.textContent = `B 站登录凭据已失效${exp}，请点击「验证 / 续期」尝试刷新，或重新扫码登录。`;
+    qrBtn.textContent = "重新扫码登录";
+    renewBtn.hidden = false;
+    logoutBtn.hidden = false;
+  } else if (st.cookies?.exists && !st.cookies?.has_session) {
+    pill.classList.add("dirty");
+    pill.textContent = "凭据异常";
+    detail.textContent = st.cookies?.valid_json
+      ? "本地 cookies.json 缺少有效登录会话，请重新扫码登录。"
+      : "本地 cookies.json 格式损坏，请退出清除或重新扫码登录。";
+    qrBtn.textContent = "扫码登录 B 站";
+    renewBtn.hidden = !st.cookies?.valid_json;
+    logoutBtn.hidden = false;
   } else {
     pill.classList.add("dirty");
     pill.textContent = "未登录";
     detail.textContent = `已安装 ${st.binary?.version || "biliup"}，请点击下方按钮直接在浏览器内扫码登录 B 站。`;
+    qrBtn.textContent = "扫码登录 B 站";
+    renewBtn.hidden = true;
+    logoutBtn.hidden = true;
   }
-  $("env-bili-install").hidden = Boolean(st.binary?.installed);
-  $("env-bili-qr").hidden = !st.binary?.installed;
-  $("env-bili-qr").textContent = st.ready ? "重新扫码登录" : "扫码登录 B 站";
-  $("env-bili-renew").hidden = !st.cookies?.exists;
-  $("env-bili-logout").hidden = !st.cookies?.exists;
 }
 
 function renderBiliStatus(st) {
   biliStatusCache = st;
   const pill = $("bili-auth-pill");
   const setup = $("bili-setup-box");
+  const installBtn = $("bili-install-btn");
+  const qrBtn = $("bili-start-qr-btn");
+  const runnable = st.binary?.runnable !== false;
   pill.className = "status-pill";
+  installBtn.textContent = "一键安装 biliup";
   if (st.ready) {
     pill.classList.add("ready");
     pill.textContent = st.cookies?.mid_masked ? `已登录 ${st.cookies.mid_masked}` : "已就绪";
     setup.hidden = true;
     hideBiliQrBoxes();
+    installBtn.hidden = true;
+    qrBtn.hidden = true;
   } else if (!st.binary?.installed) {
     pill.classList.add("dirty");
     pill.textContent = "未安装 biliup";
     setup.hidden = false;
     $("bili-setup-msg").textContent =
       "尚未检测到 biliup 上传工具，可直接点击下方按钮一键安装，或展开终端命令手动操作：";
+    installBtn.hidden = false;
+    qrBtn.hidden = true;
+  } else if (!runnable) {
+    pill.classList.add("error");
+    pill.textContent = "biliup 异常";
+    setup.hidden = false;
+    $("bili-setup-msg").textContent = "检测到 biliup 工具但无法运行，请点击重新安装：";
+    installBtn.textContent = "重新安装 biliup";
+    installBtn.hidden = false;
+    qrBtn.hidden = true;
+  } else if (st.cookies?.expired) {
+    pill.classList.add("dirty");
+    pill.textContent = "登录已过期";
+    setup.hidden = false;
+    $("bili-setup-msg").textContent = "B 站登录凭据已过期，请点击「重新检测」尝试续期，或重新扫码登录：";
+    installBtn.hidden = true;
+    qrBtn.hidden = false;
+  } else if (st.cookies?.exists && !st.cookies?.has_session) {
+    pill.classList.add("dirty");
+    pill.textContent = "凭据异常";
+    setup.hidden = false;
+    $("bili-setup-msg").textContent = "本地 B 站登录凭据无效或损坏，请重新扫码登录：";
+    installBtn.hidden = true;
+    qrBtn.hidden = false;
   } else {
     pill.classList.add("dirty");
     pill.textContent = "未登录 B 站";
     setup.hidden = false;
     $("bili-setup-msg").textContent = `已安装 ${st.binary.version || "biliup"}，点击「浏览器内扫码登录」即可完成 B 站账号授权：`;
+    installBtn.hidden = true;
+    qrBtn.hidden = false;
   }
-  $("bili-install-btn").hidden = Boolean(st.binary?.installed);
-  $("bili-start-qr-btn").hidden = !st.binary?.installed || Boolean(st.ready);
   $("bili-submit").disabled = !st.ready || pending;
 
   const tidSel = $("bili-tid-select");
@@ -3028,26 +3149,45 @@ $("env-bili-install").onclick = () => installBiliupFromUi($("env-bili-install"))
 $("env-bili-qr").onclick = () => startBiliQrLogin("env-bili");
 $("env-bili-qr-cancel").onclick = cancelBiliQrLogin;
 $("env-bili-renew").onclick = attempt(async () => {
-  const res = await api("bilibili/renew", "POST");
-  if (res.status) renderEnvBiliStatus(res.status);
-  await refreshEnvCardsOnly();
-  notice(res.message || (res.ok ? "B 站登录态有效" : "登录态刷新失败"));
+  const btn = $("env-bili-renew");
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "验证中…";
+  try {
+    const res = await api("bilibili/renew", "POST");
+    if (res.status) {
+      renderEnvBiliStatus(res.status);
+      renderBiliStatus(res.status);
+    }
+    await refreshEnvCardsOnly();
+    notice(res.message || (res.ok ? "B 站登录态有效" : "登录态刷新失败"));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
 });
 $("env-bili-logout").onclick = attempt(async () => {
+  const cpath = shortCookiesPath(biliStatusCache?.cookies?.path);
   const ok = await confirmAction({
     title: "确认退出 B 站登录？",
-    description: "将清除保存在本地 .cache/bilibili/cookies.json 的投稿凭据，之后需要重新扫码登录。",
+    description: `将清除保存在本地 ${cpath} 的投稿凭据，之后需要重新扫码登录。`,
     confirmLabel: "退出登录",
     destructive: true,
   });
   if (!ok) return;
-  const res = await api("bilibili/logout", "POST");
-  if (res.status) {
-    renderEnvBiliStatus(res.status);
-    renderBiliStatus(res.status);
+  const btn = $("env-bili-logout");
+  btn.disabled = true;
+  try {
+    const res = await api("bilibili/logout", "POST");
+    if (res.status) {
+      renderEnvBiliStatus(res.status);
+      renderBiliStatus(res.status);
+    }
+    await refreshEnvCardsOnly();
+    notice("已退出本地 B 站登录态");
+  } finally {
+    btn.disabled = false;
   }
-  await refreshEnvCardsOnly();
-  notice("已退出本地 B 站登录态");
 });
 
 $("bili-copy-install").onclick = async (e) => {
@@ -3240,6 +3380,17 @@ $("bilibili-form").onsubmit = async (event) => {
 const turnPreview = new Audio();
 let programBaseline = null;
 let runtimeBaseline = null;
+let runtimeBaselineObj = null;
+
+function setRuntimeBaseline(snap = readRuntimePayload()) {
+  if (!snap) {
+    runtimeBaseline = null;
+    runtimeBaselineObj = null;
+  } else {
+    runtimeBaselineObj = snap;
+    runtimeBaseline = JSON.stringify(snap);
+  }
+}
 
 function readProgramPayload() {
   return {
@@ -3260,12 +3411,126 @@ function readProgramPayload() {
   };
 }
 
+let activeEnvTab = "overview";
+let runtimeLastLoaded = null;
+let modelPollTimer = null;
+let sourcesChannel = null;
+let sourcesState = null;
+let sourcesBaseline = null;
+const feedTestResults = new Map();
+const clearSecretFlags = { llm: false, tts: false, xBearer: false, twitterApi: false };
+
+function stopModelDownloadPoll() {
+  if (modelPollTimer !== null) {
+    clearInterval(modelPollTimer);
+    modelPollTimer = null;
+  }
+}
+
+function selectEnvTab(tabId) {
+  const valid = ["overview", "llm", "models", "sources", "system"];
+  activeEnvTab = valid.includes(tabId) ? tabId : "overview";
+  document.querySelectorAll(".env-tab-pill").forEach((pill) => {
+    const active = pill.dataset.envTab === activeEnvTab;
+    pill.classList.toggle("active", active);
+    pill.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-env-pane]").forEach((pane) => {
+    pane.hidden = pane.dataset.envPane !== activeEnvTab;
+  });
+  const saveBar = $("rt-save-bar");
+  if (saveBar) {
+    saveBar.hidden = !["llm", "models", "system"].includes(activeEnvTab);
+  }
+}
+
+function parseIntOrDefault(val, fallback) {
+  const trimmed = String(val ?? "").trim();
+  if (!trimmed) return fallback;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? Math.trunc(num) : fallback;
+}
+
 function readRuntimePayload() {
   return {
-    magpie_model: $("rt-model").value.trim(),
-    magpie_reasoning_effort: $("rt-effort").value,
+    llm_provider: $("rt-provider").value,
+    llm_base_url: $("rt-base-url").value.trim().replace(/\/+$/, ""),
+    llm_api_key: $("rt-api-key").value.trim(),
+    clear_llm_api_key: Boolean(clearSecretFlags.llm),
+    llm_model: $("rt-model").value.trim(),
+    llm_reasoning_effort: $("rt-effort").value,
+    llm_max_tokens: parseIntOrDefault($("rt-max-tokens").value, 4096),
+
+    hf_endpoint: $("rt-hf-endpoint").value.trim().replace(/\/+$/, ""),
+    hf_home: $("rt-hf-home").value.trim(),
+    zh_tts_model: $("rt-zh-tts-model").value.trim(),
+    zh_tts_revision: $("rt-zh-tts-rev").value.trim(),
+    en_tts_model: $("rt-en-tts-model").value.trim(),
+    en_tts_revision: $("rt-en-tts-rev").value.trim(),
+    aligner_model: $("rt-aligner-model").value.trim(),
+    zh_ref_audio: $("rt-zh-ref-audio").value.trim(),
+    zh_ref_text: $("rt-zh-ref-text").value.trim(),
+    tts_provider: $("rt-tts-provider").value,
+    tts_base_url: $("rt-tts-base-url").value.trim().replace(/\/+$/, ""),
+    tts_api_key: $("rt-tts-api-key").value.trim(),
+    clear_tts_api_key: Boolean(clearSecretFlags.tts),
+    tts_model: $("rt-tts-model").value.trim(),
+    tts_zh_voice: $("rt-tts-zh-voice").value.trim(),
+    tts_en_voice: $("rt-tts-en-voice").value.trim(),
+    tts_edge_zh_voice: $("rt-tts-edge-zh-voice").value.trim(),
+    tts_edge_en_voice: $("rt-tts-edge-en-voice").value.trim(),
+
+    output_dir: $("rt-output-dir").value.trim(),
+    cache_dir: $("rt-cache-dir").value.trim(),
+    sources_config: $("rt-sources-config").value.trim(),
+    ffmpeg_bin: $("rt-ffmpeg-bin").value.trim(),
+    ffprobe_bin: $("rt-ffprobe-bin").value.trim(),
+    biliup_bin: $("rt-biliup-bin").value.trim(),
+    biliup_cookies: $("rt-biliup-cookies").value.trim(),
+
     video_encoder: $("rt-encoder").value,
+    vt_quality: parseIntOrDefault($("rt-vt-quality").value, 76),
     capture_skip_hosts: $("rt-skip-hosts").value.trim(),
+    capture_timeout_ms: parseIntOrDefault($("rt-capture-timeout").value, 12000),
+    worker_idle_seconds: parseIntOrDefault($("rt-worker-idle").value, 240),
+
+    http_proxy: $("rt-http-proxy").value.trim().replace(/\/+$/, ""),
+    https_proxy: $("rt-https-proxy").value.trim().replace(/\/+$/, ""),
+    no_proxy: $("rt-no-proxy").value.trim(),
+    x_provider: $("rt-x-provider").value,
+    x_bearer_token: $("rt-x-bearer").value.trim(),
+    clear_x_bearer_token: Boolean(clearSecretFlags.xBearer),
+    twitterapi_io_key: $("rt-twitterapi-key").value.trim(),
+    clear_twitterapi_io_key: Boolean(clearSecretFlags.twitterApi),
+    x_accounts: $("rt-x-accounts").value.trim(),
+  };
+}
+
+function buildSourcesUpdatePayload(st) {
+  if (!st) return null;
+  const disabled_urls = (st.feeds || [])
+    .filter((f) => !f.custom && !f.enabled)
+    .map((f) => f.url);
+  const custom_feeds = (st.feeds || [])
+    .filter((f) => f.custom)
+    .map((f) => ({
+      url: String(f.url || "").trim(),
+      name: String(f.name || "").trim(),
+      section: String(f.section || "").trim(),
+      kind: f.kind || "rss",
+      tier: f.tier || "media",
+      require_topic: Boolean(f.require_topic),
+      exclude_deals: Boolean(f.exclude_deals),
+      enabled: Boolean(f.enabled),
+      custom: true,
+    }));
+  const countNum = parseIntOrDefault(st.target_count, 12);
+  return {
+    source_kind: st.source_kind || "multi_source",
+    digest_url_template: String(st.digest_url_template || "").trim(),
+    target_count: Math.max(3, Math.min(30, countNum)),
+    disabled_urls,
+    custom_feeds,
   };
 }
 
@@ -3285,14 +3550,33 @@ function isRuntimeDirty() {
   );
 }
 
+function isSourcesDirty() {
+  return (
+    mode === "environment" &&
+    sourcesState !== null &&
+    sourcesBaseline !== null &&
+    JSON.stringify(buildSourcesUpdatePayload(sourcesState)) !== sourcesBaseline
+  );
+}
+
 function refreshDirtyBar() {
+  const dirtyBadge = $("src-dirty-badge");
+  const srcDirty = isSourcesDirty();
+  if (dirtyBadge) dirtyBadge.hidden = !srcDirty;
   const bar = $("dirty-bar");
   if (!bar) return;
+  const rtDirty = isRuntimeDirty();
   if (isProgramDirty()) {
     $("dirty-bar-text").textContent = "「节目与视听」有未保存的更改";
     bar.hidden = false;
-  } else if (isRuntimeDirty()) {
-    $("dirty-bar-text").textContent = "「运行参数」有未保存的更改";
+  } else if (rtDirty && srcDirty) {
+    $("dirty-bar-text").textContent = "「全局配置」与「新闻数据源」均有未保存的更改";
+    bar.hidden = false;
+  } else if (rtDirty) {
+    $("dirty-bar-text").textContent = "「全局配置 (.env)」有未保存的更改";
+    bar.hidden = false;
+  } else if (srcDirty) {
+    $("dirty-bar-text").textContent = "「频道新闻数据源」有未保存的更改";
     bar.hidden = false;
   } else {
     bar.hidden = true;
@@ -3300,7 +3584,7 @@ function refreshDirtyBar() {
 }
 
 async function guardUnsavedSettings() {
-  if (!isProgramDirty() && !isRuntimeDirty()) return true;
+  if (!isProgramDirty() && !isRuntimeDirty() && !isSourcesDirty()) return true;
   return confirmAction({
     title: "放弃未保存的设置？",
     description: "当前页面存在尚未保存的配置修改，切换离开后这些改动将会丢失。",
@@ -3323,14 +3607,23 @@ $("dirty-reset").onclick = attempt(async () => {
     notice("已还原节目设置");
   } else if (mode === "environment") {
     await loadEnvironmentView();
-    notice("已还原运行参数");
+    notice("已还原环境与配置");
   }
 });
 
-$("dirty-save").onclick = () => {
-  if (mode === "program") $("program-form").requestSubmit();
-  else if (mode === "environment") $("runtime-form").requestSubmit();
-};
+$("dirty-save").onclick = attempt(async () => {
+  if (mode === "program") {
+    $("program-form").requestSubmit();
+  } else if (mode === "environment") {
+    if (activeEnvTab === "sources" && isSourcesDirty()) {
+      await saveSourcesPanel();
+    } else if (isRuntimeDirty()) {
+      $("runtime-form").requestSubmit();
+    } else if (isSourcesDirty()) {
+      await saveSourcesPanel();
+    }
+  }
+});
 
 function selectSpeed(value) {
   const num = Number(value) || 1;
@@ -3464,14 +3757,248 @@ $("program-form").onsubmit = attempt(async (event) => {
 });
 
 /* ===== Full-Page Environment & Maintenance ===== */
+let envLoadSeq = 0;
+
+function clearEnvError(container) {
+  if (!container) return;
+  container.querySelectorAll(":scope > .env-error-box").forEach((el) => el.remove());
+}
+
+function showEnvError(container, message) {
+  if (!container) return;
+  clearEnvError(container);
+  container.append(node("div", "env-error-box", message));
+}
+
+function updatePresetHighlight() {
+  const provider = $("rt-provider").value;
+  const baseUrl = $("rt-base-url").value.trim().replace(/\/+$/, "");
+  const allPills = Array.from(document.querySelectorAll(".preset-pill"));
+  const hasExactNonCustomMatch = allPills.some(
+    (p) =>
+      p.dataset.presetId !== "custom" &&
+      (p.dataset.presetUrl || "").replace(/\/+$/, "") === baseUrl &&
+      p.dataset.presetProvider === provider,
+  );
+  allPills.forEach((pill) => {
+    const matchProvider = pill.dataset.presetProvider === provider;
+    const presetUrl = (pill.dataset.presetUrl || "").replace(/\/+$/, "");
+    const active =
+      pill.dataset.presetId === "custom"
+        ? provider === "openai" && baseUrl !== "" && !hasExactNonCustomMatch
+        : matchProvider && presetUrl === baseUrl;
+    pill.classList.toggle("active", active);
+    pill.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function refreshKeyFieldHints(rt = runtimeLastLoaded) {
+  const provider = $("rt-provider").value;
+  const baseUrl = $("rt-base-url").value.trim();
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(baseUrl);
+  const configured = Boolean(rt?.llm_key_configured) && !clearSecretFlags.llm;
+  const keyInput = $("rt-api-key");
+  const clearBtn = $("rt-clear-api-key");
+  const keyHint = $("rt-key-hint");
+
+  if (clearSecretFlags.llm) {
+    keyInput.placeholder = "保存后将清除已存 API Key";
+  } else if (configured) {
+    keyInput.placeholder = "已配置，留空保持不变";
+  } else if (provider === "openai" && isLocal) {
+    keyInput.placeholder = "本地 Ollama 接口可留空（免 Key）";
+  } else {
+    const labelMap = {
+      anthropic: "请输入 Anthropic API Key (sk-ant-...)",
+      gemini: "请输入 Google Gemini API Key (AIza...)",
+      openai: "请输入 API Key (sk-...)",
+    };
+    keyInput.placeholder = labelMap[provider] || "请输入 API Key";
+  }
+  clearBtn.hidden = !(rt?.llm_key_configured && !clearSecretFlags.llm);
+  keyHint.textContent =
+    provider === "anthropic"
+      ? "使用 x-api-key 与 /v1/messages 协议。"
+      : provider === "gemini"
+        ? "使用 x-goog-api-key 与 :generateContent 协议。"
+        : isLocal
+          ? "已识别本地端点，无需填写 API Key 即可直接保存并测试。"
+          : "使用标准 OpenAI Bearer 兼容协议。";
+
+  $("rt-x-bearer").placeholder = clearSecretFlags.xBearer
+    ? "保存后将清除 X Bearer Token"
+    : rt?.x_bearer_configured
+      ? "已配置，留空保持不变"
+      : "未配置（X API v2 只读 Token）";
+  $("rt-clear-x-bearer").hidden = !(rt?.x_bearer_configured && !clearSecretFlags.xBearer);
+
+  $("rt-twitterapi-key").placeholder = clearSecretFlags.twitterApi
+    ? "保存后将清除 twitterapi.io Key"
+    : rt?.twitterapi_io_key_configured
+      ? "已配置，留空保持不变"
+      : "未配置（第三方 twitterapi.io Key）";
+  $("rt-clear-twitterapi-key").hidden = !(
+    rt?.twitterapi_io_key_configured && !clearSecretFlags.twitterApi
+  );
+
+  $("rt-tts-api-key").placeholder = clearSecretFlags.tts
+    ? "保存后将清除 TTS API Key"
+    : rt?.tts_key_configured
+      ? "已配置，留空保持不变"
+      : "留空复用 OpenAI Key 或本地免 Key";
+  $("rt-clear-tts-key").hidden = !(rt?.tts_key_configured && !clearSecretFlags.tts);
+}
+
+function toggleTtsProviderFields() {
+  const provider = $("rt-tts-provider").value;
+  $("tts-openai-fields").hidden = provider !== "openai" && provider !== "http";
+  $("tts-edge-fields").hidden = provider !== "edge";
+}
+
+function refreshRefAudioWarning() {
+  const customAudio = $("rt-zh-ref-audio").value.trim();
+  const customText = $("rt-zh-ref-text").value.trim();
+  $("rt-zh-ref-warning").hidden = !(customAudio && !customText);
+}
+
+function renderLlmPresets(presets) {
+  const box = $("rt-preset-pills");
+  if (!box) return;
+  box.replaceChildren();
+  for (const p of presets || []) {
+    const btn = node("button", "preset-pill", p.label);
+    btn.type = "button";
+    btn.dataset.presetId = p.id;
+    btn.dataset.presetProvider = p.provider || "openai";
+    btn.dataset.presetUrl = p.base_url || "";
+    btn.dataset.presetModel = p.default_model || "";
+    btn.onclick = () => {
+      $("rt-provider").value = p.provider || "openai";
+      if (p.base_url) $("rt-base-url").value = p.base_url;
+      else if (p.id === "custom") $("rt-base-url").focus();
+      if (p.default_model) $("rt-model").value = p.default_model;
+      clearSecretFlags.llm = false;
+      updatePresetHighlight();
+      refreshKeyFieldHints();
+      refreshDirtyBar();
+    };
+    box.append(btn);
+  }
+  updatePresetHighlight();
+}
+
+function applyRuntimeForm(rt) {
+  runtimeLastLoaded = rt;
+  clearSecretFlags.llm = false;
+  clearSecretFlags.tts = false;
+  clearSecretFlags.xBearer = false;
+  clearSecretFlags.twitterApi = false;
+
+  renderLlmPresets(rt.llm_presets || []);
+  $("rt-provider").value = rt.llm_provider || "openai";
+  $("rt-base-url").value = rt.llm_base_url || rt.magpie_base_url || "https://api.openai.com/v1";
+  $("rt-api-key").value = "";
+  $("rt-model").value = rt.llm_model || rt.magpie_model || "";
+  $("rt-effort").value = rt.llm_reasoning_effort || rt.magpie_reasoning_effort || "off";
+  $("rt-max-tokens").value = String(rt.llm_max_tokens ?? 4096);
+
+  $("rt-tts-provider").value = rt.tts_provider || "mlx";
+  $("rt-tts-base-url").value = rt.tts_base_url || "";
+  $("rt-tts-api-key").value = "";
+  $("rt-tts-model").value = rt.tts_model || "tts-1";
+  $("rt-tts-zh-voice").value = rt.tts_zh_voice || "nova";
+  $("rt-tts-en-voice").value = rt.tts_en_voice || "alloy";
+  $("rt-tts-edge-zh-voice").value = rt.tts_edge_zh_voice || "zh-CN-XiaoxiaoNeural";
+  $("rt-tts-edge-en-voice").value = rt.tts_edge_en_voice || "en-US-AndrewNeural";
+  toggleTtsProviderFields();
+  const ttsStatusEl = $("rt-tts-status");
+  ttsStatusEl.className = "field-hint";
+  ttsStatusEl.textContent = rt.tts_status_hint || "";
+
+  $("rt-hf-endpoint").value = rt.hf_endpoint || "";
+  $("rt-hf-home").value = rt.hf_home || "";
+  $("rt-hf-cache-effective").textContent = `当前实际 HuggingFace Hub 路径：${rt.hf_cache_dir || "默认"}`;
+  $("rt-zh-tts-model").value = rt.zh_tts_model || "";
+  $("rt-zh-tts-rev").value = rt.zh_tts_revision || "";
+  $("rt-zh-tts-rev").placeholder = rt.zh_tts_revision_effective
+    ? `留空使用当前锁定版本 (${rt.zh_tts_revision_effective.slice(0, 12)}…)`
+    : "留空自动使用默认分支/锁定版本";
+  $("rt-en-tts-model").value = rt.en_tts_model || "";
+  $("rt-en-tts-rev").value = rt.en_tts_revision || "";
+  $("rt-en-tts-rev").placeholder = rt.en_tts_revision_effective
+    ? `留空使用当前锁定版本 (${rt.en_tts_revision_effective.slice(0, 12)}…)`
+    : "留空自动使用默认分支/锁定版本";
+  $("rt-aligner-model").value = rt.aligner_model || "";
+  $("rt-zh-ref-audio").value = rt.zh_ref_audio || "";
+  $("rt-zh-ref-audio-hint").textContent = `当前实际音频文件：${rt.zh_ref_audio_effective || "内置参考音频"}`;
+  $("rt-zh-ref-text").value = rt.zh_ref_text || "";
+  $("rt-zh-ref-text").placeholder = rt.zh_ref_text_effective
+    ? `留空使用内置参考文本：${rt.zh_ref_text_effective}`
+    : "留空使用内置参考文本";
+  refreshRefAudioWarning();
+
+  $("rt-output-dir").value = rt.output_dir || "";
+  $("rt-output-effective").textContent = `当前服务输出根目录：${rt.effective_output_dir || "./output"}`;
+  $("rt-cache-dir").value = rt.cache_dir || "";
+  $("rt-cache-effective").textContent = `当前运行缓存目录：${rt.effective_cache_dir || "./.cache"}`;
+  $("rt-sources-config").value = rt.sources_config || "";
+  $("rt-sources-effective").textContent = `当前信源配置文件：${rt.effective_sources_config || "./.cache/config/sources.json"}`;
+  $("rt-ffmpeg-bin").value = rt.ffmpeg_bin || "";
+  $("rt-ffmpeg-effective").textContent = `当前探测：${rt.ffmpeg_bin_effective || "未检测到可运行 ffmpeg"}`;
+  $("rt-ffprobe-bin").value = rt.ffprobe_bin || "";
+  $("rt-ffprobe-effective").textContent = `当前探测：${rt.ffprobe_bin_effective || "未检测到可运行 ffprobe"}`;
+  $("rt-biliup-bin").value = rt.biliup_bin || "";
+  $("rt-biliup-effective").textContent = `当前探测：${rt.biliup_bin_effective || "未安装（可在总览与账户一键安装）"}`;
+  $("rt-biliup-cookies").value = rt.biliup_cookies || "";
+  $("rt-biliup-cookies-effective").textContent = `当前 cookies 路径：${rt.biliup_cookies_effective || "./.cache/bilibili/cookies.json"}`;
+
+  $("rt-encoder").value = rt.video_encoder || "auto";
+  const vtOpt = $("rt-encoder").querySelector('option[value="videotoolbox"]');
+  if (vtOpt) {
+    vtOpt.textContent = rt.videotoolbox_available
+      ? "VideoToolbox 硬件编码"
+      : "VideoToolbox 硬件编码（当前不可用，将回退 libx264）";
+  }
+  $("rt-encoder-hint").textContent = rt.videotoolbox_available
+    ? "已检测到 VideoToolbox 硬件编码支持"
+    : "当前环境未检测到 VideoToolbox，将自动使用 libx264 软件编码";
+  $("rt-vt-quality").value = String(rt.vt_quality ?? 76);
+  $("rt-skip-hosts").value = rt.capture_skip_hosts || "";
+  $("rt-capture-timeout").value = String(rt.capture_timeout_ms ?? 12000);
+  $("rt-worker-idle").value = String(rt.worker_idle_seconds ?? 240);
+
+  $("rt-http-proxy").value = rt.http_proxy || "";
+  $("rt-https-proxy").value = rt.https_proxy || "";
+  $("rt-no-proxy").value = rt.no_proxy || "";
+  $("rt-x-provider").value = rt.x_provider || "auto";
+  $("rt-x-bearer").value = "";
+  $("rt-twitterapi-key").value = "";
+  $("rt-x-accounts").value = rt.x_accounts || "";
+  const activeAccounts = rt.effective_x_accounts || [];
+  $("rt-x-accounts-effective").textContent = activeAccounts.length
+    ? `当前生效名单（${activeAccounts.length} 个）：${activeAccounts.join(", ")}`
+    : "";
+
+  $("rt-restart-banner").hidden = !rt.restart_required;
+  updatePresetHighlight();
+  refreshKeyFieldHints(rt);
+
+  const statusEl = $("rt-magpie-status");
+  statusEl.className = "field-hint";
+  statusEl.textContent = rt.llm_ready
+    ? `当前协议：${rt.llm_provider} · 接口：${rt.llm_base_url}（点击「测试连通」可校验模型并拉取列表）`
+    : "尚未完成 API Key 或本地接口配置，可在上方填写并保存";
+}
+
 function renderDiskSummary(d) {
   const box = $("disk-metrics");
   box.replaceChildren();
   const items = [
-    ["可用空间", d.volume_free_human, "外部磁盘剩余"],
-    ["渲染成片", d.renders_human, d.render_versions + " 个版本"],
+    ["可用空间", d.volume_free_human, "当前磁盘剩余"],
+    ["渲染成片", d.renders_human, d.render_versions + " 个版本 · 频道总计 " + d.output_human],
     ["配音缓存", d.audio_human, d.audio_files + " 段语音"],
-    ["运行缓存", d.cache_human, "日志 " + d.logs_human],
+    ["运行缓存", d.cache_human, `临时 ${d.tmp_human || "0 B"} · 日志 ${d.logs_human}`],
+    ["HF 模型权重", d.hf_cache_human || "0 B", d.hf_cache_path || "HuggingFace 本地模型缓存"],
   ];
   for (const [label, value, sub] of items) {
     const stat = node("div", "disk-stat");
@@ -3482,12 +4009,441 @@ function renderDiskSummary(d) {
     );
     box.append(stat);
   }
+  const foot = $("disk-footnote");
+  if (foot) {
+    const parts = [];
+    if (d.all_channels_human) {
+      parts.push(`全频道输出合计 ${d.all_channels_human}（output 总计 ${d.all_output_human}）`);
+    } else if (d.all_output_human) {
+      parts.push(`output 目录总计 ${d.all_output_human}`);
+    }
+    if (d.npm_cache_bytes > 1024 * 1024) {
+      parts.push(`运行缓存含 npm 包缓存 ${d.npm_cache_human}（清理时不删除）`);
+    }
+    foot.textContent = parts.join(" · ");
+    foot.hidden = parts.length === 0;
+  }
+}
+
+function renderSchedules(data) {
+  const box = $("schedule-list");
+  if (!box) return;
+  box.replaceChildren();
+  const isDarwin = data?.platform === "darwin";
+  const items = data?.items || [];
+  if (!items.length) {
+    box.append(node("span", "field-hint", "未找到频道配置"));
+    return;
+  }
+  for (const item of items) {
+    const row = node("div", "schedule-row");
+    const main = node("div", "schedule-row-main");
+    const head = node("div", "schedule-row-head");
+    const stateCls = item.loaded ? "ok" : item.installed ? "warn" : "";
+    const stateText = item.loaded
+      ? "已启用"
+      : item.installed
+        ? "已安装未加载"
+        : "未配置";
+    const pill = node("span", "status-pill" + (stateCls ? " " + stateCls : ""), stateText);
+    head.append(node("strong", "", item.name || item.channel), pill);
+    const metaText = item.installed
+      ? `每日 ${item.time || "--:--"} · 模式 ${item.mode || "prepare"} · ${item.label}`
+      : isDarwin
+        ? "选择每日执行时间与模式，点击启用即可注册 macOS launchd 任务"
+        : "当前非 macOS 系统，可复制下方 Cron 定时任务表达式";
+    main.append(head, node("div", "schedule-row-meta", metaText));
+
+    const ctrl = node("div", "schedule-controls");
+    const timeInput = document.createElement("input");
+    timeInput.type = "time";
+    timeInput.className = "apple-input";
+    timeInput.value = item.time || "09:30";
+    const modeSel = document.createElement("select");
+    modeSel.className = "apple-input select-input";
+    for (const [val, text] of [
+      ["prepare", "prepare（仅备稿+截图）"],
+      ["daily", "daily（自动出片）"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = text;
+      if ((item.mode || "prepare") === val) opt.selected = true;
+      modeSel.append(opt);
+    }
+
+    const applyBtn = node(
+      "button",
+      "btn secondary compact",
+      item.installed ? "更新计划" : "启用定时",
+    );
+    applyBtn.type = "button";
+    applyBtn.disabled = !isDarwin;
+    applyBtn.onclick = attempt(async () => {
+      const [hh, mm] = (timeInput.value || "09:30").split(":").map((n) => Number(n));
+      applyBtn.disabled = true;
+      try {
+        const updated = await api(
+          "maintenance/schedule/install",
+          "POST",
+          {
+            channel: item.channel,
+            hour: Number.isFinite(hh) ? hh : 9,
+            minute: Number.isFinite(mm) ? mm : 30,
+            mode: modeSel.value,
+          },
+          null,
+        );
+        renderSchedules(updated);
+        notice(`已更新「${item.name || item.channel}」定时任务 (${timeInput.value || "09:30"})`);
+      } finally {
+        applyBtn.disabled = !isDarwin;
+      }
+    });
+
+    const delBtn = node("button", "btn ghost compact", "卸载");
+    delBtn.type = "button";
+    delBtn.hidden = !item.installed;
+    delBtn.onclick = attempt(async () => {
+      const updated = await api(
+        "maintenance/schedule/uninstall",
+        "POST",
+        { channel: item.channel },
+        null,
+      );
+      renderSchedules(updated);
+      notice(`已卸载「${item.name || item.channel}」定时任务`);
+    });
+
+    const cronBtn = node("button", "btn ghost compact", "复制 Cron");
+    cronBtn.type = "button";
+    cronBtn.onclick = attempt((e) =>
+      copyText(item.cron_line || item.install_cmd, "已复制 Cron 表达式", e.currentTarget),
+    );
+
+    ctrl.append(timeInput, modeSel, applyBtn, delBtn, cronBtn);
+    main.append(ctrl);
+
+    const cmdText = item.installed ? item.uninstall_cmd : item.install_cmd;
+    const cmdBox = node("div", "schedule-cmd");
+    const code = node("code", "", cmdText);
+    const copyBtn = node("button", "btn ghost compact", "复制命令");
+    copyBtn.type = "button";
+    copyBtn.onclick = attempt((e) => copyText(cmdText, "已复制 CLI 命令", e.currentTarget));
+    cmdBox.append(code, copyBtn);
+    main.append(cmdBox);
+
+    row.append(main);
+    box.append(row);
+  }
+}
+
+function paintDownloadBanner(dl) {
+  const banner = $("models-download-banner");
+  const reqBtn = $("models-download-req");
+  const allBtn = $("models-download-all");
+  if (!banner) return;
+  const active = dl?.state === "downloading";
+  if (reqBtn) reqBtn.disabled = active;
+  if (allBtn) allBtn.disabled = active;
+  document.querySelectorAll(".model-dl-btn").forEach((b) => {
+    b.disabled = active;
+  });
+
+  if (!dl || dl.state === "idle") {
+    banner.hidden = true;
+    banner.className = "model-download-banner";
+    banner.textContent = "";
+    return;
+  }
+  banner.hidden = false;
+  banner.className =
+    "model-download-banner " +
+    (dl.state === "downloading"
+      ? "is-downloading"
+      : dl.state === "done"
+        ? "is-done"
+        : "is-error");
+  const prog = dl.total ? ` (${dl.completed || 0}/${dl.total})` : "";
+  banner.textContent = `${dl.message || dl.state}${dl.state === "downloading" ? prog : ""}`;
+}
+
+function renderLocalModels(data) {
+  const box = $("models-list");
+  if (!box) return;
+  box.replaceChildren();
+  const dl = data?.download;
+  const downloading = dl?.state === "downloading";
+  for (const m of data?.models || []) {
+    const row = node("div", "model-row");
+    const main = node("div", "model-row-main");
+    const head = node("div", "model-row-head");
+    const pill = node(
+      "span",
+      "status-pill " + (m.cached ? "ok" : m.optional ? "" : "warn"),
+      m.cached ? `已缓存 · ${m.size_human}` : m.optional ? "可选 · 未下载" : "必需 · 未下载",
+    );
+    head.append(node("strong", "", m.label), pill);
+    main.append(
+      head,
+      node("small", "field-hint", m.description || ""),
+      node(
+        "div",
+        "model-row-meta",
+        `${m.repo_id}${m.revision ? " @ " + m.revision.slice(0, 10) : ""}`,
+      ),
+    );
+    const actions = node("div", "model-row-actions");
+    const btn = node("button", "btn secondary compact model-dl-btn", m.cached ? "校验 / 更新" : "下载");
+    btn.type = "button";
+    btn.disabled = downloading;
+    btn.onclick = attempt(() => startModelDownload(m.id));
+    actions.append(btn);
+    row.append(main, actions);
+    box.append(row);
+  }
+  const cacheHint = $("models-cache-hint");
+  if (cacheHint) {
+    const mirror = data?.hf_endpoint ? ` · 镜像：${data.hf_endpoint}` : " · 官方源 huggingface.co";
+    const refNote = data?.zh_ref_audio_exists ? "中文参考音频就绪" : "警告：参考音频文件不存在";
+    cacheHint.textContent = `缓存目录：${data?.hf_cache_dir || "默认"}${mirror} · ${refNote}`;
+  }
+  const refBadge = $("rt-zh-ref-status");
+  const refPlayer = $("rt-zh-ref-audio-player");
+  const refInfo = data?.zh_ref_audio_info;
+  if (refBadge) {
+    if (refInfo?.valid) {
+      refBadge.className = "src-badge";
+      refBadge.textContent = `WAV 有效 · ${refInfo.duration_sec}s · ${refInfo.sample_rate}Hz`;
+    } else {
+      refBadge.className = "src-badge is-custom";
+      refBadge.textContent = refInfo?.error || "音频不可用";
+    }
+  }
+  if (refPlayer) {
+    if (refInfo?.valid) {
+      refPlayer.src = `/api/models/ref-audio?v=${Date.now()}`;
+      refPlayer.hidden = false;
+    } else {
+      refPlayer.hidden = true;
+      refPlayer.removeAttribute("src");
+    }
+  }
+  if ($("rt-zh-ref-warning")) {
+    $("rt-zh-ref-warning").hidden = !data?.zh_ref_text_warning;
+  }
+  paintDownloadBanner(dl);
+}
+
+function pollModelDownload() {
+  stopModelDownloadPoll();
+  modelPollTimer = setInterval(async () => {
+    if (mode !== "environment") {
+      stopModelDownloadPoll();
+      return;
+    }
+    try {
+      const st = await api("models/download/status");
+      paintDownloadBanner(st);
+      if (st.state !== "downloading") {
+        stopModelDownloadPoll();
+        const full = await api("models/status").catch(() => null);
+        if (full) renderLocalModels(full);
+        await refreshEnvCardsOnly();
+        notice(st.state === "done" ? "本地模型下载完成" : st.message || "模型下载结束");
+      }
+    } catch {}
+  }, 1500);
+}
+
+async function startModelDownload(targetId) {
+  const st = await api("models/download", "POST", { target_id: targetId });
+  paintDownloadBanner(st);
+  if (st.state === "downloading") {
+    pollModelDownload();
+  }
+}
+
+function populateSourceChannels(selectedId) {
+  const sel = $("src-channel-select");
+  if (!sel) return;
+  sel.replaceChildren();
+  for (const ch of channels || []) {
+    const opt = document.createElement("option");
+    opt.value = ch.id;
+    opt.textContent = `${ch.label} (${ch.id})`;
+    if (ch.id === selectedId) opt.selected = true;
+    sel.append(opt);
+  }
+}
+
+function renderSourcesPanel() {
+  const st = sourcesState;
+  if (!st) return;
+  populateSourceChannels(st.channel);
+  const curMeta = channels.find((c) => c.id === st.channel);
+  const delChBtn = $("src-delete-channel-btn");
+  if (delChBtn) {
+    delChBtn.hidden = !(curMeta && curMeta.builtin === false);
+  }
+
+  const canSwitch = Boolean(st.can_switch_mode);
+  $("src-mode-row").hidden = !canSwitch;
+  $("src-mode").value = st.source_kind || "multi_source";
+  $("src-template-row").hidden = st.source_kind !== "hex2077";
+  $("src-digest-template").value = st.digest_url_template || "";
+  $("src-target-count").value = String(st.target_count ?? 12);
+  $("src-config-path").textContent = `当前配置文件：${st.config_path || ".cache/config/sources.json"}${st.has_override ? "（已启用自定义覆盖）" : "（当前为默认配置）"}`;
+
+  const secSel = $("src-add-section");
+  const prevSec = secSel.value;
+  secSel.replaceChildren();
+  for (const sec of st.sections || []) {
+    const opt = document.createElement("option");
+    opt.value = sec;
+    opt.textContent = sec;
+    secSel.append(opt);
+  }
+  if (prevSec && (st.sections || []).includes(prevSec)) secSel.value = prevSec;
+
+  const listEl = $("src-feed-list");
+  listEl.replaceChildren();
+  const feeds = st.feeds || [];
+  if (!feeds.length) {
+    listEl.append(
+      node(
+        "span",
+        "field-hint",
+        st.source_kind === "hex2077"
+          ? "当前处于聚合日报网页模式；下方为备用多源列表（切换为「独立多源」或添加自定义源即可启用）。"
+          : "暂无订阅源，请在下方添加。",
+      ),
+    );
+  }
+
+  for (const feed of feeds) {
+    const row = node("div", "src-feed-row");
+    const label = node("label", "src-feed-toggle");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(feed.enabled);
+    cb.onchange = () => {
+      feed.enabled = cb.checked;
+      refreshDirtyBar();
+    };
+    const main = node("div", "src-feed-main");
+    const head = node("div", "src-feed-head");
+    head.append(
+      node("strong", "", feed.name),
+      node("span", "src-badge", feed.section || "默认"),
+      node("span", "src-badge" + (feed.tier === "official" ? " is-official" : ""), feed.tier === "official" ? "官方" : "媒体"),
+      node("span", "src-badge", feed.kind || "rss"),
+    );
+    if (feed.custom) head.append(node("span", "src-badge is-custom", "自定义"));
+    main.append(head, node("div", "src-feed-url", feed.url));
+
+    const cachedRes = feedTestResults.get(feed.url);
+    const testMsg = node(
+      "small",
+      "src-feed-test-msg" + (cachedRes ? (cachedRes.ok ? " is-ok" : " is-error") : ""),
+      cachedRes ? cachedRes.text : "",
+    );
+    if (!cachedRes) testMsg.hidden = true;
+    main.append(testMsg);
+    label.append(cb, main);
+
+    const actions = node("div", "src-feed-actions");
+    const testBtn = node("button", "btn secondary compact", "测试");
+    testBtn.type = "button";
+    testBtn.onclick = attempt(async () => {
+      const prev = testBtn.textContent;
+      testBtn.disabled = true;
+      testBtn.textContent = "测试中…";
+      try {
+        const res = await api(
+          "sources/test",
+          "POST",
+          { channel: st.channel, feed },
+          null,
+        );
+        const text = res.ok
+          ? `正常 · ${res.received} 条 (${res.elapsed_ms}ms)${res.sample_title ? " · 示例：" + res.sample_title : ""}`
+          : `失败：${res.error || "不可达"}`;
+        feedTestResults.set(feed.url, { ok: Boolean(res.ok), text });
+        testMsg.className = "src-feed-test-msg " + (res.ok ? "is-ok" : "is-error");
+        testMsg.textContent = text;
+        testMsg.hidden = false;
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = prev;
+      }
+    });
+    actions.append(testBtn);
+
+    if (feed.custom) {
+      const delBtn = node("button", "btn ghost compact", "删除");
+      delBtn.type = "button";
+      delBtn.onclick = () => {
+        st.feeds = st.feeds.filter((item) => item !== feed);
+        renderSourcesPanel();
+        refreshDirtyBar();
+      };
+      actions.append(delBtn);
+    }
+
+    row.append(label, actions);
+    listEl.append(row);
+  }
+  refreshDirtyBar();
+}
+
+async function loadSourcesPanel(channelId = sourcesChannel || currentChannel) {
+  sourcesChannel = channelId || currentChannel;
+  feedTestResults.clear();
+  clearEnvError($("sources-manager-card"));
+  const data = await api("sources/" + encodeURIComponent(sourcesChannel), "GET", undefined, null);
+  sourcesState = data;
+  sourcesBaseline = JSON.stringify(buildSourcesUpdatePayload(sourcesState));
+  renderSourcesPanel();
+}
+
+async function saveSourcesPanel() {
+  if (!sourcesState) return;
+  const payload = buildSourcesUpdatePayload(sourcesState);
+  if (payload.source_kind === "hex2077" && !payload.digest_url_template) {
+    selectEnvTab("sources");
+    $("src-digest-template").focus();
+    throw Error("请填写聚合日报 URL 模板");
+  }
+  const btn = $("src-save-btn");
+  btn.disabled = true;
+  try {
+    const saved = await api(
+      "sources/" + encodeURIComponent(sourcesState.channel),
+      "PUT",
+      payload,
+      null,
+    );
+    sourcesState = saved;
+    sourcesBaseline = JSON.stringify(buildSourcesUpdatePayload(sourcesState));
+    const refreshedChannels = await api("channels", "GET", undefined, null).catch(() => null);
+    if (Array.isArray(refreshedChannels) && refreshedChannels.length) {
+      channels = refreshedChannels;
+      paintChannelSwitch();
+    }
+    renderSourcesPanel();
+    notice(`已保存「${saved.label}」新闻信源配置`);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function updateEnvHealthDot(rows) {
   const dot = $("env-health-dot");
   if (!dot || !Array.isArray(rows)) return;
-  const requiredOk = rows.filter((r) => !r.optional).every((r) => r.ready);
+  const requiredOk = rows
+    .filter((r) => !r.optional)
+    .every((r) => r.ready && !r.degraded);
   dot.className = "env-health-dot " + (requiredOk ? "ready" : "warn");
 }
 
@@ -3496,20 +4452,30 @@ function paintEnvCards(rows) {
   const el = $("environment-list");
   el.replaceChildren();
   for (const row of rows) {
+    const stateKind = row.degraded
+      ? "warn"
+      : row.ready
+        ? "ready"
+        : row.optional
+          ? "optional"
+          : "missing";
+    const stateText = row.degraded
+      ? "降级运行"
+      : row.ready
+        ? "已就绪"
+        : row.optional
+          ? "可选"
+          : "待配置";
     const card = node("section", "env-card");
     const top = node("div", "env-card-top");
     const head = node("div", "env-card-head");
     head.append(
-      node("i", "env-dot" + (row.ready ? " ready" : "")),
+      node("i", "env-dot " + stateKind),
       node("strong", "", row.label),
     );
     top.append(
       head,
-      node(
-        "span",
-        "env-card-state" + (row.ready ? " ready" : ""),
-        row.ready ? "已就绪" : row.optional ? "可选" : "待配置",
-      ),
+      node("span", "env-card-state " + stateKind, stateText),
     );
     card.append(top);
     if (row.hint) card.append(node("p", "env-card-hint", row.hint));
@@ -3520,87 +4486,669 @@ function paintEnvCards(rows) {
 async function refreshEnvCardsOnly() {
   try {
     const rows = await api("environment");
-    if (mode === "environment") paintEnvCards(rows);
-    else updateEnvHealthDot(rows);
+    if (mode === "environment") {
+      clearEnvError($("environment-list").parentElement);
+      paintEnvCards(rows);
+    } else {
+      updateEnvHealthDot(rows);
+    }
   } catch {}
 }
 
 async function loadEnvironmentView() {
-  hideBiliQrBoxes();
-  const [rows, rt, disk, biliSt] = await Promise.all([
-    api("environment"),
-    api("settings/runtime"),
-    api("maintenance/disk"),
-    api("bilibili/status"),
-  ]);
-  paintEnvCards(rows);
-  renderEnvBiliStatus(biliSt);
-  $("rt-model").value = rt.magpie_model || "";
-  $("rt-effort").value = rt.magpie_reasoning_effort || "off";
-  $("rt-encoder").value = rt.video_encoder || "auto";
-  $("rt-skip-hosts").value = rt.capture_skip_hosts || "";
-  $("rt-magpie-status").textContent = rt.magpie_key_configured
-    ? `当前网关：${rt.magpie_base_url}（点击「测试连通」可拉取全部可用模型）`
-    : "尚未配置 MAGPIE_API_KEY";
-  $("rt-hint").textContent = rt.videotoolbox_available
-    ? "已检测到 Apple Silicon VideoToolbox 硬编支持"
-    : "保存后写入 .env 并立即生效";
-  renderDiskSummary(disk);
-  runtimeBaseline = JSON.stringify(readRuntimePayload());
+  const seq = ++envLoadSeq;
+  stopModelDownloadPoll();
+  if (biliQrActivePrefix === "env-bili") {
+    await cancelBiliQrLogin();
+  } else {
+    hideBiliQrBoxes();
+  }
+  if (seq !== envLoadSeq) return;
+
+  selectEnvTab(activeEnvTab);
+  const targetSrcChannel = sourcesChannel || currentChannel;
+  const [envRes, rtRes, diskRes, biliRes, modelsRes, schedRes, srcRes] =
+    await Promise.allSettled([
+      api("environment"),
+      api("settings/runtime"),
+      api("maintenance/disk"),
+      api("bilibili/status"),
+      api("models/status"),
+      api("maintenance/schedule"),
+      api("sources/" + encodeURIComponent(targetSrcChannel), "GET", undefined, null),
+    ]);
+  if (seq !== envLoadSeq) return;
+
+  const envCard = $("environment-list").parentElement;
+  if (envRes.status === "fulfilled") {
+    clearEnvError(envCard);
+    paintEnvCards(envRes.value);
+  } else {
+    $("environment-list").replaceChildren();
+    showEnvError(envCard, "依赖检测失败：" + envRes.reason.message);
+  }
+
+  if (rtRes.status === "fulfilled") {
+    clearEnvError($("runtime-form"));
+    $("rt-model-select").hidden = true;
+    $("rt-model-select").replaceChildren();
+    applyRuntimeForm(rtRes.value);
+    setRuntimeBaseline(readRuntimePayload());
+  } else {
+    setRuntimeBaseline(null);
+    showEnvError($("runtime-form"), "读取全局配置失败：" + rtRes.reason.message);
+  }
+
+  if (diskRes.status === "fulfilled") {
+    clearEnvError($("disk-card"));
+    renderDiskSummary(diskRes.value);
+  } else {
+    $("disk-metrics").replaceChildren();
+    $("disk-footnote").hidden = true;
+    showEnvError($("disk-card"), "磁盘统计失败：" + diskRes.reason.message);
+  }
+
+  if (biliRes.status === "fulfilled") {
+    clearEnvError($("env-bili-section"));
+    renderEnvBiliStatus(biliRes.value);
+  } else {
+    $("env-bili-pill").className = "status-pill error";
+    $("env-bili-pill").textContent = "检测失败";
+    $("env-bili-detail").textContent = biliRes.reason.message;
+  }
+
+  if (modelsRes.status === "fulfilled") {
+    clearEnvError($("models-download-card"));
+    renderLocalModels(modelsRes.value);
+    if (modelsRes.value.download?.state === "downloading") {
+      pollModelDownload();
+    }
+  } else {
+    $("models-list").replaceChildren();
+    showEnvError($("models-download-card"), "读取本地模型失败：" + modelsRes.reason.message);
+  }
+
+  if (schedRes.status === "fulfilled") {
+    renderSchedules(schedRes.value);
+  } else {
+    $("schedule-list").replaceChildren(
+      node("span", "field-hint", "定时任务检测失败：" + schedRes.reason.message),
+    );
+  }
+
+  if (srcRes.status === "fulfilled") {
+    clearEnvError($("sources-manager-card"));
+    feedTestResults.clear();
+    sourcesChannel = srcRes.value.channel;
+    sourcesState = srcRes.value;
+    sourcesBaseline = JSON.stringify(buildSourcesUpdatePayload(sourcesState));
+    renderSourcesPanel();
+  } else {
+    sourcesState = null;
+    sourcesBaseline = null;
+    showEnvError($("sources-manager-card"), "加载频道信源失败：" + srcRes.reason.message);
+  }
+
   refreshDirtyBar();
 }
+
+document.querySelectorAll(".env-tab-pill").forEach((pill) => {
+  pill.onclick = () => selectEnvTab(pill.dataset.envTab);
+});
+
+$("rt-provider").onchange = () => {
+  updatePresetHighlight();
+  refreshKeyFieldHints();
+  refreshDirtyBar();
+};
+$("rt-base-url").addEventListener("input", () => {
+  updatePresetHighlight();
+  refreshKeyFieldHints();
+});
+$("rt-api-key").addEventListener("input", () => {
+  if ($("rt-api-key").value.trim()) clearSecretFlags.llm = false;
+  refreshKeyFieldHints();
+});
+$("rt-clear-api-key").onclick = () => {
+  clearSecretFlags.llm = true;
+  $("rt-api-key").value = "";
+  refreshKeyFieldHints();
+  refreshDirtyBar();
+};
+$("rt-x-bearer").addEventListener("input", () => {
+  if ($("rt-x-bearer").value.trim()) clearSecretFlags.xBearer = false;
+  refreshKeyFieldHints();
+});
+$("rt-clear-x-bearer").onclick = () => {
+  clearSecretFlags.xBearer = true;
+  $("rt-x-bearer").value = "";
+  refreshKeyFieldHints();
+  refreshDirtyBar();
+};
+$("rt-twitterapi-key").addEventListener("input", () => {
+  if ($("rt-twitterapi-key").value.trim()) clearSecretFlags.twitterApi = false;
+  refreshKeyFieldHints();
+});
+$("rt-clear-twitterapi-key").onclick = () => {
+  clearSecretFlags.twitterApi = true;
+  $("rt-twitterapi-key").value = "";
+  refreshKeyFieldHints();
+  refreshDirtyBar();
+};
+$("rt-tts-provider").onchange = () => {
+  toggleTtsProviderFields();
+  refreshDirtyBar();
+};
+$("rt-tts-api-key").addEventListener("input", () => {
+  if ($("rt-tts-api-key").value.trim()) clearSecretFlags.tts = false;
+  refreshKeyFieldHints();
+});
+$("rt-clear-tts-key").onclick = () => {
+  clearSecretFlags.tts = true;
+  $("rt-tts-api-key").value = "";
+  refreshKeyFieldHints();
+  refreshDirtyBar();
+};
+$("rt-zh-ref-audio").addEventListener("input", refreshRefAudioWarning);
+$("rt-zh-ref-text").addEventListener("input", refreshRefAudioWarning);
+
+$("rt-test-tts").onclick = attempt(async () => {
+  const btn = $("rt-test-tts");
+  const statusEl = $("rt-tts-status");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "试合成中…";
+  statusEl.className = "field-hint";
+  statusEl.textContent = "正在验证 TTS 语音引擎…";
+  try {
+    const provider = $("rt-tts-provider").value;
+    const baseUrl = $("rt-tts-base-url").value.trim().replace(/\/+$/, "");
+    const apiKey = $("rt-tts-api-key").value.trim();
+    const model = $("rt-tts-model").value.trim();
+    const zhVoice = $("rt-tts-zh-voice").value.trim();
+    const edgeZhVoice = $("rt-tts-edge-zh-voice").value.trim();
+    const res = await api("settings/tts/test", "POST", {
+      provider,
+      ...(baseUrl ? { base_url: baseUrl } : {}),
+      ...(apiKey ? { api_key: apiKey } : {}),
+      ...(model ? { model } : {}),
+      ...(zhVoice ? { zh_voice: zhVoice } : {}),
+      ...(edgeZhVoice ? { edge_zh_voice: edgeZhVoice } : {}),
+    });
+    if (res.ok) {
+      statusEl.className = "field-hint is-ok";
+      statusEl.textContent = res.detail || `${res.provider} TTS 校验通过`;
+    } else {
+      statusEl.className = "field-hint is-error";
+      statusEl.textContent = `TTS 校验失败：${res.error || "未知错误"}`;
+    }
+  } catch (err) {
+    statusEl.className = "field-hint is-error";
+    statusEl.textContent = `TTS 校验失败：${err?.message || String(err)}`;
+    throw err;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+});
+
+$("rt-zh-ref-upload-btn").onclick = () => $("rt-zh-ref-file").click();
+$("rt-zh-ref-file").onchange = attempt(async () => {
+  const file = $("rt-zh-ref-file").files?.[0];
+  $("rt-zh-ref-file").value = "";
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) {
+    throw Error("参考音频不能超过 10 MB");
+  }
+  const btn = $("rt-zh-ref-upload-btn");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "转码上传中…";
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(Error("读取本地音频文件失败"));
+      reader.readAsDataURL(file);
+    });
+    const res = await api(
+      "models/ref-audio/upload",
+      "POST",
+      { filename: file.name, data_base64: dataUrl },
+      null,
+    );
+    $("rt-zh-ref-audio").value = res.path;
+    $("rt-zh-ref-audio-hint").textContent = `当前实际音频文件：${res.path}`;
+    refreshRefAudioWarning();
+    setRuntimeBaseline(readRuntimePayload());
+    refreshDirtyBar();
+    const modelsData = await api("models/status").catch(() => null);
+    if (modelsData) renderLocalModels(modelsData);
+    await refreshEnvCardsOnly();
+    notice(
+      res.text_warning
+        ? `已上传参考音频 (${res.duration_sec}s)，请继续填写匹配的参考文本`
+        : `已上传并生效参考音频 (${res.duration_sec}s / ${res.sample_rate}Hz)`,
+    );
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+});
+
+$("hf-mirror-official").onclick = () => {
+  $("rt-hf-endpoint").value = "";
+  refreshDirtyBar();
+};
+$("hf-mirror-cn").onclick = () => {
+  $("rt-hf-endpoint").value = "https://hf-mirror.com";
+  refreshDirtyBar();
+};
+
+$("models-download-req").onclick = attempt(() => startModelDownload("all_required"));
+$("models-download-all").onclick = attempt(() => startModelDownload("all"));
+
+$("src-channel-select").onchange = attempt(async () => {
+  const nextCh = $("src-channel-select").value;
+  if (!nextCh || nextCh === sourcesChannel) return;
+  if (isSourcesDirty()) {
+    const ok = await confirmAction({
+      title: "切换频道将放弃未保存信源？",
+      description: "当前频道的新闻数据源修改尚未保存，切换频道后将被丢弃。",
+      confirmLabel: "放弃并切换",
+      destructive: true,
+    });
+    if (!ok) {
+      $("src-channel-select").value = sourcesChannel;
+      return;
+    }
+  }
+  await loadSourcesPanel(nextCh);
+});
+
+$("src-mode").onchange = () => {
+  if (!sourcesState) return;
+  sourcesState.source_kind = $("src-mode").value;
+  renderSourcesPanel();
+};
+$("src-digest-template").addEventListener("input", () => {
+  if (!sourcesState) return;
+  sourcesState.digest_url_template = $("src-digest-template").value.trim();
+  refreshDirtyBar();
+});
+$("src-target-count").addEventListener("input", () => {
+  if (!sourcesState) return;
+  sourcesState.target_count = parseIntOrDefault($("src-target-count").value, 12);
+  refreshDirtyBar();
+});
+$("src-add-btn").onclick = attempt(async () => {
+  if (!sourcesState) return;
+  const name = $("src-add-name").value.trim();
+  const url = $("src-add-url").value.trim();
+  const section = $("src-add-section").value.trim() || (sourcesState.sections?.[0] || "精选");
+  const kind = $("src-add-kind").value || "rss";
+  const tier = $("src-add-tier").value || "media";
+  const requireTopic = Boolean($("src-add-require-topic").checked);
+  if (!name) {
+    $("src-add-name").focus();
+    throw Error("请填写订阅源名称");
+  }
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    $("src-add-url").focus();
+    throw Error("订阅源地址必须以 http:// 或 https:// 开头");
+  }
+  if ((sourcesState.feeds || []).some((f) => f.url === url)) {
+    $("src-add-url").focus();
+    throw Error("列表中已存在相同 URL 的订阅源");
+  }
+  sourcesState.feeds.push({
+    url,
+    name,
+    section,
+    kind,
+    tier,
+    require_topic: requireTopic,
+    exclude_deals: false,
+    enabled: true,
+    custom: true,
+  });
+  $("src-add-name").value = "";
+  $("src-add-url").value = "";
+  $("src-add-require-topic").checked = false;
+  renderSourcesPanel();
+  notice("已添加到列表，请点击「保存信源配置」使其生效");
+});
+$("src-save-btn").onclick = attempt(() => saveSourcesPanel());
+$("src-reset-btn").onclick = attempt(async () => {
+  if (!sourcesState) return;
+  const ok = await confirmAction({
+    title: `恢复「${sourcesState.label}」默认信源？`,
+    description: "将清除该频道的自定义 RSS/API 订阅及开关覆盖，还原为项目内置默认数据源。",
+    confirmLabel: "恢复默认",
+    destructive: true,
+  });
+  if (!ok) return;
+  feedTestResults.clear();
+  sourcesState = await api(
+    "sources/" + encodeURIComponent(sourcesState.channel) + "/reset",
+    "POST",
+    undefined,
+    null,
+  );
+  sourcesBaseline = JSON.stringify(buildSourcesUpdatePayload(sourcesState));
+  renderSourcesPanel();
+  notice(`已恢复「${sourcesState.label}」默认新闻信源`);
+});
+
+$("src-new-channel-toggle").onclick = () => {
+  const box = $("src-new-channel-box");
+  box.hidden = !box.hidden;
+  if (!box.hidden) $("new-ch-id").focus();
+};
+$("new-ch-cancel-btn").onclick = () => {
+  $("src-new-channel-box").hidden = true;
+};
+$("new-ch-create-btn").onclick = attempt(async () => {
+  const cid = $("new-ch-id").value.trim().toLowerCase();
+  const label = $("new-ch-label").value.trim();
+  const accent = $("new-ch-accent").value.trim() || "#0f766e";
+  const sections = $("new-ch-sections").value
+    .split(/[,，/、]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const scope = $("new-ch-scope").value.trim();
+  if (!/^[a-z][a-z0-9_-]{1,23}$/.test(cid)) {
+    $("new-ch-id").focus();
+    throw Error("频道 ID 须为 2–24 位小写字母/数字/-/_，且以字母开头");
+  }
+  if (!label) {
+    $("new-ch-label").focus();
+    throw Error("请填写频道名称");
+  }
+  if (!sections.length) {
+    $("new-ch-sections").focus();
+    throw Error("请至少填写一个栏目名称（逗号分隔）");
+  }
+  const btn = $("new-ch-create-btn");
+  btn.disabled = true;
+  try {
+    const res = await api(
+      "channels",
+      "POST",
+      {
+        id: cid,
+        label_zh: label,
+        accent,
+        sections,
+        scope_zh: scope,
+      },
+      null,
+    );
+    channels = res.channels || channels;
+    paintChannelSwitch();
+    $("new-ch-id").value = "";
+    $("new-ch-label").value = "";
+    $("new-ch-sections").value = "";
+    $("new-ch-scope").value = "";
+    $("src-new-channel-box").hidden = true;
+    await loadSourcesPanel(res.channel.id);
+    notice(`已创建自定义频道「${label}」，可在下方添加 RSS / API 订阅源`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("src-delete-channel-btn").onclick = attempt(async () => {
+  if (!sourcesState) return;
+  const targetId = sourcesState.channel;
+  const ok = await confirmAction({
+    title: `删除自定义频道「${sourcesState.label}」？`,
+    description: "将从配置移除该频道及其自定义信源映射（已生成的历史视频目录保留在磁盘上）。",
+    confirmLabel: "删除频道",
+    destructive: true,
+  });
+  if (!ok) return;
+  const res = await api("channels/" + encodeURIComponent(targetId), "DELETE", undefined, null);
+  channels = res.channels || channels;
+  if (currentChannel === targetId) {
+    sourcesChannel = "ai";
+    await switchChannel("ai");
+  } else {
+    paintChannelSwitch();
+    await loadSourcesPanel("ai");
+  }
+  notice(`已删除自定义频道「${targetId}」`);
+});
 
 $("runtime-form").addEventListener("input", refreshDirtyBar);
 $("runtime-form").addEventListener("change", refreshDirtyBar);
 
 $("env-refresh-btn").onclick = attempt(async () => {
-  await loadEnvironmentView();
-  notice("已刷新环境检测状态");
+  if (!(await guardUnsavedSettings())) return;
+  const btn = $("env-refresh-btn");
+  btn.disabled = true;
+  btn.classList.add("spinning");
+  try {
+    await loadEnvironmentView();
+    notice("已刷新环境与配置状态");
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("spinning");
+  }
 });
 
 $("rt-test-magpie").onclick = attempt(async () => {
-  $("rt-magpie-status").textContent = "正在测试连通并拉取模型列表…";
-  const res = await api("settings/magpie/models");
-  if (!res.ok) {
-    $("rt-magpie-status").textContent = "连接失败：" + res.error;
-    return;
+  const btn = $("rt-test-magpie");
+  const statusEl = $("rt-magpie-status");
+  const provider = $("rt-provider").value;
+  const baseUrl = $("rt-base-url").value.trim().replace(/\/+$/, "");
+  const apiKey = $("rt-api-key").value.trim();
+  const model = $("rt-model").value.trim();
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  statusEl.className = "field-hint";
+  statusEl.textContent = "正在测试连通并拉取模型列表…";
+  try {
+    const body = {
+      provider,
+      ...(baseUrl ? { base_url: baseUrl } : {}),
+      ...(apiKey ? { api_key: apiKey } : {}),
+      ...(model ? { model } : {}),
+    };
+    const res = await api("settings/llm/test", "POST", body);
+    if (!res.ok) {
+      statusEl.className = "field-hint is-error";
+      statusEl.textContent = "连接失败：" + res.error;
+      return;
+    }
+    const listEl = $("rt-model-list");
+    const selEl = $("rt-model-select");
+    listEl.replaceChildren();
+    selEl.replaceChildren();
+    const promptOpt = document.createElement("option");
+    promptOpt.value = "";
+    promptOpt.textContent = `从 ${res.models.length} 个可用模型中选择…`;
+    selEl.append(promptOpt);
+    let matched = false;
+    for (const m of res.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.label = m.label;
+      listEl.append(opt);
+      const selOpt = document.createElement("option");
+      selOpt.value = m.id;
+      selOpt.textContent = m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id;
+      if (m.id === model) {
+        selOpt.selected = true;
+        matched = true;
+      }
+      selEl.append(selOpt);
+    }
+    if (!matched) promptOpt.selected = true;
+    selEl.hidden = res.models.length === 0;
+    if (res.model_available === false) {
+      statusEl.className = "field-hint is-warn";
+      statusEl.textContent = `连通正常（${res.provider} · 共 ${res.models.length} 个模型），但当前模型「${res.checked_model}」不在返回列表中，请核对或从下方选择`;
+    } else {
+      statusEl.className = "field-hint is-ok";
+      statusEl.textContent = `连通正常（${res.provider}），模型「${res.checked_model}」可用（共获取到 ${res.models.length} 个模型）`;
+    }
+  } catch (err) {
+    statusEl.className = "field-hint is-error";
+    statusEl.textContent = `连接失败：${err?.message || String(err)}`;
+    throw err;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
   }
-  const listEl = $("rt-model-list");
-  listEl.replaceChildren();
-  for (const m of res.models) {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    opt.label = m.label;
-    listEl.append(opt);
-  }
-  $("rt-magpie-status").textContent = `连通正常，共获取到 ${res.models.length} 个可用模型（可在上方输入框下拉选择）`;
 });
+
+$("rt-model-select").onchange = () => {
+  const val = $("rt-model-select").value;
+  if (!val) return;
+  $("rt-model").value = val;
+  refreshDirtyBar();
+};
 
 $("runtime-form").onsubmit = attempt(async (event) => {
   event.preventDefault();
   const payload = readRuntimePayload();
-  await api("settings/runtime", "PUT", payload);
-  runtimeBaseline = JSON.stringify(payload);
-  refreshDirtyBar();
-  notice("运行参数已保存并热生效");
+  const reqBody = {};
+  if (runtimeBaselineObj) {
+    for (const [key, val] of Object.entries(payload)) {
+      if (runtimeBaselineObj[key] !== val) {
+        reqBody[key] = val;
+      }
+    }
+  } else {
+    Object.assign(reqBody, payload);
+  }
+  if ("llm_provider" in reqBody) {
+    reqBody.llm_base_url = payload.llm_base_url;
+    reqBody.llm_model = payload.llm_model;
+  }
+  for (const secKey of ["llm_api_key", "tts_api_key", "x_bearer_token", "twitterapi_io_key"]) {
+    if (!reqBody[secKey]) delete reqBody[secKey];
+  }
+  for (const clrKey of ["clear_llm_api_key", "clear_tts_api_key", "clear_x_bearer_token", "clear_twitterapi_io_key"]) {
+    if (!reqBody[clrKey]) delete reqBody[clrKey];
+  }
+
+  function failField(tab, el, message) {
+    selectEnvTab(tab);
+    el?.focus?.();
+    throw Error(message);
+  }
+
+  if ("llm_base_url" in reqBody && !/^https?:\/\/\S+$/i.test(reqBody.llm_base_url)) {
+    failField("llm", $("rt-base-url"), "请填写有效的 HTTP/HTTPS API 网关地址");
+  }
+  if ("llm_model" in reqBody && !reqBody.llm_model) {
+    failField("llm", $("rt-model"), "请填写写稿模型名称");
+  }
+  if (
+    "llm_max_tokens" in reqBody &&
+    (!Number.isInteger(reqBody.llm_max_tokens) ||
+      reqBody.llm_max_tokens < 1024 ||
+      reqBody.llm_max_tokens > 32768)
+  ) {
+    failField("llm", $("rt-max-tokens"), "最大 Token 数须为 1024 至 32768 之间的整数");
+  }
+  if ("tts_base_url" in reqBody && reqBody.tts_base_url && !/^https?:\/\/\S+$/i.test(reqBody.tts_base_url)) {
+    failField("models", $("rt-tts-base-url"), "TTS 接口地址须以 http:// 或 https:// 开头");
+  }
+  if ("hf_endpoint" in reqBody && reqBody.hf_endpoint && !/^https?:\/\/\S+$/i.test(reqBody.hf_endpoint)) {
+    failField("models", $("rt-hf-endpoint"), "HuggingFace 镜像地址须以 http:// 或 https:// 开头");
+  }
+  if (
+    "vt_quality" in reqBody &&
+    (!Number.isInteger(reqBody.vt_quality) ||
+      reqBody.vt_quality < 30 ||
+      reqBody.vt_quality > 100)
+  ) {
+    failField("system", $("rt-vt-quality"), "VideoToolbox 画质参数须为 30 至 100 之间的整数");
+  }
+  if (
+    "capture_timeout_ms" in reqBody &&
+    (!Number.isInteger(reqBody.capture_timeout_ms) ||
+      reqBody.capture_timeout_ms < 3000 ||
+      reqBody.capture_timeout_ms > 120000)
+  ) {
+    failField("system", $("rt-capture-timeout"), "截图超时须为 3000 至 120000 毫秒之间的整数");
+  }
+  if (
+    "worker_idle_seconds" in reqBody &&
+    (!Number.isInteger(reqBody.worker_idle_seconds) ||
+      reqBody.worker_idle_seconds < 0 ||
+      reqBody.worker_idle_seconds > 3600)
+  ) {
+    failField("system", $("rt-worker-idle"), "后台 Worker 空闲保活须为 0 至 3600 之间的整数秒");
+  }
+
+  if (Object.keys(reqBody).length === 0) {
+    setRuntimeBaseline(payload);
+    refreshDirtyBar();
+    notice("当前没有需要保存的更改");
+    return;
+  }
+
+  const saveBtn = $("rt-save-btn");
+  const dirtySaveBtn = $("dirty-save");
+  saveBtn.disabled = true;
+  if (dirtySaveBtn) dirtySaveBtn.disabled = true;
+  try {
+    const updated = await api("settings/runtime", "PUT", reqBody);
+    applyRuntimeForm(updated);
+    setRuntimeBaseline(readRuntimePayload());
+    refreshDirtyBar();
+    await refreshEnvCardsOnly();
+    const modelsData = await api("models/status").catch(() => null);
+    if (modelsData) renderLocalModels(modelsData);
+    notice(
+      updated.restart_required
+        ? "配置已写入 .env（更改输出/缓存目录需重启 ./studio-ui.sh restart 生效）"
+        : "全局配置已保存并热生效",
+    );
+  } finally {
+    saveBtn.disabled = false;
+    if (dirtySaveBtn) dirtySaveBtn.disabled = false;
+  }
 });
 
 $("cleanup-btn").onclick = attempt(async () => {
+  const cur = activeChannel();
   const ok = await confirmAction({
-    title: "确认清理旧缓存？",
-    description: "将保留最近 2 个成片版本并清理旧成片与无引用配音缓存，正在使用的最新成片与 B 站凭据不受影响。",
+    title: `确认清理「${cur.label}」旧缓存？`,
+    description:
+      "将为当前频道每期保留各平台最新及最近 2 个成片版本，清理旧成片、过期草稿快照与无引用配音；若全部频道空闲，还会一并清理全局临时目录并轮转大日志。",
     confirmLabel: "开始清理",
     destructive: true,
   });
   if (!ok) return;
-  const res = await api("maintenance/cleanup", "POST", {
-    keep_renders: 2,
-    prune_audio: true,
-  });
-  renderDiskSummary(res.summary);
-  notice(
-    `清理完成：删除 ${res.removed_renders} 个旧成片、${res.removed_audio} 个无引用配音，释放 ${res.freed_human}`,
-  );
+  const btn = $("cleanup-btn");
+  const labelSpan = btn.querySelector("span:last-child");
+  const prevLabel = labelSpan ? labelSpan.textContent : "";
+  btn.disabled = true;
+  if (labelSpan) labelSpan.textContent = "清理中…";
+  try {
+    const res = await api("maintenance/cleanup", "POST", {
+      keep_renders: 2,
+      prune_audio: true,
+    });
+    renderDiskSummary(res.summary);
+    const details = [
+      `删除 ${res.removed_renders} 个旧成片`,
+      `${res.removed_audio} 个无引用配音`,
+    ];
+    if (res.removed_snapshots) details.push(`${res.removed_snapshots} 份过期快照`);
+    if (res.rotated_logs) details.push(`轮转 ${res.rotated_logs} 个日志`);
+    const skipNote = res.skipped_tmp ? "（其他频道忙碌，已跳过全局临时目录）" : "";
+    notice(`清理完成：${details.join("、")}，释放 ${res.freed_human}${skipNote}`);
+  } finally {
+    btn.disabled = false;
+    if (labelSpan) labelSpan.textContent = prevLabel;
+  }
 });
 
 /* ===== Edition Picker Drawer ===== */
@@ -3679,7 +5227,7 @@ function buildCommandItems() {
     {
       id: "nav-env",
       title: "环境与系统维护",
-      subtitle: "本地依赖检查、Magpie 模型热切换、B 站登录与磁盘清理",
+      subtitle: "依赖检测、多协议大模型、TTS 引擎、新闻源、B 站登录与清理",
       cat: "导航",
       ico: "cpu",
       run: () => navigateToView("environment"),
@@ -3862,13 +5410,34 @@ $("command-palette").addEventListener("click", (e) => {
 });
 
 /* ===== Keyboard Shortcuts & Hash Navigation ===== */
+let suppressHashChange = false;
 window.addEventListener("hashchange", () => {
+  if (suppressHashChange) return;
   const parsed = parseHashMode();
   if (parsed.taskId) selectedTask = parsed.taskId;
   if (parsed.mode !== mode) {
-    setMode(parsed.mode);
-    if (parsed.mode === "program") attempt(loadProgramView)();
-    if (parsed.mode === "environment") attempt(loadEnvironmentView)();
+    void (async () => {
+      if (!(await guardUnsavedSettings())) {
+        suppressHashChange = true;
+        location.hash = mode === "film" ? "#/" : `#/${mode}`;
+        requestAnimationFrame(() => {
+          suppressHashChange = false;
+        });
+        return;
+      }
+      await flushPublishDescSave();
+      setMode(parsed.mode);
+      if (parsed.mode === "tasks") attempt(syncTasks)();
+      if (parsed.mode === "program") attempt(loadProgramView)();
+      if (parsed.mode === "environment") attempt(loadEnvironmentView)();
+    })();
+  }
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (isProgramDirty() || isRuntimeDirty()) {
+    e.preventDefault();
+    e.returnValue = "";
   }
 });
 
@@ -3888,6 +5457,18 @@ document.addEventListener("keydown", (e) => {
     if (mode === "edit" && story() && draftFor(story())) {
       e.preventDefault();
       attempt(saveCurrentStory)();
+    } else if (isProgramDirty()) {
+      e.preventDefault();
+      $("program-form").requestSubmit();
+    } else if (mode === "environment" && activeEnvTab === "sources" && isSourcesDirty()) {
+      e.preventDefault();
+      attempt(saveSourcesPanel)();
+    } else if (isRuntimeDirty()) {
+      e.preventDefault();
+      $("runtime-form").requestSubmit();
+    } else if (isSourcesDirty()) {
+      e.preventDefault();
+      attempt(saveSourcesPanel)();
     }
     return;
   }
