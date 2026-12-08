@@ -1,0 +1,32 @@
+services:
+  studio:
+    build: .
+    # 如需直接拉取 GitHub Container Registry 预构建镜像，可取消下一行注释并注释掉 build: .
+    # image: ghcr.io/mistbit/news-video-studio:latest
+    container_name: news-video-studio
+    init: true
+    shm_size: "1gb"
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定本机回环地址；若在 NAS / 局域网部署可改为 "8740:8740"。
+      # 注意：Web UI 无内置鉴权，切勿直接暴露到公网（建议使用 VPN / SSH 隧道 / 反向代理鉴权）。
+      - "127.0.0.1:8740:8740"
+    volumes:
+      - ./output:/app/output
+      - ./.cache:/app/.cache
+      # 如需通过宿主机的 .env 持久化配置，可取消下一行注释（请先在宿主机 cp .env.example .env）
+      # - ./.env:/app/.env
+    environment:
+      TZ: Asia/Shanghai
+      STUDIO_TTS_PROVIDER: ${STUDIO_TTS_PROVIDER:-edge}
+      STUDIO_VIDEO_ENCODER: ${STUDIO_VIDEO_ENCODER:-libx264}
+      STUDIO_UI_HOST: 0.0.0.0
+      STUDIO_UI_PORT: 8740
+      STUDIO_ALLOWED_HOSTS: ${STUDIO_ALLOWED_HOSTS:-*}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4.1-mini}
+      # HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      # HTTP_PROXY: ${HTTP_PROXY:-}
+      # HTTPS_PROXY: ${HTTPS_PROXY:-}

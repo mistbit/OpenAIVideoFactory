@@ -4,7 +4,17 @@
 # Confines PID files, logs, caches, models, and tools inside the project directory.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SCRIPT_SOURCE" ]]; do
+  LINK_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
+  SCRIPT_TARGET="$(readlink "$SCRIPT_SOURCE")"
+  if [[ "$SCRIPT_TARGET" == /* ]]; then
+    SCRIPT_SOURCE="$SCRIPT_TARGET"
+  else
+    SCRIPT_SOURCE="$LINK_DIR/$SCRIPT_TARGET"
+  fi
+done
+ROOT="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
 
 read_dotenv_var() {
   local key="$1"
@@ -19,6 +29,8 @@ read_dotenv_var() {
   printf '%s' "$val"
 }
 
+ENV_HOST="${STUDIO_UI_HOST:-$(read_dotenv_var STUDIO_UI_HOST)}"
+HOST="${ENV_HOST:-}"
 ENV_PORT="${STUDIO_UI_PORT:-$(read_dotenv_var STUDIO_UI_PORT)}"
 PORT="${ENV_PORT:-8740}"
 ENV_OUT="${STUDIO_OUTPUT_DIR:-$(read_dotenv_var STUDIO_OUTPUT_DIR)}"
@@ -64,6 +76,7 @@ Commands:
   doctor     检查运行环境、端口占用与服务健康状态
 
 Options:
+  --host <addr>          指定监听地址（默认: 127.0.0.1 或 $STUDIO_UI_HOST）
   -p, --port <port>      指定监听端口（默认: 8740 或 $STUDIO_UI_PORT）
   --output-dir <dir>     指定输出目录（默认: ./output/hex2077）
   --open                 启动或重启成功后自动在默认浏览器打开
@@ -98,6 +111,10 @@ esac
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --host)
+      HOST="${2:?--host 缺少监听地址}"
+      shift 2
+      ;;
     -p|--port)
       PORT="${2:?--port 缺少端口号}"
       shift 2
@@ -134,7 +151,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-URL="http://127.0.0.1:${PORT}"
+if [[ -z "$HOST" || "$HOST" == "0.0.0.0" || "$HOST" == "::" ]]; then
+  URL="http://127.0.0.1:${PORT}"
+else
+  URL="http://${HOST}:${PORT}"
+fi
 WORKER_PID_FILE="$OUTPUT_DIR/.tasks/worker.pid"
 WORKER_LOG_FILE="$OUTPUT_DIR/.tasks/worker.log"
 
@@ -229,6 +250,9 @@ LAUNCHED_PID=""
 
 launch_ui() {
   local extra_args=(ui --port "$PORT" --output-dir "$OUTPUT_DIR")
+  if [[ -n "$HOST" ]]; then
+    extra_args+=(--host "$HOST")
+  fi
   nohup "$ROOT/studio" "${extra_args[@]}" >>"$LOG_FILE" 2>&1 < /dev/null &
   LAUNCHED_PID="$!"
 }

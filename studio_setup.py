@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import os
+import platform
+import re
 import shutil
 import subprocess
+import sys
+
+from dotenv import load_dotenv
 
 from llm_client import resolve_llm_config
 from media_utils import (
@@ -17,7 +22,23 @@ from media_utils import (
 from tts_backends import resolve_tts_config
 
 
-def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> int:
+def is_apple_silicon() -> bool:
+    """Return True when running natively on Apple Silicon macOS."""
+    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def default_tts_provider_for_platform() -> str:
+    """Choose the default TTS backend for the host platform."""
+    return "mlx" if is_apple_silicon() else "edge"
+
+
+def run_setup(
+    *,
+    with_models: bool = False,
+    skip_playwright: bool = False,
+    tts_provider: str = "auto",
+    hf_endpoint: str | None = None,
+) -> int:
     """Prepare .env, isolated Playwright CLI, dependency diagnostics, and optional TTS weights."""
     cache_dir = resolve_cache_dir(ROOT)
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -30,7 +51,30 @@ def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> in
     if env_file.is_file():
         print(f"[OK] 配置文件已存在：{env_file}")
     elif example_file.is_file():
-        env_file.write_text(example_file.read_text(encoding="utf-8"), encoding="utf-8")
+        content = example_file.read_text(encoding="utf-8")
+        eff_tts = (
+            default_tts_provider_for_platform()
+            if tts_provider == "auto"
+            else tts_provider.strip().lower()
+        )
+        if re.search(r"^STUDIO_TTS_PROVIDER=", content, flags=re.M):
+            content = re.sub(
+                r"^STUDIO_TTS_PROVIDER=.*$",
+                lambda _m: f"STUDIO_TTS_PROVIDER={eff_tts}",
+                content,
+                count=1,
+                flags=re.M,
+            )
+        clean_hf = (hf_endpoint or "").strip()
+        if clean_hf and re.search(r"^HF_ENDPOINT=", content, flags=re.M):
+            content = re.sub(
+                r"^HF_ENDPOINT=.*$",
+                lambda _m: f"HF_ENDPOINT={clean_hf}",
+                content,
+                count=1,
+                flags=re.M,
+            )
+        env_file.write_text(content, encoding="utf-8")
         try:
             os.chmod(env_file, 0o600)
         except OSError:
@@ -38,6 +82,9 @@ def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> in
         print(f"[OK] 已从模板创建 .env：{env_file}")
     else:
         print("[WARN] 未找到 .env.example，跳过创建 .env")
+
+    if env_file.is_file():
+        load_dotenv(env_file, override=False)
 
     # 2. Check FFmpeg / FFprobe
     try:
@@ -53,7 +100,12 @@ def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> in
     if has_chrome:
         print(f"[OK] 已检测到 {browser_label} 浏览器")
     else:
-        print("[WARN] 未检测到 Google Chrome / Chromium（macOS 可执行 brew install --cask google-chrome）")
+        install_hint = (
+            "brew install --cask google-chrome"
+            if sys.platform == "darwin"
+            else "sudo apt-get install -y chromium"
+        )
+        print(f"[WARN] 未检测到 Google Chrome / Chromium（可执行 {install_hint}）")
 
     # 4. Install isolated Playwright CLI under .tools/playwright-cli if requested
     pw_bin = ROOT / ".tools" / "playwright-cli" / "node_modules" / ".bin" / "playwright-cli"

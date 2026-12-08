@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
-root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+script_path="$0"
+while [ -L "$script_path" ]; do
+    link_dir=$(CDPATH='' cd -- "$(dirname -- "$script_path")" && pwd)
+    target=$(readlink "$script_path")
+    case "$target" in
+        /*) script_path="$target" ;;
+        *) script_path="$link_dir/$target" ;;
+    esac
+done
+root=$(CDPATH='' cd -- "$(dirname -- "$script_path")" && pwd)
 ovd=${OPENVIVIDDUB_DIR:-"$(dirname "$root")/OpenVividDub"}
 if [ -n "${STUDIO_PYTHON:-}" ]; then
     python_bin="$STUDIO_PYTHON"
@@ -44,6 +53,7 @@ load_env_override() {
 # Load path, tool, HF, and proxy overrides from .env if not already set in the shell.
 for env_key in \
     STUDIO_CACHE_DIR STUDIO_OUTPUT_DIR STUDIO_SOURCES_CONFIG STUDIO_CHANNELS_CONFIG \
+    STUDIO_UI_HOST STUDIO_UI_PORT STUDIO_ALLOWED_HOSTS \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_ENDPOINT \
     OVD_FFMPEG_BIN OVD_FFPROBE_BIN BILIUP_BIN BILIUP_COOKIES \
     GITHUB_TOKEN \

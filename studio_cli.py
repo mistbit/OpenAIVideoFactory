@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import uuid
 import wave
 from datetime import date, datetime
@@ -28,6 +29,17 @@ from video_targets import TARGETS, daily_targets
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
 FPS = 25
+
+
+def _project_version() -> str:
+    try:
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        ver = str(data.get("project", {}).get("version") or "").strip()
+        if ver:
+            return ver
+    except OSError:
+        pass
+    return "0.1.0"
 
 
 def export(brief, script, paths, folder, materials):
@@ -89,14 +101,32 @@ def export(brief, script, paths, folder, materials):
 def main():
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(description="News Video Studio：从同一期日报制作 B 站、YouTube 和抖音成片")
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {_project_version()}",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     local = sub.add_parser("ui", help="启动本地新闻编辑室")
+    local.add_argument("--host", default=None, help="监听地址（默认 127.0.0.1 或 $STUDIO_UI_HOST）")
     local.add_argument("--port", type=int, default=8740)
     local.add_argument("--channel", default="ai", help="默认打开的频道目录")
     local.add_argument("--output-dir", type=Path, default=None)
     setup_cmd = sub.add_parser("setup", help="初始化 .env、隔离版 Playwright CLI 与基础依赖检测")
     setup_cmd.add_argument("--with-models", action="store_true", help="一并下载必需的本地中文 TTS 模型权重")
     setup_cmd.add_argument("--skip-playwright", action="store_true", help="跳过安装项目隔离版 Playwright CLI")
+    setup_cmd.add_argument(
+        "--tts",
+        choices=["auto", "mlx", "edge", "openai", "http"],
+        default="auto",
+        help="首次创建 .env 时的默认 TTS 引擎（auto 在 Apple Silicon 选 mlx，其余平台选 edge）",
+    )
+    setup_cmd.add_argument(
+        "--hf-mirror",
+        action="store_true",
+        help="首次创建 .env 时将 HF_ENDPOINT 设为 https://hf-mirror.com",
+    )
     clean = sub.add_parser("cleanup", help="清理旧成片版本、无引用配音缓存并轮转大日志")
     clean.add_argument("--keep-renders", type=int, default=2, help="每期保留的最新渲染版本数")
     clean.add_argument("--no-prune-audio", action="store_true", help="跳过无引用音频缓存清理")
@@ -228,11 +258,17 @@ def main():
             run_setup(
                 with_models=args.with_models,
                 skip_playwright=args.skip_playwright,
+                tts_provider=args.tts,
+                hf_endpoint="https://hf-mirror.com" if args.hf_mirror else None,
             )
         )
     if args.command == "ui":
         from local_editor import serve
-        return serve(resolve_channel_dir(args.channel, args.output_dir), args.port)
+        return serve(
+            resolve_channel_dir(args.channel, args.output_dir),
+            args.port,
+            host=args.host,
+        )
     if args.command == "bilibili":
         from bilibili_publish import (
             bilibili_status,

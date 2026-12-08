@@ -105,7 +105,11 @@ def resolve_ffprobe() -> str:
 
 def detect_browser() -> tuple[bool, str, str]:
     """Detect Google Chrome or Chromium across macOS and Linux environments."""
-    if Path("/Applications/Google Chrome.app").is_dir() or shutil.which("google-chrome"):
+    if (
+        Path("/Applications/Google Chrome.app").is_dir()
+        or shutil.which("google-chrome")
+        or shutil.which("google-chrome-stable")
+    ):
         return True, "chrome", "Google Chrome"
     if shutil.which("chromium") or shutil.which("chromium-browser"):
         return True, "chromium", "Chromium"

@@ -840,6 +840,23 @@ class TitleSelectRequest(BaseModel):
     lang: Literal["zh", "en"] = "zh"
 
 
+def resolve_allowed_hosts() -> list[str]:
+    """Resolve TrustedHostMiddleware allowed hosts from defaults and STUDIO_ALLOWED_HOSTS."""
+    base = ["localhost", "127.0.0.1", "testserver"]
+    raw = os.getenv("STUDIO_ALLOWED_HOSTS", "").strip()
+    if not raw:
+        return base
+    extra = [part.strip() for part in raw.split(",") if part.strip()]
+    if "*" in extra:
+        return ["*"]
+    seen = set(base)
+    for host in extra:
+        if host not in seen:
+            base.append(host)
+            seen.add(host)
+    return base
+
+
 def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: Path | None = None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -859,7 +876,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
+        TrustedHostMiddleware, allowed_hosts=resolve_allowed_hosts()
     )
     lock = threading.RLock()
 
@@ -2578,10 +2595,11 @@ def worker(
     return key
 
 
-def serve(root, port):
+def serve(root, port, host: str | None = None):
     import uvicorn
 
-    uvicorn.run(create_app(root), host="127.0.0.1", port=port)
+    bind_host = (host or os.getenv("STUDIO_UI_HOST", "") or "127.0.0.1").strip() or "127.0.0.1"
+    uvicorn.run(create_app(root), host=bind_host, port=port)
 
 
 if __name__ == "__main__":

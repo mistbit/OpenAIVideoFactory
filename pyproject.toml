@@ -1,13 +1,9 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "news-video-studio"
-version = "0.2.0"
+version = "0.1.0"
 description = "Local editorial studio and multi-channel video factory for daily news briefings (Bilibili, YouTube, Douyin)."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -44,3 +40,6 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["F", "B", "UP", "I", "PLW1510"]
 ignore = ["E501"]
+
+[tool.uv]
+package = false

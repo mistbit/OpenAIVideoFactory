@@ -1,0 +1,17 @@
+name: Feature Request / 功能建议
+description: 建议新增数据源、出片平台、TTS 后端或界面工作流能力
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 需求背景与期望功能
+      placeholder: 希望解决什么场景下的什么痛点？
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 期望使用方式或补充参考
+      placeholder: 例如希望支持的 RSS 格式、TTS 接口规范、发布平台等
