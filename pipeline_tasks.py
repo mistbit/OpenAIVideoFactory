@@ -543,7 +543,7 @@ def drain(root, *, idle_seconds: float = 0.0):
 
 if __name__ == "__main__":
     try:
-        idle = max(0.0, float(os.getenv("FACTORY_WORKER_IDLE_SECONDS", "240")))
+        idle = max(0.0, float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", "240")))
     except ValueError:
         idle = 240.0
     drain(Path(sys.argv[1]), idle_seconds=idle)

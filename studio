@@ -2,9 +2,9 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ovd=${OPENVIVIDDUB_DIR:-"$(dirname "$root")/OpenVividDub"}
-python_bin=${FACTORY_PYTHON:-"$ovd/.venv/bin/python"}
+python_bin=${STUDIO_PYTHON:-"$ovd/.venv/bin/python"}
 if [ ! -x "$python_bin" ]; then
-    echo "找不到 OpenVividDub Python 环境。可用 OPENVIVIDDUB_DIR 或 FACTORY_PYTHON 指定。" >&2
+    echo "找不到 OpenVividDub Python 环境。可用 OPENVIVIDDUB_DIR 或 STUDIO_PYTHON 指定。" >&2
     exit 1
 fi
 
@@ -29,7 +29,7 @@ export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 export PWTEST_DAEMON_SESSION_DIR="$root/.cache/ms-playwright/daemon"
 export PLAYWRIGHT_CLI_INSTALLATION_FOR_TEST="$root/.cache/ms-playwright"
 export PWMCP_PROFILES_DIR_FOR_TEST="$root/.cache/ms-playwright/profiles"
-export FACTORY_PW_HOME="$root/.cache/pw-home"
+export STUDIO_PW_HOME="$root/.cache/pw-home"
 
 export HF_HOME="$ovd/.cache/huggingface"
 export HF_HUB_CACHE="$ovd/.cache/huggingface/hub"
@@ -66,7 +66,7 @@ mkdir -p \
     "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" \
     "$npm_config_cache" "$npm_config_logs_dir" "$PLAYWRIGHT_BROWSERS_PATH" \
     "$PWTEST_DAEMON_SESSION_DIR" "$PWMCP_PROFILES_DIR_FOR_TEST" \
-    "$FACTORY_PW_HOME/Library/Caches" \
+    "$STUDIO_PW_HOME/Library/Caches" \
     "$HF_HUB_CACHE" "$HF_DATASETS_CACHE" "$HF_XET_CACHE"
 
-exec "$python_bin" "$root/factory.py" "$@"
+exec "$python_bin" "$root/studio_cli.py" "$@"

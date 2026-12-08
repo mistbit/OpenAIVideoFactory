@@ -28,7 +28,7 @@ from job_progress import report, stage
 
 ROOT = Path(__file__).resolve().parent
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) OpenAIVideoFactory/1.0"
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) NewsVideoStudio/1.0"
 
 EN_DEAL = re.compile(
     r"\b(?:deals?|discounts?|save\s+\$?\d+|lowest\s+price|all[- ]time\s+low|buying\s+guide|9to5toys|sponsored|promo\s+code|coupon|black\s+friday|cyber\s+monday|prime\s+day)\b|优惠|领券|特价|促销|史低|到手价",

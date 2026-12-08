@@ -408,10 +408,10 @@ def bilibili_status(
         "lines": list(BILIUP_LINES),
         "submits": list(BILIUP_SUBMIT_MODES),
         "hints": {
-            "install": "./factory bilibili install",
-            "login": "./factory bilibili login",
-            "renew": "./factory bilibili renew",
-            "seasons": "./factory bilibili seasons",
+            "install": "./studio bilibili install",
+            "login": "./studio bilibili login",
+            "renew": "./studio bilibili renew",
+            "seasons": "./studio bilibili seasons",
         },
     }
 
@@ -582,7 +582,7 @@ def _secure_cookies_file(path: Path) -> None:
 def run_biliup_login(cookies_path: Path | None = None, binary: Path | None = None) -> int:
     bin_path = binary or resolve_biliup_bin()
     if not bin_path:
-        raise BilibiliPublishError("未安装 biliup，请先运行 ./factory bilibili install")
+        raise BilibiliPublishError("未安装 biliup，请先运行 ./studio bilibili install")
     cpath = resolve_cookies_path(cookies_path)
     cpath.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -626,10 +626,10 @@ def list_biliup_seasons_structured(
 
     bin_path = binary or resolve_biliup_bin()
     if not bin_path:
-        raise BilibiliPublishError("未安装 biliup，请先运行 ./factory bilibili install")
+        raise BilibiliPublishError("未安装 biliup，请先运行 ./studio bilibili install")
     cpath = resolve_cookies_path(cookies_path)
     if not cpath.is_file():
-        raise BilibiliPublishError("尚未登录 B 站，请先运行 ./factory bilibili login")
+        raise BilibiliPublishError("尚未登录 B 站，请先运行 ./studio bilibili login")
     proc = subprocess.run(
         [str(bin_path), "-u", str(cpath), "season", "list", "--json"],
         capture_output=True,
@@ -1003,10 +1003,10 @@ def renew_biliup_login(cookies_path: Path | None = None, binary: Path | None = N
 
     bin_path = binary or resolve_biliup_bin()
     if not bin_path:
-        raise BilibiliPublishError("未安装 biliup，请先运行 ./factory bilibili install")
+        raise BilibiliPublishError("未安装 biliup，请先运行 ./studio bilibili install")
     cpath = resolve_cookies_path(cookies_path)
     if not cpath.is_file():
-        raise BilibiliPublishError("尚未找到 B 站登录凭据，请先运行 ./factory bilibili login 扫码登录")
+        raise BilibiliPublishError("尚未找到 B 站登录凭据，请先运行 ./studio bilibili login 扫码登录")
     proc = subprocess.run(
         [str(bin_path), "-u", str(cpath), "renew"],
         capture_output=True,
@@ -1029,10 +1029,10 @@ def list_biliup_seasons(cookies_path: Path | None = None, binary: Path | None = 
 
     bin_path = binary or resolve_biliup_bin()
     if not bin_path:
-        raise BilibiliPublishError("未安装 biliup，请先运行 ./factory bilibili install")
+        raise BilibiliPublishError("未安装 biliup，请先运行 ./studio bilibili install")
     cpath = resolve_cookies_path(cookies_path)
     if not cpath.is_file():
-        raise BilibiliPublishError("尚未登录 B 站，请先运行 ./factory bilibili login")
+        raise BilibiliPublishError("尚未登录 B 站，请先运行 ./studio bilibili login")
     proc = subprocess.run(
         [str(bin_path), "-u", str(cpath), "season", "list"],
         capture_output=True,
@@ -1483,7 +1483,7 @@ def diagnose_upload_error(output: str) -> str:
         or "sessdata" in lower
         or "renew" in lower
     ):
-        return "B 站登录态已失效或 Cookie 无效，请运行 ./factory bilibili login 重新扫码登录。"
+        return "B 站登录态已失效或 Cookie 无效，请运行 ./studio bilibili login 重新扫码登录。"
     if "验证码" in clean or "captcha" in lower or "geetest" in lower or "风控" in clean:
         return "触发 B 站安全验证/滑块风控，请先在网页端登录 B 站完成验证或重新登录后重试。"
     if "dtime" in lower or "4小时" in clean or "定时" in clean:
@@ -1556,10 +1556,10 @@ def publish_to_bilibili(
         cpath = resolve_cookies_path(cookies_path)
         if not parsed_req.dry_run:
             if not bin_path:
-                raise BilibiliPublishError("未检测到 biliup，请先运行 ./factory bilibili install")
+                raise BilibiliPublishError("未检测到 biliup，请先运行 ./studio bilibili install")
             if not cpath.is_file():
                 raise BilibiliPublishError(
-                    "尚未找到 B 站登录凭据，请先运行 ./factory bilibili login 扫码登录"
+                    "尚未找到 B 站登录凭据，请先运行 ./studio bilibili login 扫码登录"
                 )
         cmd = build_biliup_command(
             bin_path or DEFAULT_BINARY,

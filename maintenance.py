@@ -248,7 +248,7 @@ def cleanup_storage(
     max_log_bytes = int(max(1.0, max_log_mb) * 1024 * 1024)
     for log_file in (
         output_root / ".tasks" / "worker.log",
-        project_root / ".cache" / "logs" / "factory-ui.log",
+        project_root / ".cache" / "logs" / "studio-ui.log",
     ):
         if rotate_log_if_needed(log_file, max_bytes=max_log_bytes):
             rotated_logs += 1

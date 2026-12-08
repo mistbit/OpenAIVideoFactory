@@ -20,10 +20,10 @@
 配置一种即可。`X_PROVIDER=auto` 优先使用已配置的官方 Token，只有第三方 Key 时用 TwitterAPI.io。每轮只查询选中的服务。手动指定可以用 `--x-provider official` 或 `--x-provider twitterapi-io`。
 
 ```sh
-./factory monitor --x-pages 1
+./studio monitor --x-pages 1
 ```
 
-此前每 30 分钟运行的“AI 资讯源与 X 监测”现已暂停。全量节目使用 `./factory hex` 按期读取何夕2077。手动运行上述多源监测命令时，项目按北京时间归档，按服务、日期和观察账号保存分页进度。达到单轮页数上限时，报告 `partial` 并在下轮续页。追平后，下一轮对上次结尾重叠查询两分钟，按帖子 ID 去重。零点后也会尝试补齐前一天已有进度的最后窗口。官方 Recent Search 的回查范围是最近七天。[官方搜索说明](https://docs.x.com/x-api/posts/search/introduction)
+此前每 30 分钟运行的“AI 资讯源与 X 监测”现已暂停。全量节目使用 `./studio hex` 按期读取何夕2077。手动运行上述多源监测命令时，项目按北京时间归档，按服务、日期和观察账号保存分页进度。达到单轮页数上限时，报告 `partial` 并在下轮续页。追平后，下一轮对上次结尾重叠查询两分钟，按帖子 ID 去重。零点后也会尝试补齐前一天已有进度的最后窗口。官方 Recent Search 的回查范围是最近七天。[官方搜索说明](https://docs.x.com/x-api/posts/search/introduction)
 
 ## 数据如何进入候选库
 
@@ -31,7 +31,7 @@
 - **被其他日报引用的 X 帖** 从橘鸦当期目录提取原帖链接，按 X ID 换算发布时间，再从公开的 oEmbed 接口核对原帖 ID、作者及可见正文。正文以省略号结束的预览会标记 `text_may_be_truncated`。相同帖子从多个渠道出现时，保存发现路径及已知引用链接。[X ID 说明](https://docs.x.com/fundamentals/x-ids)
 - **主动发现的 X 帖** 由配置的服务在时间窗口内直接搜索观察名单。原帖统一保留 `x.com/账号/status/帖子ID`。未配置密钥时，`monitor` 继续采集公开来源，主动通道记录 `awaiting_credentials`。接口报错、限流和未读完的分页单独记入 `coverage`。
 
-`./factory intake` 只采公开渠道。`./factory intake --x-api` 可用于严格验收主动通道。运行结果写入 `output/intake/news.sqlite3` 及逐轮 JSON。快照中 `candidates` 列出当日累计候选，`seen_this_run` 标识本轮实际看到的记录。依靠线索页发现的原帖，其发现次数与主动搜索的读取量可以分别核查。
+`./studio intake` 只采公开渠道。`./studio intake --x-api` 可用于严格验收主动通道。运行结果写入 `output/intake/news.sqlite3` 及逐轮 JSON。快照中 `candidates` 列出当日累计候选，`seen_this_run` 标识本轮实际看到的记录。依靠线索页发现的原帖，其发现次数与主动搜索的读取量可以分别核查。
 
 ## 事件怎样归并
 
@@ -42,8 +42,8 @@
 **12 月 3 日实跑。** 本轮读取 6 条 RSS、5 条由公开线索页发现的 X 帖，共 11 条候选、10 个事件。Google 官博与 @Google 的帖子都提到了 Gemini Live 和智能眼镜，两条记录归入同一发布。Gemini Tasks 扩大开放范围和 14 个开发案例各自保留。主动接口等待账户凭据，已用模拟接口验证分页和错误处理。[Google 公告](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/) · [Google 原帖](https://x.com/Google/status/2128176096277328194)
 
 ```sh
-./factory monitor --date 2026-12-03 --x-pages 1 -o output/intake/2026-12-03-events.json
-./factory shortlist output/intake/2026-12-03-events.json evt-20261203-0102a0a4452c82 -o output/intake/2026-12-03-merged-brief.json
+./studio monitor --date 2026-12-03 --x-pages 1 -o output/intake/2026-12-03-events.json
+./studio shortlist output/intake/2026-12-03-events.json evt-20261203-0102a0a4452c82 -o output/intake/2026-12-03-merged-brief.json
 ```
 
-编辑可在导出素材中标注原文段落和关键数字，再用 `./factory capture` 生成截图。评估观察名单时，可对照一周的事件记录统计首发发现时间、进入正片的选题、重复和遗漏，再决定扩充哪些账号。
+编辑可在导出素材中标注原文段落和关键数字，再用 `./studio capture` 生成截图。评估观察名单时，可对照一周的事件记录统计首发发现时间、进入正片的选题、重复和遗漏，再决定扩充哪些账号。

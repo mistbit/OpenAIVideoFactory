@@ -97,11 +97,11 @@ class OptimizationTests(unittest.TestCase):
         self.assertGreater(pause_rms, speech_rms * 1.4)
 
     def test_video_encoder_selection(self):
-        with patch.dict(os.environ, {"FACTORY_VIDEO_ENCODER": "libx264"}):
+        with patch.dict(os.environ, {"STUDIO_VIDEO_ENCODER": "libx264"}):
             args = video_encoder_args("/usr/bin/true")
             self.assertIn("libx264", args)
         with (
-            patch.dict(os.environ, {"FACTORY_VIDEO_ENCODER": "videotoolbox"}),
+            patch.dict(os.environ, {"STUDIO_VIDEO_ENCODER": "videotoolbox"}),
             patch("broadcast._supports_videotoolbox", return_value=True),
         ):
             args = video_encoder_args("/usr/bin/true")

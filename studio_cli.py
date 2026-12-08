@@ -88,7 +88,7 @@ def export(brief, script, paths, folder, materials):
 
 def main():
     load_dotenv(ROOT / ".env")
-    parser = argparse.ArgumentParser(description="从同一期 AI 日报制作 B 站、YouTube 和抖音成片")
+    parser = argparse.ArgumentParser(description="News Video Studio：从同一期日报制作 B 站、YouTube 和抖音成片")
     sub = parser.add_subparsers(dest="command", required=True)
     local = sub.add_parser("ui", help="启动本地新闻编辑室")
     local.add_argument("--port", type=int, default=8740)
@@ -249,15 +249,15 @@ def main():
         c_info = st["cookies"]
         cfg = st["config"]
         print("=== B 站自动投稿状态 ===")
-        print(f"biliup 工具: {'已安装 ' + b_info['version'] + ' (' + b_info['path'] + ')' if b_info['installed'] else '未安装（运行 ./factory bilibili install）'}")
+        print(f"biliup 工具: {'已安装 ' + b_info['version'] + ' (' + b_info['path'] + ')' if b_info['installed'] else '未安装（运行 ./studio bilibili install）'}")
         if c_info["has_session"]:
             acct = f"账号 {c_info['mid_masked']}" if c_info["mid_masked"] else "已登录"
             exp = f"，有效期至 {c_info['expires_at']}" if c_info["expires_at"] else ""
             print(f"登录凭据: 已就绪（{acct}{exp}，路径 {c_info['path']}）")
         elif c_info["exists"]:
-            print(f"登录凭据: 文件异常或已失效（{c_info['path']}，建议运行 ./factory bilibili login）")
+            print(f"登录凭据: 文件异常或已失效（{c_info['path']}，建议运行 ./studio bilibili login）")
         else:
-            print(f"登录凭据: 未登录（运行 ./factory bilibili login，保存路径 {c_info['path']}）")
+            print(f"登录凭据: 未登录（运行 ./studio bilibili login，保存路径 {c_info['path']}）")
         print(
             f"频道默认配置 [{args.channel}]: 分区 tid={cfg['tid']}"
             + (f" / tid_v2={cfg['tid_v2']}" if cfg.get("tid_v2") else "")
@@ -275,7 +275,7 @@ def main():
         if folder is None:
             found = editions(out_dir)
             if not found:
-                raise ValueError("尚未找到已生成的期号，请先运行 ./factory edition")
+                raise ValueError("尚未找到已生成的期号，请先运行 ./studio edition")
             folder = found[0]
         ch_root = (
             args.output_dir.resolve()
@@ -397,7 +397,7 @@ def main():
         if folder is None:
             found = editions(out_dir.resolve())
             if not found:
-                raise ValueError("尚未找到已生成的期号，请先运行 ./factory edition --prepare")
+                raise ValueError("尚未找到已生成的期号，请先运行 ./studio edition --prepare")
             folder = found[0]
         raw_brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
         if not script_path_for(folder, args.lang).is_file():

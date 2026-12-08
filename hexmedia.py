@@ -40,7 +40,7 @@ def playwright_env(project_root=ROOT, *, cwd=None):
     """Build subprocess env confining Playwright CLI caches & daemon state under project_root/.cache."""
     env = os.environ.copy()
     cache = Path(project_root).resolve() / ".cache"
-    pw_home = Path(env.get("FACTORY_PW_HOME") or (cache / "pw-home"))
+    pw_home = Path(env.get("STUDIO_PW_HOME") or (cache / "pw-home"))
     ms_pw = Path(env.get("PLAYWRIGHT_BROWSERS_PATH") or (cache / "ms-playwright"))
     daemon = Path(env.get("PWTEST_DAEMON_SESSION_DIR") or (ms_pw / "daemon"))
     profiles = Path(env.get("PWMCP_PROFILES_DIR_FOR_TEST") or (ms_pw / "profiles"))
@@ -333,12 +333,12 @@ def screenshots(brief, folder):
     report("evidence",done=0,total=len(brief.stories))
     extra_skip = [
         h.strip().lower()
-        for h in os.getenv("FACTORY_CAPTURE_SKIP_HOSTS", "").split(",")
+        for h in os.getenv("STUDIO_CAPTURE_SKIP_HOSTS", "").split(",")
         if h.strip()
     ]
     skip_hosts = list(dict.fromkeys([*DEFAULT_CAPTURE_SKIP_HOSTS, *extra_skip]))
     try:
-        timeout_ms = max(3000, int(os.getenv("FACTORY_CAPTURE_TIMEOUT_MS", "12000")))
+        timeout_ms = max(3000, int(os.getenv("STUDIO_CAPTURE_TIMEOUT_MS", "12000")))
     except ValueError:
         timeout_ms = 12000
     spec = {

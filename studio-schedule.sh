@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manage a daily macOS launchd job to prepare (or produce) today's Hex2077 AI news edition.
+# Manage a daily macOS launchd job to prepare (or produce) today's News Video Studio edition.
 # All logs, caches, and outputs stay inside the project directory.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ MODE="prepare" # prepare | daily
 
 usage() {
   cat <<'EOF'
-Usage: ./factory-schedule.sh <command> [options]
+Usage: ./studio-schedule.sh <command> [options]
 
 Commands:
   install     Install and load the daily macOS launchd job
@@ -68,11 +68,11 @@ done
 
 case "$CHANNEL" in
   ai)
-    LABEL="com.openaivideofactory.daily"
+    LABEL="com.newsvideostudio.daily"
     LOG_FILE="$ROOT/.cache/logs/schedule.log"
     ;;
   hardtech|dev|auto)
-    LABEL="com.openaivideofactory.daily.${CHANNEL}"
+    LABEL="com.newsvideostudio.daily.${CHANNEL}"
     LOG_FILE="$ROOT/.cache/logs/schedule-${CHANNEL}.log"
     ;;
   *)
@@ -87,11 +87,11 @@ case "$CMD" in
     mkdir -p "$(dirname "$PLIST")" "$ROOT/.cache/logs"
     if [[ "$CHANNEL" == "ai" ]]; then
       if [[ "$MODE" == "prepare" ]]; then
-        ARGS_XML="    <string>$ROOT/factory</string>
+        ARGS_XML="    <string>$ROOT/studio</string>
     <string>hex</string>
     <string>--prepare</string>"
       elif [[ "$MODE" == "daily" ]]; then
-        ARGS_XML="    <string>$ROOT/factory</string>
+        ARGS_XML="    <string>$ROOT/studio</string>
     <string>hex</string>"
       else
         echo "Invalid --mode: $MODE (use prepare or daily)" >&2
@@ -99,13 +99,13 @@ case "$CMD" in
       fi
     else
       if [[ "$MODE" == "prepare" ]]; then
-        ARGS_XML="    <string>$ROOT/factory</string>
+        ARGS_XML="    <string>$ROOT/studio</string>
     <string>edition</string>
     <string>--channel</string>
     <string>${CHANNEL}</string>
     <string>--prepare</string>"
       elif [[ "$MODE" == "daily" ]]; then
-        ARGS_XML="    <string>$ROOT/factory</string>
+        ARGS_XML="    <string>$ROOT/studio</string>
     <string>edition</string>
     <string>--channel</string>
     <string>${CHANNEL}</string>"
@@ -169,15 +169,15 @@ EOF
     mkdir -p "$ROOT/.cache/logs"
     if [[ "$CHANNEL" == "ai" ]]; then
       if [[ "$MODE" == "prepare" ]]; then
-        "$ROOT/factory" hex --prepare
+        "$ROOT/studio" hex --prepare
       else
-        "$ROOT/factory" hex
+        "$ROOT/studio" hex
       fi
     else
       if [[ "$MODE" == "prepare" ]]; then
-        "$ROOT/factory" edition --channel "$CHANNEL" --prepare
+        "$ROOT/studio" edition --channel "$CHANNEL" --prepare
       else
-        "$ROOT/factory" edition --channel "$CHANNEL"
+        "$ROOT/studio" edition --channel "$CHANNEL"
       fi
     fi
     ;;

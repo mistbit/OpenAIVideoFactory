@@ -1,4 +1,8 @@
-# OpenAIVideoFactory
+<p align="left">
+  <img src="editor_ui/logo.svg" width="52" height="52" alt="News Video Studio Logo" />
+</p>
+
+# News Video Studio
 
 在 Apple Silicon Mac 上，把同一期 AI 日报制作成三个可下载的视频版本。
 
@@ -23,17 +27,17 @@ brew install uv ffmpeg-full node
 brew install --cask google-chrome
 
 git clone https://github.com/mistbit/OpenVividDub.git
-git clone https://github.com/mistbit/OpenAIVideoFactory.git
+git clone https://github.com/mistbit/news-video-studio.git
 
 cd OpenVividDub
 uv sync --frozen --python 3.12 --extra dub-local --extra translate --extra ui --extra eval --extra erase
 uv pip install --python .venv/bin/python Pillow
 
-cd ../OpenAIVideoFactory
+cd ../news-video-studio
 cp -n .env.example .env
 ```
 
-> 若两个仓库不在同一父目录，可将环境变量 `OPENVIVIDDUB_DIR` 指向 `OpenVividDub` 目录，或将 `FACTORY_PYTHON` 指向已安装依赖的 Python 解释器路径。
+> 若两个仓库不在同一父目录，可将环境变量 `OPENVIVIDDUB_DIR` 指向 `OpenVividDub` 目录，或将 `STUDIO_PYTHON` 指向已安装依赖的 Python 解释器路径。
 
 ### 2. 配置 `.env`
 
@@ -45,20 +49,20 @@ cp -n .env.example .env
 | `MAGPIE_BASE_URL` | `https://magpie.5111online.uk/v1` | OpenAI 兼容 API 地址 |
 | `MAGPIE_MODEL` | `river/deepseek-ai/DeepSeek-V4.1-Flash-1017` | 写稿与发布文案模型名称 |
 | `MAGPIE_REASONING_EFFORT` | `low` | 推理强度（`low` / `medium` / `off`） |
-| `FACTORY_VIDEO_ENCODER` | `auto` | 视频编码器（`auto` 优先 `h264_videotoolbox`，可选 `libx264`） |
-| `FACTORY_WORKER_IDLE_SECONDS` | `240` | 后台 TTS Worker 空闲保活秒数（`0` 表示用完即退） |
-| `FACTORY_CAPTURE_TIMEOUT_MS` | `12000` | 单页证据截图超时时间（毫秒） |
-| `FACTORY_CAPTURE_SKIP_HOSTS` | *(空)* | 跳过截图的逗号分隔域名列表 |
+| `STUDIO_VIDEO_ENCODER` | `auto` | 视频编码器（`auto` 优先 `h264_videotoolbox`，可选 `libx264`） |
+| `STUDIO_WORKER_IDLE_SECONDS` | `240` | 后台 TTS Worker 空闲保活秒数（`0` 表示用完即退） |
+| `STUDIO_CAPTURE_TIMEOUT_MS` | `12000` | 单页证据截图超时时间（毫秒） |
+| `STUDIO_CAPTURE_SKIP_HOSTS` | *(空)* | 跳过截图的逗号分隔域名列表 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(空)* | 可选网络代理，启动脚本会自动透传 |
 
-> 日报模式直接读取「何夕 2077」收录的原文与 X 线索，无需配置 X API。如仅预览当日选题，无需 Key 即可运行 `./factory hex --topics-only`。
+> 日报模式直接读取「何夕 2077」收录的原文与 X 线索，无需配置 X API。如仅预览当日选题，无需 Key 即可运行 `./studio hex --topics-only`。
 
 ### 3. 启动本地编辑室
 
 使用内置启停管理脚本一键后台启动并在浏览器打开：
 
 ```sh
-./factory-ui.sh start --open
+./studio-ui.sh start --open
 ```
 
 访问 [http://127.0.0.1:8740/](http://127.0.0.1:8740/)：
@@ -68,19 +72,19 @@ cp -n .env.example .env
 
 ---
 
-## 服务管理（`./factory-ui.sh`）
+## 服务管理（`./studio-ui.sh`）
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `./factory-ui.sh start [--open]` | 后台启动编辑室（默认端口 `8740`），自动执行健康检查 |
-| `./factory-ui.sh stop [--all]` | 优雅停止编辑室；加 `--all` 一并停止后台常驻任务 Worker |
-| `./factory-ui.sh restart [--all]` | 重启编辑室；加 `--all` 同时重启/释放常驻 Worker |
-| `./factory-ui.sh status` | 查看编辑室与后台任务 Worker 的运行状态、PID、访问地址与日志路径 |
-| `./factory-ui.sh logs [-f] [--worker]` | 查看最近服务日志（`-f` 实时追踪，`--worker` 查看制作任务日志） |
-| `./factory-ui.sh open` | 在浏览器打开编辑室（若服务未启动会自动先启动） |
-| `./factory-ui.sh doctor` | 诊断 Python 环境、端口占用与服务健康状态 |
+| `./studio-ui.sh start [--open]` | 后台启动编辑室（默认端口 `8740`），自动执行健康检查 |
+| `./studio-ui.sh stop [--all]` | 优雅停止编辑室；加 `--all` 一并停止后台常驻任务 Worker |
+| `./studio-ui.sh restart [--all]` | 重启编辑室；加 `--all` 同时重启/释放常驻 Worker |
+| `./studio-ui.sh status` | 查看编辑室与后台任务 Worker 的运行状态、PID、访问地址与日志路径 |
+| `./studio-ui.sh logs [-f] [--worker]` | 查看最近服务日志（`-f` 实时追踪，`--worker` 查看制作任务日志） |
+| `./studio-ui.sh open` | 在浏览器打开编辑室（若服务未启动会自动先启动） |
+| `./studio-ui.sh doctor` | 诊断 Python 环境、端口占用与服务健康状态 |
 
-可选参数：`-p / --port <端口>`（或环境变量 `FACTORY_UI_PORT`）、`--output-dir <输出目录>`。也可运行 `./factory ui` 在前台启动。
+可选参数：`-p / --port <端口>`（或环境变量 `STUDIO_UI_PORT`）、`--output-dir <输出目录>`。也可运行 `./studio ui` 在前台启动。
 
 ---
 
@@ -98,31 +102,31 @@ cp -n .env.example .env
 
 ---
 
-## 命令行参考（`./factory`）
+## 命令行参考（`./studio`）
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `./factory hex` | 完整执行当日何夕 2077 日报流水线，默认生成 B 站、YouTube、抖音三版。 |
-| `./factory edition --channel hardtech` | 完整执行当日「硬核科技」频道多源精选流水线（芯片、消费电子、新能源与智驾、机器人航天），输出至 `output/hardtech/`。 |
-| `./factory edition --channel dev` | 完整执行当日「开发者资讯」频道多源精选流水线（开源与热门仓库、语言与框架、云原生与基建、开发工具），输出至 `output/dev/`。 |
-| `./factory edition --channel auto` | 完整执行当日「汽车资讯」频道多源精选流水线（新车发布与评测、新能源与三电、智驾与座舱、车企与销量），输出至 `output/auto/`。 |
-| `./factory edition --channel <id> --topics-only` | 仅采集并编审指定频道（`hardtech` / `dev` / `auto`）今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
-| `./factory edition --channel <id> --prepare` | 准备指定频道今日中文、英文口播稿及共享证据截图待审。 |
-| `./factory hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本，参数可重复。 |
-| `./factory hex --topics-only` | 仅抓取今日选题、栏目与来源链接。 |
-| `./factory hex --date 2026-12-03 --prepare` | 仅准备指定日期的中文、英文口播稿及共享证据截图。 |
-| `./factory titles [--lang zh\|en] [--style "..."]` | 为最新一期（或指定期号目录）生成 B 站中文或 YouTube 英文发布文案。 |
-| `./factory bilibili install\|login\|status\|renew\|seasons` | 安装隔离在 `.tools/bin/` 的 `biliup`、扫码登录 B 站、查看或续期凭据及合集列表。 |
-| `./factory publish [--channel <id>] [--mode only_self\|scheduled\|public]` | 将最新一期（或指定目录）的 B 站成片连同封面、标题、简介与章节时间轴自动投稿至 B 站（支持 `--schedule "+5h"`、`--dry-run`）。 |
-| `./factory cleanup [--keep-renders 2]` | 清理旧成片渲染、无引用配音缓存并自动轮转超大日志 |
-| `./factory ui [--port 8740]` | 前台启动本地编辑室 |
-| `./factory demo` | 使用仓库自带样例与定稿离线生成一条演示视频 |
-| `./factory draft <素材.json> -o <稿件.json>` | 根据自备素材单独生成口播稿 |
-| `./factory render <素材.json> <稿件.json>` | 根据已审定稿件直接配音并合成成片 |
-| `./factory build <素材.json>` | 从自备素材一步完成写稿与视频合成 |
-| `./factory intake` / `monitor` / `shortlist` | 多源 RSS 与 X 监测、事件归并与选题导出（详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)） |
+| `./studio hex` | 完整执行当日何夕 2077 日报流水线，默认生成 B 站、YouTube、抖音三版。 |
+| `./studio edition --channel hardtech` | 完整执行当日「硬核科技」频道多源精选流水线（芯片、消费电子、新能源与智驾、机器人航天），输出至 `output/hardtech/`。 |
+| `./studio edition --channel dev` | 完整执行当日「开发者资讯」频道多源精选流水线（开源与热门仓库、语言与框架、云原生与基建、开发工具），输出至 `output/dev/`。 |
+| `./studio edition --channel auto` | 完整执行当日「汽车资讯」频道多源精选流水线（新车发布与评测、新能源与三电、智驾与座舱、车企与销量），输出至 `output/auto/`。 |
+| `./studio edition --channel <id> --topics-only` | 仅采集并编审指定频道（`hardtech` / `dev` / `auto`）今日选题与来源链接（无 Key 时自动走离线均衡挑选）。 |
+| `./studio edition --channel <id> --prepare` | 准备指定频道今日中文、英文口播稿及共享证据截图待审。 |
+| `./studio hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本，参数可重复。 |
+| `./studio hex --topics-only` | 仅抓取今日选题、栏目与来源链接。 |
+| `./studio hex --date 2026-12-03 --prepare` | 仅准备指定日期的中文、英文口播稿及共享证据截图。 |
+| `./studio titles [--lang zh\|en] [--style "..."]` | 为最新一期（或指定期号目录）生成 B 站中文或 YouTube 英文发布文案。 |
+| `./studio bilibili install\|login\|status\|renew\|seasons` | 安装隔离在 `.tools/bin/` 的 `biliup`、扫码登录 B 站、查看或续期凭据及合集列表。 |
+| `./studio publish [--channel <id>] [--mode only_self\|scheduled\|public]` | 将最新一期（或指定目录）的 B 站成片连同封面、标题、简介与章节时间轴自动投稿至 B 站（支持 `--schedule "+5h"`、`--dry-run`）。 |
+| `./studio cleanup [--keep-renders 2]` | 清理旧成片渲染、无引用配音缓存并自动轮转超大日志 |
+| `./studio ui [--port 8740]` | 前台启动本地编辑室 |
+| `./studio demo` | 使用仓库自带样例与定稿离线生成一条演示视频 |
+| `./studio draft <素材.json> -o <稿件.json>` | 根据自备素材单独生成口播稿 |
+| `./studio render <素材.json> <稿件.json>` | 根据已审定稿件直接配音并合成成片 |
+| `./studio build <素材.json>` | 从自备素材一步完成写稿与视频合成 |
+| `./studio intake` / `monitor` / `shortlist` | 多源 RSS 与 X 监测、事件归并与选题导出（详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)） |
 
-运行 `./factory --help` 或 `./factory <子命令> --help` 查看全部参数。
+运行 `./studio --help` 或 `./studio <子命令> --help` 查看全部参数。
 
 ---
 
@@ -134,17 +138,17 @@ cp -n .env.example .env
 - **命令行方式**：
 
 ```sh
-./factory bilibili install               # 下载独立 biliup 二进制至 .tools/bin/biliup
-./factory bilibili login                 # 扫码或短信登录 B 站，凭据隔离保存在 .cache/bilibili/cookies.json
-./factory bilibili status                # 查看工具版本、登录态与当前频道默认分区/接口配置
+./studio bilibili install               # 下载独立 biliup 二进制至 .tools/bin/biliup
+./studio bilibili login                 # 扫码或短信登录 B 站，凭据隔离保存在 .cache/bilibili/cookies.json
+./studio bilibili status                # 查看工具版本、登录态与当前频道默认分区/接口配置
 
-./factory publish --dry-run              # 预览将提交的标题、简介、标签与完整命令行（不上传）
-./factory publish                        # 默认以「仅自己可见」+ web 提交接口推送最新一期 B 站成片
-./factory publish --mode scheduled --schedule "+5h"   # 定时发布（需晚于当前至少 4 小时，不超过 15 天）
-./factory publish --mode public          # 立即公开投稿
+./studio publish --dry-run              # 预览将提交的标题、简介、标签与完整命令行（不上传）
+./studio publish                        # 默认以「仅自己可见」+ web 提交接口推送最新一期 B 站成片
+./studio publish --mode scheduled --schedule "+5h"   # 定时发布（需晚于当前至少 4 小时，不超过 15 天）
+./studio publish --mode public          # 立即公开投稿
 ```
 
-- **安全与隔离**：`biliup` 可执行文件保存在 `.tools/bin/biliup`，`cookies.json` 保存在 `.cache/bilibili/cookies.json`（均在 `.gitignore` 中，且不会被 `./factory cleanup` 删除）。
+- **安全与隔离**：`biliup` 可执行文件保存在 `.tools/bin/biliup`，`cookies.json` 保存在 `.cache/bilibili/cookies.json`（均在 `.gitignore` 中，且不会被 `./studio cleanup` 删除）。
 - **防误发与风控**：默认使用 `submit=web` 与 `only_self`（仅自己可见）模式，方便在 B 站创作中心核对 AI 生成自主声明或微调后再公开；每次投稿回执记录在对应期号 `.editor/publishes/bilibili.json` 中，防止重复投稿同一渲染版本。
 
 ---
@@ -153,23 +157,23 @@ cp -n .env.example .env
 
 ### 每日定时制作（macOS `launchd`）
 
-通过 [`./factory-schedule.sh`](factory-schedule.sh) 注册系统级每日定时任务：
+通过 [`./studio-schedule.sh`](studio-schedule.sh) 注册系统级每日定时任务：
 
 ```sh
-./factory-schedule.sh install --hour 9 --minute 30 --mode prepare                      # 每天 09:30 自动备好 AI 日报稿件与截图待审
-./factory-schedule.sh install --channel hardtech --hour 10 --minute 00 --mode prepare  # 每天 10:00 自动备好硬核科技频道稿件与截图
-./factory-schedule.sh install --channel dev --hour 10 --minute 15 --mode prepare       # 每天 10:15 自动备好开发者资讯稿件与截图
-./factory-schedule.sh install --channel auto --hour 10 --minute 30 --mode prepare      # 每天 10:30 自动备好汽车资讯稿件与截图
-./factory-schedule.sh install --hour 9 --minute 30 --mode daily                        # 或每天 09:30 全自动产出 AI 三平台成片
-./factory-schedule.sh status                                                           # 查看定时任务状态
-./factory-schedule.sh run-now                                                          # 立即触发执行一次
-./factory-schedule.sh uninstall                                                        # 卸载定时任务
+./studio-schedule.sh install --hour 9 --minute 30 --mode prepare                      # 每天 09:30 自动备好 AI 日报稿件与截图待审
+./studio-schedule.sh install --channel hardtech --hour 10 --minute 00 --mode prepare  # 每天 10:00 自动备好硬核科技频道稿件与截图
+./studio-schedule.sh install --channel dev --hour 10 --minute 15 --mode prepare       # 每天 10:15 自动备好开发者资讯稿件与截图
+./studio-schedule.sh install --channel auto --hour 10 --minute 30 --mode prepare      # 每天 10:30 自动备好汽车资讯稿件与截图
+./studio-schedule.sh install --hour 9 --minute 30 --mode daily                        # 或每天 09:30 全自动产出 AI 三平台成片
+./studio-schedule.sh status                                                           # 查看定时任务状态
+./studio-schedule.sh run-now                                                          # 立即触发执行一次
+./studio-schedule.sh uninstall                                                        # 卸载定时任务
 ```
 
 ### 自动清理与缓存隔离
 
-- `./factory` 启动包装器会自动将 Playwright、Hugging Face、uv、pip、npm 与临时目录全部定向到项目 `.cache/` 与 `OpenVividDub/.cache/`，避免写入 `~/Library/Caches` 或 `/tmp`。
-- 定期执行 `./factory cleanup`（或在编辑室「制作环境」面板点击一键清理），即可回收历史重复渲染与过期音频缓存。
+- `./studio` 启动包装器会自动将 Playwright、Hugging Face、uv、pip、npm 与临时目录全部定向到项目 `.cache/` 与 `OpenVividDub/.cache/`，避免写入 `~/Library/Caches` 或 `/tmp`。
+- 定期执行 `./studio cleanup`（或在编辑室「制作环境」面板点击一键清理），即可回收历史重复渲染与过期音频缓存。
 
 ---
 
@@ -198,7 +202,7 @@ output/hex2077/
 
 ## 自备素材、多信源与声音专题
 
-- **自备素材与定稿**：可参考 [素材示例](examples/brief.json) 与 [成片分镜与剪辑说明](examples/briefing-2026-12-03/format.md)，直接运行 `./factory build examples/daily-2026-12-03/edition.json` 体验完整构建。
+- **自备素材与定稿**：可参考 [素材示例](examples/brief.json) 与 [成片分镜与剪辑说明](examples/briefing-2026-12-03/format.md)，直接运行 `./studio build examples/daily-2026-12-03/edition.json` 体验完整构建。
 - **多来源监测**：使用 `intake`、`monitor`、`shortlist` 订阅 RSS、归并同一事件并按需接入 X 凭据，详见 [资讯采集与 X 接入说明](NEWS_INTAKE.md)。
 - **声音专题路线**：支持逐句表演提示、句末留白与参考音色克隆（`--voice`），默认使用 Qwen3-TTS CustomVoice 的 Vivian。参考 [专题素材](examples/voice-report/brief.json) 与 [专题分镜稿](examples/voice-report/script.json)。
 
@@ -208,8 +212,8 @@ output/hex2077/
 
 ```sh
 # 运行全部单元测试
-./factory --help >/dev/null
-TMPDIR="$PWD/.cache/tmp" "${FACTORY_PYTHON:-../OpenVividDub/.venv/bin/python}" -m unittest discover -s tests -v
+./studio --help >/dev/null
+TMPDIR="$PWD/.cache/tmp" "${STUDIO_PYTHON:-../OpenVividDub/.venv/bin/python}" -m unittest discover -s tests -v
 
 # 静态语法检查
 node --check editor_ui/studio.js

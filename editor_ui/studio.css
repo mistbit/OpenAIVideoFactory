@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Video Factory · Apple HIG & Google Minimalist Console Stylesheet
+   News Video Studio · Apple HIG & Google Minimalist Console Stylesheet
    Modeled on FitTogether/admin-web visual design tokens
    ========================================================================== */
 
@@ -466,40 +466,32 @@ select:focus-visible {
 }
 
 .brand-squircle {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   flex-shrink: 0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2.5px;
-  background: linear-gradient(145deg, #1d1d1f 0%, #3a3a3c 100%);
+  overflow: hidden;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 2px 8px rgba(0, 0, 0, 0.18);
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 3px 10px rgba(0, 122, 255, 0.1);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.brand:hover .brand-squircle {
+  transform: translateY(-0.5px);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.08),
+    0 5px 14px rgba(0, 122, 255, 0.16);
 }
 .dark .brand-squircle {
-  background: linear-gradient(145deg, #2c2c2e 0%, #0a84ff 160%);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
-.brand-squircle i {
-  width: 2.5px;
-  border-radius: 2px;
-  background: #ffffff;
-  height: 7px;
-}
-.brand-squircle i:nth-child(2) {
-  height: 13px;
-}
-.brand-squircle i:nth-child(3) {
-  height: 19px;
-  background: #5ac8fa;
-}
-.brand-squircle i:nth-child(4) {
-  height: 11px;
-}
-.brand-squircle i:nth-child(5) {
-  height: 6px;
+.brand-mark {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .brand-copy {

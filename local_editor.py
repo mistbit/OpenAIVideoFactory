@@ -537,7 +537,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         ):
             return JSONResponse({"detail": "请从本地编辑室操作"}, status_code=403)
         response = await call_next(request)
-        if request.url.path in ("/", "/index.html", "/studio.js", "/studio.css"):
+        if request.url.path in ("/", "/index.html", "/studio.js", "/studio.css", "/logo.svg"):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -1002,9 +1002,9 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             try:
                 req = BilibiliUploadRequest.model_validate(body.publish or {})
                 if not resolve_biliup_bin():
-                    raise BilibiliPublishError("未检测到 biliup，请先运行 ./factory bilibili install")
+                    raise BilibiliPublishError("未检测到 biliup，请先运行 ./studio bilibili install")
                 if not resolve_cookies_path().is_file():
-                    raise BilibiliPublishError("尚未登录 B 站，请先运行 ./factory bilibili login 扫码登录")
+                    raise BilibiliPublishError("尚未登录 B 站，请先运行 ./studio bilibili login 扫码登录")
                 prepared = build_publish_payload(folder, ch_root, channel=ch_obj.id, req=req)
             except BilibiliPublishError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -1254,7 +1254,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                 "label": "B 站自动投稿 (biliup)",
                 "ready": bool(resolve_biliup_bin() and resolve_cookies_path().is_file()),
                 "optional": True,
-                "hint": "运行 ./factory bilibili install 安装工具，再执行 ./factory bilibili login 扫码登录。",
+                "hint": "运行 ./studio bilibili install 安装工具，再执行 ./studio bilibili login 扫码登录。",
             },
         ]
 
@@ -1272,10 +1272,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             "magpie_model": os.getenv("MAGPIE_MODEL", "river/deepseek-ai/DeepSeek-V4.1-Flash-1017"),
             "magpie_key_configured": bool(os.getenv("MAGPIE_API_KEY")),
             "magpie_reasoning_effort": os.getenv("MAGPIE_REASONING_EFFORT", "").strip().lower() or "off",
-            "video_encoder": os.getenv("FACTORY_VIDEO_ENCODER", "auto"),
+            "video_encoder": os.getenv("STUDIO_VIDEO_ENCODER", "auto"),
             "videotoolbox_available": vt_ok,
-            "capture_skip_hosts": os.getenv("FACTORY_CAPTURE_SKIP_HOSTS", ""),
-            "worker_idle_seconds": int(float(os.getenv("FACTORY_WORKER_IDLE_SECONDS", "240"))),
+            "capture_skip_hosts": os.getenv("STUDIO_CAPTURE_SKIP_HOSTS", ""),
+            "worker_idle_seconds": int(float(os.getenv("STUDIO_WORKER_IDLE_SECONDS", "240"))),
         }
 
     @app.get("/api/settings/magpie/models")
@@ -1315,9 +1315,9 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
         if body.magpie_reasoning_effort is not None:
             updates["MAGPIE_REASONING_EFFORT"] = body.magpie_reasoning_effort
         if body.video_encoder is not None:
-            updates["FACTORY_VIDEO_ENCODER"] = body.video_encoder
+            updates["STUDIO_VIDEO_ENCODER"] = body.video_encoder
         if body.capture_skip_hosts is not None:
-            updates["FACTORY_CAPTURE_SKIP_HOSTS"] = body.capture_skip_hosts.strip()
+            updates["STUDIO_CAPTURE_SKIP_HOSTS"] = body.capture_skip_hosts.strip()
         if updates:
             with lock:
                 for k, v in updates.items():

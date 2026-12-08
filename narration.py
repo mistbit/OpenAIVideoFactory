@@ -28,7 +28,7 @@ def perform(lines: list[str], beats: list[Beat], cache: Path, voice: Path | None
     import mlx.core as mx
     from mlx_audio.tts.utils import load_model
 
-    speaker = os.getenv("FACTORY_SPEAKER", "Vivian")
+    speaker = os.getenv("STUDIO_SPEAKER", "Vivian")
     cache.mkdir(exist_ok=True, parents=True)
     engine = None
     paths = []
@@ -74,7 +74,7 @@ def read_pcm(path):
 def voice_lines(lines: list[str], voice: Path, cache: Path) -> list[Path]:
     import mlx.core as mx
 
-    model = os.environ.get("FACTORY_TTS_MODEL", DEFAULT_QWEN3_TTS_MODEL)
+    model = os.environ.get("STUDIO_TTS_MODEL", DEFAULT_QWEN3_TTS_MODEL)
     voice_hash = hashlib.sha256(voice.read_bytes()).hexdigest()
     cache.mkdir(exist_ok=True, parents=True)
     paths = []
@@ -99,7 +99,7 @@ def voice_lines(lines: list[str], voice: Path, cache: Path) -> list[Path]:
         seconds = max(2.0, len(text) / 4.5)
         segments.append(TranslatedSegment(segment_id=digest, start_sec=0, end_sec=seconds,
             speaker_id="host", target_duration_sec=seconds, source_text=text, translated_text=text))
-    doc = TranslatedDoc(provider="factory", model=model, source_lang="zh", target_lang="zh",
+    doc = TranslatedDoc(provider="studio", model=model, source_lang="zh", target_lang="zh",
                         segments=segments, elapsed_sec=0)
     mx.random.seed(18)
     engine = Qwen3MLXDubber(model_id=model_path)

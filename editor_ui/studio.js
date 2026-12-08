@@ -110,7 +110,7 @@ let library = [],
   selectedTarget = "bilibili";
 
 let pendingText = {};
-const draftsKey = "videofactory.pending.v1";
+const draftsKey = "newsvideostudio.pending.v1";
 try {
   pendingText = JSON.parse(localStorage.getItem(draftsKey) || "{}") || {};
 } catch {}
@@ -236,7 +236,7 @@ function dateLabel(day) {
 }
 
 /* ===== Theme Management (Light / Dark) ===== */
-const THEME_KEY = "videofactory.theme.v1";
+const THEME_KEY = "newsvideostudio.theme.v1";
 
 function isDarkMode() {
   return document.documentElement.classList.contains("dark");
@@ -1059,7 +1059,7 @@ function paintChannelSwitch() {
   const group = $("channel-group");
   const cur = activeChannel();
   document.body.dataset.channel = cur.id;
-  document.title = `Video Factory · ${cur.label}控制台`;
+  document.title = `News Video Studio · ${cur.label}控制台`;
   $("load-day-label").textContent = `载入指定日期的${cur.source_label}`;
   document.querySelectorAll("[data-channel-badge]").forEach((badge) => {
     badge.replaceChildren();
@@ -1104,7 +1104,7 @@ async function switchChannel(nextId) {
   closeMobileSidebar();
   currentChannel = nextId;
   try {
-    localStorage.setItem("videofactory.channel.v1", currentChannel);
+    localStorage.setItem("newsvideostudio.channel.v1", currentChannel);
   } catch {}
   edition = null;
   selected = 0;
@@ -3051,10 +3051,10 @@ $("env-bili-logout").onclick = attempt(async () => {
 });
 
 $("bili-copy-install").onclick = async (e) => {
-  await copyText("./factory bilibili install", "已复制安装命令", e.currentTarget);
+  await copyText("./studio bilibili install", "已复制安装命令", e.currentTarget);
 };
 $("bili-copy-login").onclick = async (e) => {
-  await copyText("./factory bilibili login", "已复制登录命令", e.currentTarget);
+  await copyText("./studio bilibili login", "已复制登录命令", e.currentTarget);
 };
 
 $("bili-refresh-status").onclick = async () => {
@@ -3919,7 +3919,7 @@ attempt(async () => {
   channelActive = state.channel_active || {};
   const saved = (() => {
     try {
-      return localStorage.getItem("videofactory.channel.v1") || "";
+      return localStorage.getItem("newsvideostudio.channel.v1") || "";
     } catch {
       return "";
     }
@@ -3938,7 +3938,7 @@ attempt(async () => {
     currentChannel = state.channel || state.default_channel || "ai";
   }
   try {
-    localStorage.setItem("videofactory.channel.v1", currentChannel);
+    localStorage.setItem("newsvideostudio.channel.v1", currentChannel);
   } catch {}
   library = state.editions;
   targets = state.targets;

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Service launcher for OpenAIVideoFactory Local Editor UI.
+# Service launcher for News Video Studio Local Editor UI.
 # Supports: start | stop | restart | status | logs | open | doctor
 # Confines PID files, logs, caches, models, and tools inside the project directory.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT="${FACTORY_UI_PORT:-8740}"
-OUTPUT_DIR="${FACTORY_OUTPUT_DIR:-$ROOT/output/hex2077}"
+PORT="${STUDIO_UI_PORT:-8740}"
+OUTPUT_DIR="${STUDIO_OUTPUT_DIR:-$ROOT/output/hex2077}"
 OPEN_BROWSER=0
 FOLLOW_LOGS=0
 WORKER_LOGS=0
@@ -14,12 +14,12 @@ INCLUDE_WORKER=0
 
 RUN_DIR="$ROOT/.cache/run"
 LOG_DIR="$ROOT/.cache/logs"
-PID_FILE="$RUN_DIR/factory-ui.pid"
-LOG_FILE="$LOG_DIR/factory-ui.log"
+PID_FILE="$RUN_DIR/studio-ui.pid"
+LOG_FILE="$LOG_DIR/studio-ui.log"
 
 usage() {
   cat <<'EOF'
-Usage: ./factory-ui.sh <command> [options]
+Usage: ./studio-ui.sh <command> [options]
 
 Commands:
   start      后台启动本地新闻编辑室（自动健康检查）
@@ -31,7 +31,7 @@ Commands:
   doctor     检查运行环境、端口占用与服务健康状态
 
 Options:
-  -p, --port <port>      指定监听端口（默认: 8740 或 $FACTORY_UI_PORT）
+  -p, --port <port>      指定监听端口（默认: 8740 或 $STUDIO_UI_PORT）
   --output-dir <dir>     指定输出目录（默认: ./output/hex2077）
   --open                 启动或重启成功后自动在默认浏览器打开
   --all                  用于 stop / restart，同时停止后台常驻 Worker
@@ -110,11 +110,11 @@ is_pid_running() {
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
-is_factory_pid() {
+is_studio_pid() {
   local pid="$1"
   local cmdline
   cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  [[ "$cmdline" == *"factory.py"* ]]
+  [[ "$cmdline" == *"studio_cli.py"* ]]
 }
 
 is_worker_pid() {
@@ -131,14 +131,14 @@ read_pid() {
   fi
 }
 
-find_port_factory_pids() {
+find_port_studio_pids() {
   if ! command -v lsof >/dev/null 2>&1; then
     return 0
   fi
   local pids
   pids="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true)"
   for pid in $pids; do
-    if is_factory_pid "$pid"; then
+    if is_studio_pid "$pid"; then
       echo "$pid"
     fi
   done
@@ -147,12 +147,12 @@ find_port_factory_pids() {
 find_running_pid() {
   local pid
   pid="$(read_pid "$PID_FILE" || true)"
-  if [[ -n "$pid" ]] && is_pid_running "$pid" && is_factory_pid "$pid"; then
+  if [[ -n "$pid" ]] && is_pid_running "$pid" && is_studio_pid "$pid"; then
     echo "$pid"
     return 0
   fi
   local port_pids
-  port_pids="$(find_port_factory_pids || true)"
+  port_pids="$(find_port_studio_pids || true)"
   if [[ -n "$port_pids" ]]; then
     echo "$port_pids" | head -n 1
     return 0
@@ -194,7 +194,7 @@ LAUNCHED_PID=""
 
 launch_ui() {
   local extra_args=(ui --port "$PORT" --output-dir "$OUTPUT_DIR")
-  nohup "$ROOT/factory" "${extra_args[@]}" >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup "$ROOT/studio" "${extra_args[@]}" >>"$LOG_FILE" 2>&1 < /dev/null &
   LAUNCHED_PID="$!"
 }
 
@@ -203,7 +203,7 @@ do_start() {
 
   local existing_pid
   if existing_pid="$(find_running_pid)"; then
-    echo "OpenAIVideoFactory 编辑室已在运行中 (PID: $existing_pid) -> $URL"
+    echo "News Video Studio 编辑室已在运行中 (PID: $existing_pid) -> $URL"
     if [[ "$OPEN_BROWSER" -eq 1 ]]; then
       open_url
     fi
@@ -231,7 +231,7 @@ do_start() {
       mv "$LOG_FILE" "${LOG_FILE}.1"
     fi
   fi
-  printf "\n=== [%s] Starting OpenAIVideoFactory UI on %s ===\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$URL" >>"$LOG_FILE"
+  printf "\n=== [%s] Starting News Video Studio UI on %s ===\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$URL" >>"$LOG_FILE"
 
   launch_ui
   local pid="$LAUNCHED_PID"
@@ -241,13 +241,13 @@ do_start() {
   local max_wait=40 # 40 * 0.25s = 10s
   while [[ $waited -lt $max_wait ]]; do
     if ! is_pid_running "$pid"; then
-      echo "错误: OpenAIVideoFactory 编辑室启动失败，最近日志如下:" >&2
+      echo "错误: News Video Studio 编辑室启动失败，最近日志如下:" >&2
       tail -n 30 "$LOG_FILE" >&2 || true
       rm -f "$PID_FILE"
       return 1
     fi
     if check_health; then
-      echo "OpenAIVideoFactory 编辑室已启动 (PID: $pid)"
+      echo "News Video Studio 编辑室已启动 (PID: $pid)"
       echo "  访问地址: $URL"
       echo "  服务日志: $LOG_FILE"
       if [[ "$OPEN_BROWSER" -eq 1 ]]; then
@@ -260,7 +260,7 @@ do_start() {
   done
 
   echo "警告: 进程已启动 (PID: $pid)，但健康检查在 $URL 超时。" >&2
-  echo "请执行 ./factory-ui.sh logs 查看详情。" >&2
+  echo "请执行 ./studio-ui.sh logs 查看详情。" >&2
   return 1
 }
 
@@ -300,7 +300,7 @@ do_stop() {
   local targets=()
   local pid_from_file
   pid_from_file="$(read_pid "$PID_FILE" || true)"
-  if [[ -n "$pid_from_file" ]] && is_pid_running "$pid_from_file" && is_factory_pid "$pid_from_file"; then
+  if [[ -n "$pid_from_file" ]] && is_pid_running "$pid_from_file" && is_studio_pid "$pid_from_file"; then
     targets+=("$pid_from_file")
   fi
 
@@ -312,15 +312,15 @@ do_stop() {
       [[ "$existing" == "$port_pid" ]] && already=1
     done
     [[ "$already" -eq 0 ]] && targets+=("$port_pid")
-  done < <(find_port_factory_pids)
+  done < <(find_port_studio_pids)
 
   if [[ ${#targets[@]} -eq 0 ]]; then
     rm -f "$PID_FILE"
-    echo "OpenAIVideoFactory 编辑室未在运行。"
+    echo "News Video Studio 编辑室未在运行。"
   else
-    stop_pids "OpenAIVideoFactory 编辑室" "${targets[@]}"
+    stop_pids "News Video Studio 编辑室" "${targets[@]}"
     rm -f "$PID_FILE"
-    echo "OpenAIVideoFactory 编辑室已停止。"
+    echo "News Video Studio 编辑室已停止。"
   fi
 
   local worker_entries=()
@@ -341,7 +341,7 @@ do_stop() {
       done
       echo "后台任务 Worker 已停止。"
     else
-      echo "提示: 仍有后台任务 Worker 运行中。如需一并停止，请执行 ./factory-ui.sh stop --all"
+      echo "提示: 仍有后台任务 Worker 运行中。如需一并停止，请执行 ./studio-ui.sh stop --all"
     fi
   fi
 }
@@ -355,12 +355,12 @@ do_status() {
     if check_health; then
       health="healthy"
     fi
-    echo "OpenAIVideoFactory 编辑室: RUNNING ($health)"
+    echo "News Video Studio 编辑室: RUNNING ($health)"
     echo "  PID:      $pid"
     echo "  访问地址: $URL"
     echo "  服务日志: $LOG_FILE"
   else
-    echo "OpenAIVideoFactory 编辑室: STOPPED"
+    echo "News Video Studio 编辑室: STOPPED"
   fi
 
   local worker_entries=()
@@ -410,7 +410,7 @@ do_open() {
 }
 
 do_doctor() {
-  echo "=== OpenAIVideoFactory 环境自检 ==="
+  echo "=== News Video Studio 环境自检 ==="
   echo "项目目录: $ROOT"
   echo "输出目录: $OUTPUT_DIR"
   if [[ -f "$ROOT/.env" ]]; then
@@ -432,7 +432,7 @@ do_doctor() {
   if check_health; then
     echo "=== 在线依赖状态 (/api/environment) ==="
     local ovd="${OPENVIVIDDUB_DIR:-$(dirname "$ROOT")/OpenVividDub}"
-    local py="${FACTORY_PYTHON:-$ovd/.venv/bin/python}"
+    local py="${STUDIO_PYTHON:-$ovd/.venv/bin/python}"
     if [[ -x "$py" ]]; then
       curl -fsS --max-time 3 "${URL}/api/environment" | "$py" -c "
 import sys, json

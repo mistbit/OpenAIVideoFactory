@@ -57,9 +57,9 @@ def video_encoder_args(ff: str, *, crf: str = "17") -> list[str]:
         "-color_range",
         "tv",
     ]
-    choice = os.getenv("FACTORY_VIDEO_ENCODER", "auto").strip().lower()
+    choice = os.getenv("STUDIO_VIDEO_ENCODER", "auto").strip().lower()
     if choice in ("auto", "videotoolbox", "h264_videotoolbox") and _supports_videotoolbox(ff):
-        quality = os.getenv("FACTORY_VT_QUALITY", "76").strip() or "76"
+        quality = os.getenv("STUDIO_VT_QUALITY", "76").strip() or "76"
         return [
             "-c:v",
             "h264_videotoolbox",
@@ -640,7 +640,7 @@ def export_broadcast(
             "longest_internal_quiet_seconds": v["quiet"],
             "text": v["text"],
             "direction": v["direction"],
-            "speaker": os.getenv("FACTORY_SPEAKER", "Vivian"),
+            "speaker": os.getenv("STUDIO_SPEAKER", "Vivian"),
             "model": CUSTOM_VOICE,
             "revision": CUSTOM_REVISION,
             "seed": 31,
