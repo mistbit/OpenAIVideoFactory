@@ -236,3 +236,12 @@ node --check editor_ui/studio.js && node --check hex_evidence.cjs
   - [OpenVividDub](https://github.com/mistbit/OpenVividDub)（本地音视频处理工具链）
   - [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) & [mlx-audio](https://github.com/Blaizzy/mlx-audio)（Apple Silicon 本地语音合成与字幕对齐）
   - [Kenney RPG Sound Effects](https://opengameart.org/content/50-rpg-sound-effects)（`bookFlip2` 翻书转场音效，CC0）
+
+---
+
+## 联系方式
+
+如有使用问题、功能建议或交流合作，欢迎通过以下方式联系：
+
+- **邮箱**：[sherlock.yin1994@gmail.com](mailto:sherlock.yin1994@gmail.com)
+- **QQ**：546253846
