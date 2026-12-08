@@ -159,7 +159,7 @@ def selection_page(brief, folder):
         )
     html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:17px/1.7 system-ui,sans-serif;max-width:880px;margin:48px auto;padding:0 25px;color:#20232b}h2{margin-top:2em}b,small{color:#555}a{color:#315fa8}</style>'
     html += (
-        f'<title>{brief.date} 全量选题</title><h1>{brief.date} · 全量选题</h1><a href="{brief.digest_url}">何夕2077 日报</a> · {len(brief.stories)} 条'
+        f'<title>{brief.date} 全量选题</title><h1>{brief.date} · 全量选题</h1><a href="{escape(str(brief.digest_url), quote=True)}">何夕2077 日报</a> · {len(brief.stories)} 条'
         + "".join(sections)
     )
     (folder / "topics.html").write_text(html, encoding="utf-8")
@@ -384,7 +384,12 @@ Rules:
             except (TypeError, KeyError, ValueError) as exc:
                 if attempt and len(stories) == 1:
                     raise ValueError(f"{stories[0].id} 的写稿格式无效") from exc
-                messages.append({"role": "user", "content": retry_prompt})
+                messages.extend(
+                    [
+                        {"role": "assistant", "content": raw or "{}"},
+                        {"role": "user", "content": retry_prompt},
+                    ]
+                )
         mid = len(stories) // 2
         left, left_cached = batch(stories[:mid])
         right, right_cached = batch(stories[mid:])

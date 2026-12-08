@@ -1175,10 +1175,17 @@
                       </div>
                     </div>
 
-                    <div class="field-row">
-                      <label for="rt-sources-config">自定义新闻信源配置文件路径 (STUDIO_SOURCES_CONFIG)</label>
-                      <input id="rt-sources-config" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./.cache/config/sources.json" />
-                      <small id="rt-sources-effective" class="field-hint"></small>
+                    <div class="field-grid-2">
+                      <div class="field-row">
+                        <label for="rt-sources-config">自定义新闻信源配置文件路径 (STUDIO_SOURCES_CONFIG)</label>
+                        <input id="rt-sources-config" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./.cache/config/sources.json" />
+                        <small id="rt-sources-effective" class="field-hint"></small>
+                      </div>
+                      <div class="field-row">
+                        <label for="rt-channels-config">自定义频道配置文件路径 (STUDIO_CHANNELS_CONFIG)</label>
+                        <input id="rt-channels-config" class="apple-input" type="text" autocomplete="off" placeholder="留空使用 ./.cache/config/channels.json" />
+                        <small id="rt-channels-effective" class="field-hint"></small>
+                      </div>
                     </div>
 
                     <div class="field-grid-2">
@@ -1333,6 +1340,7 @@
                     <div class="src-head-actions">
                       <select id="src-channel-select" class="apple-input select-input" aria-label="选择要配置信源的频道"></select>
                       <button id="src-new-channel-toggle" class="btn secondary compact" type="button">+ 新建频道</button>
+                      <button id="src-edit-channel-btn" class="btn ghost compact" type="button" hidden>编辑频道</button>
                       <button id="src-delete-channel-btn" class="btn ghost compact" type="button" hidden>删除自定义频道</button>
                       <button id="src-reset-btn" class="btn ghost compact" type="button">恢复默认</button>
                       <button id="src-save-btn" class="btn mono-primary compact pill" type="button">保存信源配置</button>
@@ -1341,7 +1349,7 @@
 
                   <div id="src-new-channel-box" class="src-new-channel-box" hidden>
                     <div class="src-add-head">
-                      <strong>新建自定义频道</strong>
+                      <strong id="new-ch-form-title">新建自定义频道</strong>
                       <small class="field-hint">创建后将立即出现在左侧导航与数据源列表，可继续在其下添加 RSS / API 订阅</small>
                     </div>
                     <div class="src-add-grid">

@@ -318,6 +318,7 @@ class ContentAndVideoTests(unittest.TestCase):
 
     def test_publish_title_api_generation_and_selection(self):
         from fastapi.testclient import TestClient
+
         from editorial import save_json
         from local_editor import create_app
         from pipeline_tasks import TaskStore

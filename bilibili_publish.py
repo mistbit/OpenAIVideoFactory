@@ -518,7 +518,7 @@ def install_biliup(dest: Path | None = None, *, version: str | None = None) -> P
     try:
         target_path = Path(dest or DEFAULT_BINARY).expanduser().resolve()
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_root = ROOT / ".cache" / "tmp"
+        tmp_root = resolve_cache_dir(ROOT) / "tmp"
         tmp_root.mkdir(parents=True, exist_ok=True)
         arch_candidates = _platform_asset_candidates()
         repos = ("biliup/biliup", "biliup/biliup-rs")
@@ -941,7 +941,7 @@ class BilibiliQRLoginManager:
             self.cancel()
 
             session_id = uuid.uuid4().hex[:12]
-            session_dir = ROOT / ".cache" / "bilibili" / f"qr-{session_id}"
+            session_dir = resolve_cache_dir(ROOT) / "bilibili" / f"qr-{session_id}"
             session_dir.mkdir(parents=True, exist_ok=True)
             try:
                 session_dir.chmod(0o700)

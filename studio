@@ -43,9 +43,10 @@ load_env_override() {
 
 # Load path, tool, HF, and proxy overrides from .env if not already set in the shell.
 for env_key in \
-    STUDIO_CACHE_DIR STUDIO_OUTPUT_DIR STUDIO_SOURCES_CONFIG \
+    STUDIO_CACHE_DIR STUDIO_OUTPUT_DIR STUDIO_SOURCES_CONFIG STUDIO_CHANNELS_CONFIG \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE HF_ENDPOINT \
     OVD_FFMPEG_BIN OVD_FFPROBE_BIN BILIUP_BIN BILIUP_COOKIES \
+    GITHUB_TOKEN \
     HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY \
     http_proxy https_proxy all_proxy no_proxy; do
     load_env_override "$env_key"
@@ -109,11 +110,14 @@ export MPLCONFIGDIR="${MPLCONFIGDIR:-$aux_cache/matplotlib}"
 export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-$aux_cache/numba}"
 
 cert_file=""
-if [ -f "$root/.venv/lib/python3.12/site-packages/certifi/cacert.pem" ]; then
-    cert_file="$root/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
-elif [ -f "$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem" ]; then
-    cert_file="$ovd/.venv/lib/python3.12/site-packages/certifi/cacert.pem"
-fi
+for cand in \
+    "$root"/.venv/lib/python*/site-packages/certifi/cacert.pem \
+    "$ovd"/.venv/lib/python*/site-packages/certifi/cacert.pem; do
+    if [ -f "$cand" ]; then
+        cert_file="$cand"
+        break
+    fi
+done
 if [ -n "$cert_file" ]; then
     export SSL_CERT_FILE="${SSL_CERT_FILE:-$cert_file}"
 fi

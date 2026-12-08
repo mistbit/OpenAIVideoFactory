@@ -3,7 +3,7 @@
 import hashlib
 import re
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -122,14 +122,17 @@ def timestamp(raw):
             stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         except ValueError:
             return None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
 def feed_entries(content, url, resolved_feed_url, since, now, until, allow_updated=False):
     feed = ET.fromstring(content)
     if feed.tag.rsplit("}", 1)[-1] not in {"rss", "feed", "RDF"}:
         raise ET.ParseError("响应不是 RSS/Atom 订阅")
-    for item in feed.findall("./channel/item") + feed.findall("{*}entry"):
+    items = feed.findall("./channel/item") + feed.findall("{*}entry")
+    if not items:
+        items = feed.findall("{*}item")
+    for item in items:
         published = timestamp(item.findtext("pubDate") or item.findtext("{*}published")
                               or (item.findtext("{*}updated") if allow_updated else None))
         if not published or not since <= published <= now or (until and published >= until):

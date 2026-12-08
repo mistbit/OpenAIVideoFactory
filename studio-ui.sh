@@ -195,8 +195,10 @@ find_running_pid() {
 
 find_worker_pids() {
   local seen=""
+  local out_base
+  out_base="$(dirname "$OUTPUT_DIR")"
   local pid_file
-  for pid_file in "$WORKER_PID_FILE" "$ROOT"/output/*/.tasks/worker.pid; do
+  for pid_file in "$WORKER_PID_FILE" "$out_base"/*/.tasks/worker.pid "$ROOT"/output/*/.tasks/worker.pid; do
     [[ -f "$pid_file" ]] || continue
     local pid
     pid="$(read_pid "$pid_file" || true)"
@@ -456,10 +458,10 @@ do_doctor() {
   else
     echo "[WARN] 未检测到项目内 Playwright CLI"
   fi
-  if [[ -d "/Applications/Google Chrome.app" ]] || command -v google-chrome >/dev/null 2>&1; then
-    echo "[OK] Google Chrome 可用"
+  if [[ -d "/Applications/Google Chrome.app" ]] || command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1; then
+    echo "[OK] Chrome / Chromium 可用"
   else
-    echo "[WARN] 未检测到 Google Chrome"
+    echo "[WARN] 未检测到 Google Chrome / Chromium"
   fi
   do_status || true
   if check_health; then

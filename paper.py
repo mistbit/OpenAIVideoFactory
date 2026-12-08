@@ -2,6 +2,7 @@
 
 import math
 from functools import lru_cache
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -15,9 +16,17 @@ PALES = ("#eef2fe", "#edf5f1", "#fcf2ec")
 WHITE = "white"
 
 
+_HELVETICA_TTC = Path("/System/Library/Fonts/HelveticaNeue.ttc")
+
+
 @lru_cache(maxsize=64)
 def latin(size):
-    return ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", size)
+    if _HELVETICA_TTC.is_file():
+        try:
+            return ImageFont.truetype(str(_HELVETICA_TTC), size)
+        except OSError:
+            pass
+    return font(size, bold=False, lang="en")
 
 
 def label(d, xy, value, size=32, fill=INK, bold=False, anchor="lt", lang="zh"):
@@ -310,7 +319,7 @@ class PaperShot:
         elif self.kind == "chart" and self.source.chart:
             chart = self.source.chart
             row = min(145, 500 // len(chart.values))
-            for j, (name, val) in enumerate(zip(chart.labels, chart.values)):
+            for j, (name, val) in enumerate(zip(chart.labels, chart.values, strict=True)):
                 y = 326 + row * j
                 label(d, (1018, y), name, 36, INK, True)
                 display(

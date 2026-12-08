@@ -217,11 +217,14 @@ output/hex2077/
 ```sh
 # 运行全部单元测试
 ./studio --help >/dev/null
-TMPDIR="$PWD/.cache/tmp" "${STUDIO_PYTHON:-../OpenVividDub/.venv/bin/python}" -m unittest discover -s tests -v
+PY="${STUDIO_PYTHON:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo ../OpenVividDub/.venv/bin/python)}"
+RUFF="${OPENVIVIDDUB_DIR:-../OpenVividDub}/.venv/bin/ruff"
+[ -x .venv/bin/ruff ] && RUFF=".venv/bin/ruff"
+TMPDIR="$PWD/.cache/tmp" "$PY" -m unittest discover -s tests -v
 
 # 静态语法检查
-node --check editor_ui/studio.js
-"${OPENVIVIDDUB_DIR:-../OpenVividDub}/.venv/bin/ruff" check --select F .
+node --check editor_ui/studio.js && node --check hex_evidence.cjs
+"$RUFF" check .
 ```
 
 ---

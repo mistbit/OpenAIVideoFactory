@@ -555,7 +555,7 @@ class BilibiliPublishTests(unittest.TestCase):
 
     def test_qr_login_manager_lifecycle_with_mocked_pty(self):
         manager = BilibiliQRLoginManager()
-        menu_bytes = "? 选择一种登录方式 ›\r\n  账号密码\r\n❯ 短信登录\r\n  扫码登录\r\n".encode("utf-8")
+        menu_bytes = "? 选择一种登录方式 ›\r\n  账号密码\r\n❯ 短信登录\r\n  扫码登录\r\n".encode()
         fake_png = b"\x89PNG\r\n\x1a\n" + (b"0" * 128)
         target_cookies = self.cookies_path.with_name("qr-cookies.json")
         created_dirs: list[Path] = []
@@ -805,7 +805,7 @@ class BilibiliPublishTests(unittest.TestCase):
 
     def test_qr_login_manager_concurrent_start_serializes_without_leak(self):
         manager = BilibiliQRLoginManager()
-        menu_bytes = "? 选择一种登录方式 ›\r\n  账号密码\r\n❯ 短信登录\r\n  扫码登录\r\n".encode("utf-8")
+        menu_bytes = "? 选择一种登录方式 ›\r\n  账号密码\r\n❯ 短信登录\r\n  扫码登录\r\n".encode()
         fake_png = b"\x89PNG\r\n\x1a\n" + (b"0" * 128) + b"IEND\xaeB`\x82"
         target_cookies = self.cookies_path.with_name("concurrent-qr-cookies.json")
         created_dirs: list[Path] = []

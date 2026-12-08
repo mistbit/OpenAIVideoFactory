@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -101,12 +103,86 @@ def _sanitize(text: str, max_len: int = 240) -> str:
     return sanitize_text(text, max_len=max_len)
 
 
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
 def is_local_endpoint(url: str) -> bool:
     try:
-        host = (urlsplit(url.strip()).hostname or "").lower()
+        host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
     except ValueError:
         return False
-    return host in ("127.0.0.1", "localhost", "::1")
+    if not host:
+        return False
+    if host in ("127.0.0.1", "localhost", "::1", "host.docker.internal"):
+        return True
+    if host.endswith(".local") or "." not in host:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _normalize_convo_messages(
+    messages: list[dict[str, str]],
+    *,
+    assistant_role: str = "assistant",
+) -> tuple[str, list[dict[str, str]]]:
+    sys_parts = [
+        str(m.get("content") or "")
+        for m in messages
+        if m.get("role") == "system" and str(m.get("content") or "").strip()
+    ]
+    convo: list[dict[str, str]] = []
+    for m in messages:
+        if m.get("role") == "system":
+            continue
+        role = assistant_role if m.get("role") == "assistant" else "user"
+        text = str(m.get("content") or "")
+        if role == assistant_role and not text.strip():
+            continue
+        if convo and convo[-1]["role"] == role:
+            convo[-1]["content"] = f"{convo[-1]['content']}\n\n{text}".strip()
+        else:
+            convo.append({"role": role, "content": text})
+    return "\n\n".join(sys_parts), convo
+
+
+def _retry_delay(attempt: int, response: httpx.Response | None = None) -> float:
+    if response is not None:
+        raw = (response.headers.get("retry-after") or "").strip()
+        if raw:
+            try:
+                return max(0.1, min(5.0, float(raw)))
+            except ValueError:
+                pass
+    return min(4.0, 0.75 * (2**attempt))
+
+
+def _post_with_retry(
+    client: httpx.Client,
+    url: str,
+    *,
+    json_payload: dict[str, Any],
+    headers: dict[str, str],
+    max_retries: int,
+    label: str,
+) -> httpx.Response:
+    retries = max(0, int(max_retries))
+    for attempt in range(retries + 1):
+        try:
+            res = client.post(url, json=json_payload, headers=headers)
+        except httpx.HTTPError as exc:
+            if attempt < retries:
+                time.sleep(_retry_delay(attempt))
+                continue
+            raise LLMError(f"{label} API 连接失败：{_sanitize(str(exc))}") from exc
+        if res.status_code in _RETRY_STATUSES and attempt < retries:
+            time.sleep(_retry_delay(attempt, res))
+            continue
+        return res
+    raise LLMError(f"{label} API 请求失败")
 
 
 def normalize_provider(value: str | None) -> LLMProvider:
@@ -231,50 +307,53 @@ def complete_json(
     if provider == "openai":
         cls = openai_cls or OpenAI
         req_key = api_key or "ollama"
-        extra_kwargs = (
-            {"reasoning_effort": effort} if effort in ("low", "medium", "high") else {}
-        )
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            "max_tokens": max_tokens,
+        }
+        if effort in ("low", "medium", "high"):
+            kwargs["reasoning_effort"] = effort
         with cls(
             api_key=req_key,
             base_url=base_url,
             timeout=timeout,
             max_retries=max_retries,
         ) as client:
-            try:
-                reply = client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    response_format={"type": "json_object"},
-                    max_tokens=max_tokens,
-                    **extra_kwargs,
-                )
-            except BadRequestError:
-                if not extra_kwargs:
+            reply = None
+            for _ in range(4):
+                try:
+                    reply = client.chat.completions.create(**kwargs)
+                    break
+                except BadRequestError as exc:
+                    err_low = str(exc).lower()
+                    if "reasoning_effort" in kwargs and (
+                        "reasoning" in err_low
+                        or (
+                            "max_completion_tokens" not in err_low
+                            and "response_format" not in err_low
+                            and "json_object" not in err_low
+                        )
+                    ):
+                        kwargs.pop("reasoning_effort", None)
+                        continue
+                    if "max_tokens" in kwargs and "max_completion_tokens" in err_low:
+                        kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+                        continue
+                    if "response_format" in kwargs and any(
+                        k in err_low for k in ("response_format", "json_object", "json mode")
+                    ):
+                        kwargs.pop("response_format", None)
+                        continue
                     raise
-                reply = client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    response_format={"type": "json_object"},
-                    max_tokens=max_tokens,
-                )
+            if reply is None:
+                raise LLMError("OpenAI 兼容接口未返回有效响应")
         content = reply.choices[0].message.content or ""
         return content, model
 
     if provider == "anthropic":
-        sys_parts = [
-            str(m.get("content") or "")
-            for m in messages
-            if m.get("role") == "system" and m.get("content")
-        ]
-        sys_text = "\n\n".join(sys_parts)
-        convo = [
-            {
-                "role": "assistant" if m.get("role") == "assistant" else "user",
-                "content": str(m.get("content") or ""),
-            }
-            for m in messages
-            if m.get("role") != "system"
-        ]
+        sys_text, convo = _normalize_convo_messages(messages, assistant_role="assistant")
         payload: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
@@ -292,18 +371,32 @@ def complete_json(
             "content-type": "application/json",
         }
         url = _anthropic_url(base_url, "messages")
-        try:
-            with httpx.Client(timeout=timeout) as client:
-                res = client.post(url, json=payload, headers=headers)
-                if res.status_code == 400 and "thinking" in payload:
-                    payload.pop("thinking", None)
-                    payload["max_tokens"] = max_tokens
-                    res = client.post(url, json=payload, headers=headers)
-        except httpx.HTTPError as exc:
-            raise LLMError(f"Anthropic API 连接失败：{_sanitize(str(exc))}") from exc
+        with httpx.Client(timeout=timeout) as client:
+            res = _post_with_retry(
+                client,
+                url,
+                json_payload=payload,
+                headers=headers,
+                max_retries=max_retries,
+                label="Anthropic",
+            )
+            if res.status_code == 400 and "thinking" in payload:
+                payload.pop("thinking", None)
+                payload["max_tokens"] = max_tokens
+                res = _post_with_retry(
+                    client,
+                    url,
+                    json_payload=payload,
+                    headers=headers,
+                    max_retries=max_retries,
+                    label="Anthropic",
+                )
         if res.status_code >= 400:
             raise LLMError(f"Anthropic API HTTP {res.status_code}: {_sanitize(res.text)}")
-        data = res.json()
+        try:
+            data = res.json()
+        except ValueError as exc:
+            raise LLMError(f"Anthropic API 返回非 JSON 响应：{_sanitize(res.text)}") from exc
         blocks = data.get("content") or []
         text = "".join(
             str(b.get("text") or "")
@@ -313,28 +406,19 @@ def complete_json(
         return text, model
 
     # Gemini generateContent protocol
-    sys_parts = [
-        str(m.get("content") or "")
-        for m in messages
-        if m.get("role") == "system" and m.get("content")
-    ]
-    sys_text = "\n\n".join(sys_parts)
+    sys_text, convo = _normalize_convo_messages(messages, assistant_role="model")
     contents = [
-        {
-            "role": "model" if m.get("role") == "assistant" else "user",
-            "parts": [{"text": str(m.get("content") or "")}],
-        }
-        for m in messages
-        if m.get("role") != "system"
+        {"role": m["role"], "parts": [{"text": m["content"]}]}
+        for m in convo
     ]
     gen_cfg: dict[str, Any] = {
         "maxOutputTokens": max_tokens,
         "responseMimeType": "application/json",
     }
     if effort in ("low", "medium", "high"):
-        gen_cfg["thinkingConfig"] = {
-            "thinkingBudget": {"low": 1024, "medium": 2048, "high": 4096}[effort]
-        }
+        budget = {"low": 1024, "medium": 2048, "high": 4096}[effort]
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
+        gen_cfg["maxOutputTokens"] = max(max_tokens, budget + 1024)
     payload = {
         "contents": contents,
         "generationConfig": gen_cfg,
@@ -346,24 +430,44 @@ def complete_json(
         "content-type": "application/json",
     }
     url = _gemini_url(base_url, f"models/{model}:generateContent")
-    try:
-        with httpx.Client(timeout=timeout) as client:
-            res = client.post(url, json=payload, headers=headers)
-            if res.status_code == 400 and "thinkingConfig" in gen_cfg:
-                gen_cfg.pop("thinkingConfig", None)
-                res = client.post(url, json=payload, headers=headers)
-    except httpx.HTTPError as exc:
-        raise LLMError(f"Gemini API 连接失败：{_sanitize(str(exc))}") from exc
+    with httpx.Client(timeout=timeout) as client:
+        res = _post_with_retry(
+            client,
+            url,
+            json_payload=payload,
+            headers=headers,
+            max_retries=max_retries,
+            label="Gemini",
+        )
+        if res.status_code == 400 and "thinkingConfig" in gen_cfg:
+            gen_cfg.pop("thinkingConfig", None)
+            gen_cfg["maxOutputTokens"] = max_tokens
+            res = _post_with_retry(
+                client,
+                url,
+                json_payload=payload,
+                headers=headers,
+                max_retries=max_retries,
+                label="Gemini",
+            )
     if res.status_code >= 400:
         raise LLMError(f"Gemini API HTTP {res.status_code}: {_sanitize(res.text)}")
-    data = res.json()
+    try:
+        data = res.json()
+    except ValueError as exc:
+        raise LLMError(f"Gemini API 返回非 JSON 响应：{_sanitize(res.text)}") from exc
     cands = data.get("candidates") or []
-    parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+    if not cands:
+        raise LLMError("Gemini API 未返回任何候选输出（可能触发安全过滤）")
+    finish_reason = str(cands[0].get("finishReason") or "")
+    parts = (cands[0].get("content") or {}).get("parts") or []
     text = "".join(
         str(p.get("text") or "")
         for p in parts
         if isinstance(p, dict) and not p.get("thought")
     )
+    if not text.strip() and finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT"):
+        raise LLMError(f"Gemini 未返回有效内容（finishReason={finish_reason}）")
     return text, model
 
 

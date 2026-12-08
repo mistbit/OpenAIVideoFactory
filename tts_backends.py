@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,6 +19,7 @@ from llm_client import is_local_endpoint, normalize_provider
 from media_utils import decode_audio_to_pcm16_wav, inspect_wav_file
 
 TTSProvider = Literal["mlx", "openai", "edge", "http"]
+MLX_SPEAKER_PRESETS = frozenset({"Ryan", "Aiden", "Serena", "Vivian"})
 
 
 class TTSError(RuntimeError):
@@ -130,36 +132,72 @@ def _run_coro(coro: Any) -> Any:
         return pool.submit(asyncio.run, coro).result()
 
 
+def resolve_external_voice(
+    cfg: dict[str, Any], lang: str, voice: str | None = None
+) -> str:
+    """Resolve effective voice name for non-MLX providers, ignoring MLX-only speaker names."""
+    provider = normalize_tts_provider(cfg.get("provider"))
+    is_en = lang == "en"
+    explicit = (voice or "").strip()
+    if explicit in MLX_SPEAKER_PRESETS:
+        explicit = ""
+    if provider == "edge":
+        return str(
+            (explicit if is_en and explicit else None)
+            or (cfg["edge_en_voice"] if is_en else cfg["edge_zh_voice"])
+        )
+    return str(
+        (explicit if is_en and explicit else None)
+        or (cfg["en_voice"] if is_en else cfg["zh_voice"])
+    )
+
+
 def _synthesize_edge(text: str, voice: str, dest_wav: Path) -> Path:
-    with tempfile.TemporaryDirectory() as tmp:
-        mp3_path = Path(tmp) / "edge.mp3"
-        if importlib.util.find_spec("edge_tts"):
-            edge_tts = importlib.import_module("edge_tts")
+    has_module = bool(importlib.util.find_spec("edge_tts"))
+    cli = None if has_module else shutil.which("edge-tts")
+    if not has_module and not cli:
+        raise TTSError("未安装 edge-tts，请先运行 pip install edge-tts。")
 
-            async def _save() -> None:
-                comm = edge_tts.Communicate(text, voice)
-                await comm.save(str(mp3_path))
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                mp3_path = Path(tmp) / "edge.mp3"
+                if has_module:
+                    edge_tts = importlib.import_module("edge_tts")
 
-            try:
-                _run_coro(_save())
-            except Exception as exc:
-                raise TTSError(f"Edge-TTS 合成失败：{_sanitize(str(exc))}") from exc
-        else:
-            cli = shutil.which("edge-tts")
-            if not cli:
-                raise TTSError("未安装 edge-tts，请先运行 pip install edge-tts。")
-            proc = subprocess.run(
-                [cli, "--voice", voice, "--text", text, "--write-media", str(mp3_path)],
-                capture_output=True,
-                text=True,
-                timeout=45,
-                check=False,
-            )
-            if proc.returncode != 0 or not mp3_path.is_file():
-                raise TTSError(f"edge-tts CLI 失败：{_sanitize(proc.stderr or proc.stdout)}")
-        if not mp3_path.is_file() or mp3_path.stat().st_size == 0:
-            raise TTSError("Edge-TTS 未返回有效音频数据")
-        return decode_audio_to_pcm16_wav(mp3_path.read_bytes(), dest_wav, suffix=".mp3")
+                    async def _save(edge_mod=edge_tts, out_path=mp3_path) -> None:
+                        comm = edge_mod.Communicate(text, voice)
+                        await asyncio.wait_for(comm.save(str(out_path)), timeout=45.0)
+
+                    try:
+                        _run_coro(_save())
+                    except Exception as exc:
+                        raise TTSError(f"Edge-TTS 合成失败：{_sanitize(str(exc))}") from exc
+                else:
+                    assert cli is not None
+                    proc = subprocess.run(
+                        [cli, "--voice", voice, "--text", text, "--write-media", str(mp3_path)],
+                        capture_output=True,
+                        text=True,
+                        timeout=45,
+                        check=False,
+                    )
+                    if proc.returncode != 0 or not mp3_path.is_file():
+                        raise TTSError(f"edge-tts CLI 失败：{_sanitize(proc.stderr or proc.stdout)}")
+                if not mp3_path.is_file() or mp3_path.stat().st_size == 0:
+                    raise TTSError("Edge-TTS 未返回有效音频数据")
+                return decode_audio_to_pcm16_wav(mp3_path.read_bytes(), dest_wav, suffix=".mp3")
+        except TTSError as exc:
+            last_exc = exc
+        except subprocess.TimeoutExpired as exc:
+            last_exc = TTSError("Edge-TTS CLI 合成超时")
+            if attempt == 1:
+                raise last_exc from exc
+        if attempt == 0:
+            time.sleep(1.0)
+    assert last_exc is not None
+    raise last_exc
 
 
 def synthesize_to_wav(
@@ -177,13 +215,9 @@ def synthesize_to_wav(
     if provider == "mlx":
         raise TTSError("MLX 本地 TTS 应通过 hexmedia.anchor_audio 调用。")
 
-    is_en = lang == "en"
+    eff_voice = resolve_external_voice(cfg, lang, voice)
     if provider == "edge":
-        eff_voice = (
-            (voice if is_en and voice else None)
-            or (cfg["edge_en_voice"] if is_en else cfg["edge_zh_voice"])
-        )
-        return _synthesize_edge(text, str(eff_voice), dest_wav)
+        return _synthesize_edge(text, eff_voice, dest_wav)
 
     base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
     api_key = str(cfg.get("api_key") or "").strip()
@@ -192,10 +226,6 @@ def synthesize_to_wav(
 
     client_factory = http_client_cls or httpx.Client
     if provider == "openai":
-        eff_voice = (
-            (voice if is_en and voice else None)
-            or (cfg["en_voice"] if is_en else cfg["zh_voice"])
-        )
         url = (
             base_url
             if base_url.endswith("/audio/speech")
@@ -220,10 +250,6 @@ def synthesize_to_wav(
         return decode_audio_to_pcm16_wav(res.content, dest_wav, suffix=suffix)
 
     # Custom HTTP TTS webhook: POST {text, lang, voice, model} -> audio bytes
-    eff_voice = (
-        (voice if is_en and voice else None)
-        or (cfg["en_voice"] if is_en else cfg["zh_voice"])
-    )
     payload = {
         "text": text,
         "lang": lang,

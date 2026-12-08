@@ -2,9 +2,9 @@
 
 import hashlib
 import re
+from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import combinations
-from collections import Counter, defaultdict
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from xnews import permalink
@@ -108,7 +108,7 @@ def phrases(text):
     tokens = [t for t in tokens if not t[0].isdigit()]
     return {
         a + " " + b
-        for a, b in zip(tokens, tokens[1:])
+        for a, b in zip(tokens, tokens[1:], strict=False)
         if a != b and a not in STOP and b not in STOP and len(a) > 1 and len(b) > 1
     } - GENERIC_PHRASES
 

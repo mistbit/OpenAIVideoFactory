@@ -126,7 +126,11 @@ async page => {
           if(!post && bounds.height<=690) {
             const x=Math.max(0,bounds.x-10), y=Math.max(0,bounds.y-8);
             const w=Math.min(1000-x,bounds.width+20), h=Math.min(740-y,bounds.height+16);
-            await source.screenshot({path:story.original,clip:{x,y,width:w,height:h},animations:'disabled',timeout:8000});
+            if (w >= 120 && h >= 40) {
+              await source.screenshot({path:story.original,clip:{x,y,width:w,height:h},animations:'disabled',timeout:8000});
+            } else {
+              await el.screenshot({path:story.original,animations:'disabled',timeout:8000});
+            }
           } else {
             await el.screenshot({path:story.original,animations:'disabled',timeout:8000});
           }

@@ -63,9 +63,13 @@ class TaskStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         self._dispatch = threading.Lock()
         self._process = None
+        self._crash_streak = 0
+        self._max_crashes = 3
         self.db = self.directory / "history.sqlite3"
         self.pid_file = self.directory / "worker.pid"
         with self.connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, signature TEXT, document TEXT NOT NULL)"
             )
@@ -73,6 +77,7 @@ class TaskStore:
     @contextmanager
     def connection(self, *, write=False):
         with closing(sqlite3.connect(self.db, timeout=15)) as db, db:
+            db.execute("PRAGMA busy_timeout=15000")
             if write:
                 db.execute("BEGIN IMMEDIATE")
             yield db
@@ -188,6 +193,33 @@ class TaskStore:
                 except OSError:
                     pass
 
+        if pids:
+            def _escalate_kill(target_pids: list[int]) -> None:
+                deadline = time.monotonic() + 3.0
+                remaining = list(target_pids)
+                while remaining and time.monotonic() < deadline:
+                    alive = []
+                    for pid in remaining:
+                        try:
+                            os.kill(pid, 0)
+                            alive.append(pid)
+                        except OSError:
+                            pass
+                    if not alive:
+                        return
+                    remaining = alive
+                    time.sleep(0.2)
+                for pid in remaining:
+                    try:
+                        os.killpg(pid, signal.SIGKILL)
+                    except OSError:
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+
+            threading.Thread(target=_escalate_kill, args=(pids,), daemon=True).start()
+
     def cancel(self, task_id):
         was_running = False
 
@@ -253,12 +285,41 @@ class TaskStore:
         # A submission can arrive after the last queue check and before process exit.
         def reap():
             result = process.wait()
-            if result == 0:
-                self.recover_if_needed()
-            else:
-                # If the interpreter died mid-job or was cancelled while others wait, wake again.
-                if any(task["state"] in ("running", "queued") for task in self.history()):
+            try:
+                if not self.db.is_file():
+                    return
+                if result == 0:
+                    self._crash_streak = 0
+                    self.recover_if_needed()
+                    return
+                pending = [
+                    t for t in self.history() if t["state"] in ("running", "queued")
+                ]
+                if not pending:
+                    self._crash_streak = 0
+                    return
+                cancelled_sig = result in (
+                    -signal.SIGTERM,
+                    -signal.SIGKILL,
+                    128 + signal.SIGTERM,
+                    128 + signal.SIGKILL,
+                )
+                if cancelled_sig and not any(t["state"] == "running" for t in pending):
+                    self._crash_streak = 0
                     self.wake()
+                    return
+                self._crash_streak += 1
+                if self._crash_streak > self._max_crashes:
+                    for item in pending:
+                        self.finish(
+                            item["id"],
+                            error="后台制作 Worker 连续异常退出，已暂停自动重试，请查看工作日志后手动重试。",
+                        )
+                    return
+                time.sleep(min(10.0, 0.5 * (2 ** (self._crash_streak - 1))))
+                self.wake()
+            except (sqlite3.Error, OSError):
+                return
 
         threading.Thread(target=reap, daemon=True).start()
 
@@ -285,9 +346,12 @@ def explain(exc, task):
 
     from bilibili_publish import BilibiliPublishError
     from llm_client import LLMError
+    from tts_backends import TTSError
 
-    if isinstance(exc, BilibiliPublishError):
+    if isinstance(exc, (BilibiliPublishError, TTSError)):
         return sanitize_text(str(exc), max_len=240)
+    if isinstance(exc, TimeoutError):
+        return sanitize_text(str(exc), max_len=240) or "任务执行超时已中止，请检查网络或配置后重试。"
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
         return "该日期的日报页面尚未发布或已移动。核对期号，稍后重试。"
     if (
@@ -489,6 +553,13 @@ def _read_idle_seconds(default: float = 240.0) -> float:
         return default
 
 
+def _read_task_timeout(default: float = 1800.0) -> float:
+    try:
+        return max(0.0, float(os.getenv("STUDIO_TASK_TIMEOUT_SECONDS", str(default))))
+    except ValueError:
+        return default
+
+
 def _sync_env_file(env_path: Path, prev_keys: set[str]) -> set[str]:
     from dotenv import dotenv_values
 
@@ -548,6 +619,20 @@ def drain(root, *, idle_seconds: float = 0.0, use_env_idle: bool = False):
                     idle_seconds = _read_idle_seconds(240.0)
                 tid = task["id"]
                 job_progress.observer = partial(store.step, tid)
+                task_timeout = _read_task_timeout(1800.0)
+                use_alarm = (
+                    task_timeout > 0
+                    and hasattr(signal, "SIGALRM")
+                    and threading.current_thread() is threading.main_thread()
+                )
+                prev_alarm_handler = None
+                if use_alarm:
+                    def _on_alarm(_signum, _frame, limit=int(task_timeout)):
+                        raise TimeoutError(f"任务执行超过 {limit} 秒超时中止，请检查网络或后台日志后重试。")
+
+                    prev_alarm_handler = signal.getsignal(signal.SIGALRM)
+                    signal.signal(signal.SIGALRM, _on_alarm)
+                    signal.alarm(max(1, int(task_timeout)))
                 try:
                     result = execute(store.root, task)
                     store.finish(tid, result=result)
@@ -563,6 +648,10 @@ def drain(root, *, idle_seconds: float = 0.0, use_env_idle: bool = False):
                         error_detail=format_error_detail(exc),
                     )
                 finally:
+                    if use_alarm:
+                        signal.alarm(0)
+                        if prev_alarm_handler is not None:
+                            signal.signal(signal.SIGALRM, prev_alarm_handler)
                     job_progress.observer = None
         finally:
             try:

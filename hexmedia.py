@@ -21,7 +21,12 @@ from channels import channel_for_brief
 from editorial import save_json
 from hexnews import ROOT, write_script
 from job_progress import report, stage
-from media_utils import resolve_cache_dir, resolve_ffmpeg, write_pcm16_wav
+from media_utils import (
+    detect_browser,
+    resolve_cache_dir,
+    resolve_ffmpeg,
+    write_pcm16_wav,
+)
 
 MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
 REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
@@ -279,28 +284,18 @@ def _file_sha256(path_str: str, mtime_ns: int, size: int) -> str:
 def voice_cache_name(
     text: str, *, lang: str = "zh", voice: str | None = None
 ) -> str:
-    from tts_backends import resolve_tts_config
+    from tts_backends import resolve_external_voice, resolve_tts_config
 
     tts_cfg = resolve_tts_config()
     if tts_cfg["provider"] != "mlx":
         spoken = tts_spoken_text(text, lang=lang)
-        is_en = lang == "en"
-        if tts_cfg["provider"] == "edge":
-            eff_voice = (
-                (voice if is_en and voice else None)
-                or (tts_cfg["edge_en_voice"] if is_en else tts_cfg["edge_zh_voice"])
-            )
-        else:
-            eff_voice = (
-                (voice if is_en and voice else None)
-                or (tts_cfg["en_voice"] if is_en else tts_cfg["zh_voice"])
-            )
+        eff_voice = resolve_external_voice(tts_cfg, lang, voice)
         key = "|".join(
             (
                 "tts-ext-v1",
                 tts_cfg["provider"],
                 tts_cfg["model"],
-                str(eff_voice),
+                eff_voice,
                 tts_cfg["base_url"],
                 lang,
                 spoken,
@@ -540,8 +535,9 @@ def screenshots(brief, folder):
                 "const spec = " + json.dumps(spec, ensure_ascii=False) + ";",
             )
         )
+        _, pw_browser, _ = detect_browser()
         try:
-            run("open", "about:blank", "--browser", "chrome", timeout=70)
+            run("open", "about:blank", "--browser", pw_browser, timeout=70)
             result = run(
                 "run-code",
                 "--filename",
@@ -619,13 +615,14 @@ def watch_page(brief, folder, chapters, evidence, *, lang: str = "zh"):
             )
     ch = channel_for_brief(brief)
     html_lang = "en" if is_en else "zh-CN"
-    page_title = f"{ch.label_en} · Watch Replay" if is_en else f"{ch.label_zh} · 本期回看"
-    heading = f"{brief.date} {ch.bookend_title_en}" if is_en else f"{brief.date} {ch.label_zh}"
+    page_title = escape(f"{ch.label_en} · Watch Replay" if is_en else f"{ch.label_zh} · 本期回看")
+    heading = escape(f"{brief.date} {ch.bookend_title_en}" if is_en else f"{brief.date} {ch.label_zh}")
     if brief.digest_url:
+        digest_href = escape(str(brief.digest_url), quote=True)
         meta_line = (
-            f'{len(brief.stories)} stories · <a href="{brief.digest_url}">{escape(ch.source_label_en)}</a>'
+            f'{len(brief.stories)} stories · <a href="{digest_href}">{escape(ch.source_label_en)}</a>'
             if is_en
-            else f'{len(brief.stories)} 条 · <a href="{brief.digest_url}">{escape(ch.source_label_zh)}</a>'
+            else f'{len(brief.stories)} 条 · <a href="{digest_href}">{escape(ch.source_label_zh)}</a>'
         )
     else:
         meta_line = (
@@ -689,7 +686,7 @@ def verify_film(folder, chapters, duration, *, dimensions=None):
     if len(actual) != len(chapters) or any(
         a["tags"]["title"] != b["title"]
         or abs(float(a["start_time"]) - b["start"]) > 0.003
-        for a, b in zip(actual, chapters)
+        for a, b in zip(actual, chapters, strict=True)
     ):
         raise ValueError("MP4 章节与实际播报顺序不符")
     if any(abs(float(s["duration"]) - duration) > 0.1 for s in [video, audio]):

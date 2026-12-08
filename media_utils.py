@@ -103,6 +103,15 @@ def resolve_ffprobe() -> str:
     return _resolve_tool("ffprobe")
 
 
+def detect_browser() -> tuple[bool, str, str]:
+    """Detect Google Chrome or Chromium across macOS and Linux environments."""
+    if Path("/Applications/Google Chrome.app").is_dir() or shutil.which("google-chrome"):
+        return True, "chrome", "Google Chrome"
+    if shutil.which("chromium") or shutil.which("chromium-browser"):
+        return True, "chromium", "Chromium"
+    return False, "chrome", ""
+
+
 @dataclass(slots=True)
 class SubtitleCue:
     """Single non-overlapping, line-wrapped subtitle cue ready for SRT serialization."""

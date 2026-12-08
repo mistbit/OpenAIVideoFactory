@@ -209,7 +209,7 @@ class Provider(unittest.TestCase):
                 self.subTest(body=body),
                 httpx.Client(
                     transport=httpx.MockTransport(
-                        lambda req: httpx.Response(200, json=body)
+                        lambda req, b=body: httpx.Response(200, json=b)
                     )
                 ) as c,
             ):

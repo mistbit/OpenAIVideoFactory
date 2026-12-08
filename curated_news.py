@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import fcntl
-from functools import lru_cache
 import hashlib
 import json
+import os
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -105,15 +106,20 @@ def _parse_rss_feed(
     if root.tag.rsplit("}", 1)[-1] not in {"rss", "feed", "RDF"}:
         raise ET.ParseError("响应不是 RSS/Atom 订阅")
     rows: list[dict] = []
-    for item in root.findall("./channel/item") + root.findall("{*}entry"):
+    items = root.findall("./channel/item") + root.findall("{*}entry")
+    if not items:
+        items = root.findall("{*}item")
+    for item in items:
         published = timestamp(
             item.findtext("pubDate")
+            or item.findtext("{*}pubDate")
             or item.findtext("{*}published")
             or item.findtext("{*}updated")
+            or item.findtext("{*}date")
         )
         if not published or not (fallback_since <= published <= end):
             continue
-        link = item.findtext("link")
+        link = item.findtext("link") or item.findtext("{*}link")
         if not link:
             link = next(
                 (
@@ -130,6 +136,7 @@ def _parse_rss_feed(
         title = clean(item.findtext("{*}title"))
         markup = (
             item.findtext("description")
+            or item.findtext("{*}description")
             or item.findtext("{*}summary")
             or item.findtext("{*}content")
             or item.findtext("{*}encoded")
@@ -369,10 +376,14 @@ def _fetch_feed(
             rows = _parse_spaceflight_api(spec, res.content, fallback_since, end, ch)
         elif spec.kind == "github_repos_api":
             q = f"created:{fallback_since.date().isoformat()}..{end.date().isoformat()} stars:>=40"
+            gh_headers = {"Accept": "application/vnd.github+json"}
+            gh_token = os.getenv("GITHUB_TOKEN", "").strip()
+            if gh_token:
+                gh_headers["Authorization"] = f"Bearer {gh_token}"
             res = client.get(
                 spec.url,
                 params={"q": q, "sort": "stars", "order": "desc", "per_page": 15},
-                headers={"Accept": "application/vnd.github+json"},
+                headers=gh_headers,
             )
             res.raise_for_status()
             rows = _parse_github_repos_api(spec, res.content, fallback_since, end, ch)
@@ -490,12 +501,34 @@ def _dedupe_and_merge(day: date, raw_rows: list[dict], sections: tuple[str, ...]
     return balanced
 
 
+def _recent_published_urls(root: Path, day: date, lookback_days: int = 3) -> set[str]:
+    """Collect normalized URLs already published in recent editions of this channel."""
+    seen: set[str] = set()
+    if not root.is_dir():
+        return seen
+    for delta in range(1, lookback_days + 1):
+        day_dir = root / (day - timedelta(days=delta)).isoformat()
+        if not day_dir.is_dir():
+            continue
+        for brief_path in day_dir.glob("*/brief.json"):
+            try:
+                raw = json.loads(brief_path.read_bytes())
+                for st in raw.get("stories") or []:
+                    u = st.get("url") if isinstance(st, dict) else None
+                    if u:
+                        seen.add(_normalize_url(str(u)))
+            except (OSError, ValueError):
+                continue
+    return seen
+
+
 def collect_candidates(
     channel_id: str,
     day: date,
     *,
     now: datetime | None = None,
     client: httpx.Client | None = None,
+    exclude_urls: set[str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Collect and deduplicate multi-source candidates for a curated channel."""
     from sources_config import effective_channel_profile
@@ -536,6 +569,11 @@ def collect_candidates(
     for rows, rec in fetched:
         all_rows.extend(rows)
         coverage.append(rec)
+
+    if exclude_urls:
+        fresh_rows = [r for r in all_rows if r.get("norm_url") not in exclude_urls]
+        if len(fresh_rows) >= 3:
+            all_rows = fresh_rows
 
     primary_rows = [
         r for r in all_rows if datetime.fromisoformat(r["published_at"]) >= primary_since
@@ -719,7 +757,7 @@ def curate_stories(
                         raise ValueError(f"{ch.label_zh}自动编审结果格式无效：{exc}") from exc
                     messages.extend(
                         [
-                            {"role": "assistant", "content": raw},
+                            {"role": "assistant", "content": raw or "{}"},
                             {
                                 "role": "user",
                                 "content": f"请修正 JSON，严格使用给定候选 id 且不重复。错误：{exc}",
@@ -856,6 +894,7 @@ def run_channel_edition(
     target_count = effective_target_count(channel_id, target_count)
     if ch.source_kind == "hex2077":
         from types import SimpleNamespace
+
         from hexnews import run_edition
 
         return run_edition(
@@ -872,7 +911,10 @@ def run_channel_edition(
     root = (output_dir or (ROOT / "output" / ch.storage_subdir)).resolve()
     day_dir = root / str(issue_day)
     with stage("collect"):
-        candidates, coverage = collect_candidates(ch.id, issue_day)
+        recent_urls = _recent_published_urls(root, issue_day)
+        candidates, coverage = collect_candidates(
+            ch.id, issue_day, exclude_urls=recent_urls
+        )
         brief = curate_stories(
             ch.id,
             issue_day,

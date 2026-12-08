@@ -218,7 +218,7 @@ highlights（三条短语，每条不超过 16 字，写具体变化或条件）
                 detail = str([(e["loc"], e["msg"]) for e in exc.errors(include_input=False)][:6])[:800]
             if attempt:
                 raise ValueError("写稿结果未通过格式检查：" + detail) from None
-            messages.extend([{"role": "assistant", "content": content},
+            messages.extend([{"role": "assistant", "content": content or "{}"},
                              {"role": "user", "content": "请重写合法 JSON，核对每个字段、长度以及 id 的顺序。具体错误：" + detail}])
 
 
@@ -332,7 +332,7 @@ Rules:
     for attempt in range(2):
         raw_text, model = complete_json(
             messages,
-            max_tokens=3000,
+            max_tokens=max(3000, llm_cfg["max_tokens"]),
             timeout=75,
             max_retries=2,
             openai_cls=OpenAI,
@@ -356,7 +356,7 @@ Rules:
                 raise ValueError("标题与简介生成结果格式无效，请重试") from exc
             messages.extend(
                 [
-                    {"role": "assistant", "content": content},
+                    {"role": "assistant", "content": content or "{}"},
                     {"role": "user", "content": retry_msg},
                 ]
             )

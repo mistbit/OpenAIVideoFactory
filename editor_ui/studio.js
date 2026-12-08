@@ -334,6 +334,24 @@ function closeOverlay(id) {
   }
 }
 
+function topmostOpenOverlayEl() {
+  const order = [
+    "confirm-modal",
+    "shortcuts-modal",
+    "command-palette",
+    "image-dialog",
+    "logs-dialog",
+    "coverage-dialog",
+    "bilibili-dialog",
+    "edition-dialog",
+    "delivery-dialog",
+  ];
+  for (const id of order) {
+    if (isOverlayOpen(id)) return $(id);
+  }
+  return null;
+}
+
 function closeTopmostOverlay() {
   if (isOverlayOpen("confirm-modal")) {
     finishConfirm(false);
@@ -1100,10 +1118,14 @@ function paintChannelSwitch() {
   updateSidebarBadges();
 }
 
+let channelSwitchSeq = 0;
+
 async function switchChannel(nextId) {
   if (pending || nextId === currentChannel) return;
   if (!(await guardUnsavedSettings())) return;
+  const seq = ++channelSwitchSeq;
   await flushPublishDescSave();
+  if (seq !== channelSwitchSeq) return;
   stopAudio();
   video.pause();
   turnPreview.pause();
@@ -1120,6 +1142,7 @@ async function switchChannel(nextId) {
   lastDraw = "";
   clearEmptyEdition();
   const state = await api("library");
+  if (seq !== channelSwitchSeq) return;
   channels = state.channels || channels;
   channelActive = state.channel_active || channelActive;
   library = state.editions;
@@ -1132,8 +1155,11 @@ async function switchChannel(nextId) {
     $("count").textContent = "0";
     setMode(mode);
   }
+  if (seq !== channelSwitchSeq) return;
   if (mode === "program") await loadProgramView();
+  if (seq !== channelSwitchSeq) return;
   if (mode === "environment") await loadEnvironmentView();
+  if (seq !== channelSwitchSeq) return;
   await syncTasks();
 }
 
@@ -3483,6 +3509,7 @@ function readRuntimePayload() {
     output_dir: $("rt-output-dir").value.trim(),
     cache_dir: $("rt-cache-dir").value.trim(),
     sources_config: $("rt-sources-config").value.trim(),
+    channels_config: $("rt-channels-config") ? $("rt-channels-config").value.trim() : "",
     ffmpeg_bin: $("rt-ffmpeg-bin").value.trim(),
     ffprobe_bin: $("rt-ffprobe-bin").value.trim(),
     biliup_bin: $("rt-biliup-bin").value.trim(),
@@ -3943,6 +3970,12 @@ function applyRuntimeForm(rt) {
   $("rt-cache-effective").textContent = `当前运行缓存目录：${rt.effective_cache_dir || "./.cache"}`;
   $("rt-sources-config").value = rt.sources_config || "";
   $("rt-sources-effective").textContent = `当前信源配置文件：${rt.effective_sources_config || "./.cache/config/sources.json"}`;
+  if ($("rt-channels-config")) {
+    $("rt-channels-config").value = rt.channels_config || "";
+  }
+  if ($("rt-channels-effective")) {
+    $("rt-channels-effective").textContent = `当前频道配置文件：${rt.effective_channels_config || "./.cache/config/channels.json"}`;
+  }
   $("rt-ffmpeg-bin").value = rt.ffmpeg_bin || "";
   $("rt-ffmpeg-effective").textContent = `当前探测：${rt.ffmpeg_bin_effective || "未检测到可运行 ffmpeg"}`;
   $("rt-ffprobe-bin").value = rt.ffprobe_bin || "";
@@ -4153,7 +4186,7 @@ function paintDownloadBanner(dl) {
   if (!dl || dl.state === "idle") {
     banner.hidden = true;
     banner.className = "model-download-banner";
-    banner.textContent = "";
+    banner.replaceChildren();
     return;
   }
   banner.hidden = false;
@@ -4164,8 +4197,27 @@ function paintDownloadBanner(dl) {
       : dl.state === "done"
         ? "is-done"
         : "is-error");
-  const prog = dl.total ? ` (${dl.completed || 0}/${dl.total})` : "";
-  banner.textContent = `${dl.message || dl.state}${dl.state === "downloading" ? prog : ""}`;
+  let prog = "";
+  if (dl.state === "downloading") {
+    if (dl.bytes_total > 0) {
+      prog = ` (${dl.progress_pct || 0}% · ${dl.bytes_downloaded_human || "0 B"} / ${dl.bytes_total_human})`;
+    } else if (dl.total) {
+      prog = ` (${dl.completed || 0}/${dl.total})`;
+    }
+  }
+  banner.replaceChildren(node("span", "", `${dl.message || dl.state}${prog}`));
+  if (active) {
+    const cancelBtn = node("button", "btn ghost compact", "取消下载");
+    cancelBtn.type = "button";
+    cancelBtn.style.marginLeft = "10px";
+    cancelBtn.onclick = attempt(async () => {
+      cancelBtn.disabled = true;
+      const res = await api("models/download/cancel", "POST");
+      paintDownloadBanner(res);
+      notice("已请求取消模型下载");
+    });
+    banner.append(cancelBtn);
+  }
 }
 
 function renderLocalModels(data) {
@@ -4282,9 +4334,12 @@ function renderSourcesPanel() {
   if (!st) return;
   populateSourceChannels(st.channel);
   const curMeta = channels.find((c) => c.id === st.channel);
+  const isCustom = Boolean(curMeta && curMeta.builtin === false);
+  const editChBtn = $("src-edit-channel-btn");
+  if (editChBtn) editChBtn.hidden = !isCustom;
   const delChBtn = $("src-delete-channel-btn");
   if (delChBtn) {
-    delChBtn.hidden = !(curMeta && curMeta.builtin === false);
+    delChBtn.hidden = !isCustom;
   }
 
   const canSwitch = Boolean(st.can_switch_mode);
@@ -4840,16 +4895,57 @@ $("src-reset-btn").onclick = attempt(async () => {
   notice(`已恢复「${sourcesState.label}」默认新闻信源`);
 });
 
+let editingChannelId = "";
+
+function resetChannelFormMode() {
+  editingChannelId = "";
+  if ($("new-ch-form-title")) $("new-ch-form-title").textContent = "新建自定义频道";
+  if ($("new-ch-create-btn")) $("new-ch-create-btn").textContent = "创建频道";
+  if ($("new-ch-id")) {
+    $("new-ch-id").disabled = false;
+    $("new-ch-id").value = "";
+  }
+  if ($("new-ch-label")) $("new-ch-label").value = "";
+  if ($("new-ch-accent")) $("new-ch-accent").value = "#0f766e";
+  if ($("new-ch-sections")) $("new-ch-sections").value = "";
+  if ($("new-ch-scope")) $("new-ch-scope").value = "";
+}
+
 $("src-new-channel-toggle").onclick = () => {
   const box = $("src-new-channel-box");
+  if (!box.hidden && editingChannelId) {
+    resetChannelFormMode();
+    $("new-ch-id").focus();
+    return;
+  }
+  resetChannelFormMode();
   box.hidden = !box.hidden;
   if (!box.hidden) $("new-ch-id").focus();
 };
+if ($("src-edit-channel-btn")) {
+  $("src-edit-channel-btn").onclick = () => {
+    if (!sourcesState) return;
+    const curMeta = channels.find((c) => c.id === sourcesState.channel);
+    if (!curMeta || curMeta.builtin !== false) return;
+    editingChannelId = curMeta.id;
+    if ($("new-ch-form-title")) $("new-ch-form-title").textContent = `编辑频道 · ${curMeta.id}`;
+    if ($("new-ch-create-btn")) $("new-ch-create-btn").textContent = "保存频道";
+    $("new-ch-id").value = curMeta.id;
+    $("new-ch-id").disabled = true;
+    $("new-ch-label").value = curMeta.label || "";
+    $("new-ch-accent").value = /^#[0-9a-f]{6}$/i.test(curMeta.accent || "") ? curMeta.accent : "#0f766e";
+    $("new-ch-sections").value = (sourcesState.sections || curMeta.sections || []).join(", ");
+    $("new-ch-scope").value = curMeta.scope || "";
+    $("src-new-channel-box").hidden = false;
+    $("new-ch-label").focus();
+  };
+}
 $("new-ch-cancel-btn").onclick = () => {
+  resetChannelFormMode();
   $("src-new-channel-box").hidden = true;
 };
 $("new-ch-create-btn").onclick = attempt(async () => {
-  const cid = $("new-ch-id").value.trim().toLowerCase();
+  const cid = (editingChannelId || $("new-ch-id").value).trim().toLowerCase();
   const label = $("new-ch-label").value.trim();
   const accent = $("new-ch-accent").value.trim() || "#0f766e";
   const sections = $("new-ch-sections").value
@@ -4857,7 +4953,7 @@ $("new-ch-create-btn").onclick = attempt(async () => {
     .map((s) => s.trim())
     .filter(Boolean);
   const scope = $("new-ch-scope").value.trim();
-  if (!/^[a-z][a-z0-9_-]{1,23}$/.test(cid)) {
+  if (!editingChannelId && !/^[a-z][a-z0-9_-]{1,23}$/.test(cid)) {
     $("new-ch-id").focus();
     throw Error("频道 ID 须为 2–24 位小写字母/数字/-/_，且以字母开头");
   }
@@ -4872,27 +4968,41 @@ $("new-ch-create-btn").onclick = attempt(async () => {
   const btn = $("new-ch-create-btn");
   btn.disabled = true;
   try {
-    const res = await api(
-      "channels",
-      "POST",
-      {
-        id: cid,
-        label_zh: label,
-        accent,
-        sections,
-        scope_zh: scope,
-      },
-      null,
-    );
+    const isEdit = Boolean(editingChannelId);
+    const res = isEdit
+      ? await api(
+          "channels/" + encodeURIComponent(editingChannelId),
+          "PUT",
+          {
+            label_zh: label,
+            accent,
+            sections,
+            scope_zh: scope,
+          },
+          null,
+        )
+      : await api(
+          "channels",
+          "POST",
+          {
+            id: cid,
+            label_zh: label,
+            accent,
+            sections,
+            scope_zh: scope,
+          },
+          null,
+        );
     channels = res.channels || channels;
     paintChannelSwitch();
-    $("new-ch-id").value = "";
-    $("new-ch-label").value = "";
-    $("new-ch-sections").value = "";
-    $("new-ch-scope").value = "";
+    resetChannelFormMode();
     $("src-new-channel-box").hidden = true;
     await loadSourcesPanel(res.channel.id);
-    notice(`已创建自定义频道「${label}」，可在下方添加 RSS / API 订阅源`);
+    notice(
+      isEdit
+        ? `已更新自定义频道「${label}」`
+        : `已创建自定义频道「${label}」，可在下方添加 RSS / API 订阅源`,
+    );
   } finally {
     btn.disabled = false;
   }
@@ -5452,6 +5562,34 @@ document.addEventListener("keydown", (e) => {
     if (closeTopmostOverlay()) e.preventDefault();
     return;
   }
+  if (e.key === "Tab" && hasAnyOverlayOpen()) {
+    const container = topmostOpenOverlayEl();
+    if (container) {
+      const focusables = Array.from(
+        container.querySelectorAll(
+          'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+      if (focusables.length) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (
+          e.shiftKey &&
+          (document.activeElement === first || !container.contains(document.activeElement))
+        ) {
+          e.preventDefault();
+          last.focus();
+        } else if (
+          !e.shiftKey &&
+          (document.activeElement === last || !container.contains(document.activeElement))
+        ) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    return;
+  }
   if (hasAnyOverlayOpen()) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     if (mode === "edit" && story() && draftFor(story())) {
@@ -5547,20 +5685,30 @@ attempt(async () => {
 
   refreshControls();
   await syncTasks();
+  let pollTimer = null;
+  function schedulePoll(delayMs) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, delayMs);
+  }
   async function poll() {
+    if (document.hidden) {
+      pollTimer = null;
+      return;
+    }
     try {
       await syncTasks();
     } catch {
       if (mode === "tasks") $("total-tasks").textContent = "连接中断，正在重连";
     }
-    setTimeout(
-      poll,
-      document.hidden
-        ? 4500
-        : tasks.some(live) || mode === "tasks"
-          ? 1100
-          : 3500,
-    );
+    if (!document.hidden) {
+      schedulePoll(tasks.some(live) || mode === "tasks" ? 1100 : 3500);
+    }
   }
-  setTimeout(poll, 1100);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      clearTimeout(pollTimer);
+      void poll();
+    }
+  });
+  schedulePoll(1100);
 })();

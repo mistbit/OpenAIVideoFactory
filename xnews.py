@@ -1,8 +1,8 @@
 """Discover public X posts via cited permalinks, or poll watched accounts with X API v2."""
 
-import re
 import os
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
@@ -62,7 +62,7 @@ def permalink(link):
 
 def post_time(post_id):
     milliseconds = (int(post_id) >> 22) + 1288834974657
-    return datetime.fromtimestamp(milliseconds / 1000, timezone.utc)
+    return datetime.fromtimestamp(milliseconds / 1000, UTC)
 
 
 class PostLinks(HTMLParser):
@@ -279,11 +279,11 @@ def recent_pages(client, token, accounts, since, end, max_pages, cursor=None):
     watched = {a.casefold() for a in accounts}
     if len(query) > 512:
         raise ValueError("账号查询超长，请缩短本次名单")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     end = min(end, now - timedelta(seconds=30))
     if since < now - timedelta(days=7) or end <= since:
         raise ValueError("所选窗口超出 recent search 可查询范围")
-    utc = lambda t: t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    utc = lambda t: t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     params = {
         "query": query,
         "start_time": utc(since),

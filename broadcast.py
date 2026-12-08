@@ -3,6 +3,7 @@
 import bisect
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -17,14 +18,15 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 from huggingface_hub import try_to_load_from_cache
+from scipy.signal import resample_poly
 
 from artwork import spaced_text
 from editorial import Beat
 from hexmedia import aligner_model_id, resolve_hf_cache_dir
 from job_progress import report, stage
 from media_utils import SubtitleCue, resolve_ffmpeg, write_srt_file
-from narration import CUSTOM_VOICE, CUSTOM_REVISION, read_pcm
-from studio import W, H, Shot, envelope, text_bitmap
+from narration import CUSTOM_REVISION, CUSTOM_VOICE, read_pcm
+from studio import H, Shot, W, envelope, text_bitmap
 
 FPS = 30
 
@@ -367,11 +369,25 @@ def master_filter(ff, wav, *, portrait: bool = False):
         text=True,
         check=True,
     )
-    measurement, _ = json.JSONDecoder().raw_decode(result.stderr[result.stderr.rindex("{") :])
     target_lufs = -13.2 if portrait else -14.2
-    gain = min(14.0, target_lufs - float(measurement["input_i"]))
+    gain = 0.0
+    needs_limit = False
+    if "{" in result.stderr:
+        try:
+            measurement, _ = json.JSONDecoder().raw_decode(
+                result.stderr[result.stderr.rindex("{") :]
+            )
+            input_i = float(measurement["input_i"])
+            input_tp = float(measurement["input_tp"])
+            if math.isfinite(input_i):
+                gain = min(14.0, target_lufs - input_i)
+            if math.isfinite(input_tp) and input_tp + gain > -1.1:
+                needs_limit = True
+        except (ValueError, KeyError, TypeError):
+            gain = 0.0
+            needs_limit = True
     chain = f"aresample=48000,highpass=f=70,equalizer=f=3200:t=q:w=1.2:g=1.2,volume={gain:.3f}dB"
-    if float(measurement["input_tp"]) + gain > -1.1:
+    if needs_limit:
         chain += ",alimiter=limit=0.8810:attack=5:release=60:level=0:latency=1"
     return chain
 
@@ -458,9 +474,12 @@ def export_broadcast(
                     cache_dir=str(home_hub),
                 )
     if isinstance(weights, str):
-        from mlx_audio.stt import load
+        try:
+            from mlx_audio.stt import load
 
-        aligner = load(str(Path(weights).parent))
+            aligner = load(str(Path(weights).parent))
+        except ImportError:
+            aligner = None
     clips, chapters, takes, cues = [], [], {}, []
     cursor = 0
     rate, _ = read_pcm(paths[0])
@@ -550,9 +569,12 @@ def export_broadcast(
                         ff, path, tempo_dir / f"tempo-{audio_idx:03d}.wav", speech_rate
                     )
                 sr, raw = read_pcm(path)
-                if sr != rate:
-                    raise ValueError("本期语音采样率不一致")
                 samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+                if sr != rate:
+                    factor = math.gcd(sr, rate)
+                    samples = resample_poly(
+                        samples, rate // factor, sr // factor
+                    ).astype(np.float32, copy=False)
                 if not beat.take:
                     samples = _level_voice_clip(samples)
                 sec = len(samples) / rate
@@ -602,10 +624,14 @@ def export_broadcast(
                 cursor = stop
     if audio_idx != len(paths):
         raise ValueError("录音数量与节目分段不符")
-    del aligner
-    import mlx.core as mx
+    if aligner is not None:
+        del aligner
+        try:
+            import mlx.core as mx
 
-    mx.clear_cache()
+            mx.clear_cache()
+        except Exception:
+            pass
     voice = np.zeros(cursor, np.float32)
     for c in clips:
         if c.kind != "section":

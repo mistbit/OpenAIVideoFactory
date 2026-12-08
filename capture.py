@@ -6,10 +6,11 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from html import escape
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
 import numpy as np
 from PIL import Image
 
@@ -96,12 +97,20 @@ def capture(brief_path, output, work):
     ]
     cli.append("--session=news-" + uuid.uuid4().hex[:9])
     from hexmedia import playwright_env
+    from media_utils import detect_browser
 
     pw_env = playwright_env(cwd=work)
+    _, pw_browser, _ = detect_browser()
 
     def run(*args):
         done = subprocess.run(
-            [*cli, *args], cwd=work, env=pw_env, text=True, capture_output=True, timeout=110
+            [*cli, *args],
+            cwd=work,
+            env=pw_env,
+            text=True,
+            capture_output=True,
+            timeout=110,
+            check=False,
         )
         if done.returncode or "### Error" in done.stdout:
             raise RuntimeError((done.stdout + done.stderr)[-1600:])
@@ -110,7 +119,7 @@ def capture(brief_path, output, work):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         temp = Path(tmp).resolve()
         try:
-            run("open", "about:blank", "--browser", "chrome")
+            run("open", "about:blank", "--browser", pw_browser)
             for i, story in enumerate(brief.stories, 1):
                 spec = dict(
                     url=str(story.url),
@@ -189,7 +198,9 @@ def capture(brief_path, output, work):
                 story.image_credit = f"{story.source} 原文浏览器截图"
                 print(f"已截取 {story.source} 标题、正文和上下文", flush=True)
         finally:
-            subprocess.run([*cli, "close"], cwd=work, env=pw_env, capture_output=True, timeout=20)
+            subprocess.run(
+                [*cli, "close"], cwd=work, env=pw_env, capture_output=True, timeout=20, check=False
+            )
         for img in temp.glob("*.png"):
             shutil.copy2(img, output.parent / img.name)
     save_json(
@@ -221,8 +232,8 @@ def export_sources(brief, root, destination):
                 raise ValueError(f"{story.source} 截图校验失败")
             shutil.copyfile(src, folder / name)
 
-        def url(key):
-            return "evidence/" + escape(Path(r[key]["file"]).name, quote=True)
+        def url(key, rec=r):
+            return "evidence/" + escape(Path(rec[key]["file"]).name, quote=True)
 
         when = (
             story.published_at.astimezone(ZoneInfo("Asia/Shanghai")).strftime(

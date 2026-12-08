@@ -18,6 +18,50 @@ _HEITI_TTC = Path("/System/Library/Fonts/STHeiti Medium.ttc")
 _MENLO_TTC = Path("/System/Library/Fonts/Menlo.ttc")
 _DIN_ALT_TTF = Path("/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf")
 
+_LINUX_ZH_FONTS: tuple[tuple[Path, int], ...] = (
+    (Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"), 0),
+    (Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"), 0),
+    (Path("/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf"), 0),
+    (Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"), 0),
+    (Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"), 0),
+)
+_LINUX_ZH_BOLD_FONTS: tuple[tuple[Path, int], ...] = (
+    (Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"), 0),
+    (Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc"), 0),
+    (Path("/usr/share/fonts/opentype/noto/NotoSansCJKsc-Bold.otf"), 0),
+    *_LINUX_ZH_FONTS,
+)
+_LINUX_EN_FONTS: tuple[tuple[Path, int], ...] = (
+    (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), 0),
+    (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"), 0),
+    (Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"), 0),
+    *_LINUX_ZH_FONTS,
+)
+_LINUX_EN_BOLD_FONTS: tuple[tuple[Path, int], ...] = (
+    (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"), 0),
+    (Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"), 0),
+    (Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"), 0),
+    *_LINUX_ZH_BOLD_FONTS,
+)
+_LINUX_MONO_FONTS: tuple[tuple[Path, int], ...] = (
+    (Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"), 0),
+    (Path("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"), 0),
+    *_LINUX_EN_FONTS,
+)
+
+
+def _load_first_font(candidates: tuple[tuple[Path, int], ...], size: int):
+    for path, index in candidates:
+        if path.is_file():
+            try:
+                return ImageFont.truetype(str(path), size, index=index)
+            except OSError:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
 # Indivisible Chinese tech proper nouns and numeral-unit compounds so titles
 # never tear brand names like "SK 海力士" -> "SK 海力 / 士" across lines.
 _CJK_PROPER_TERMS = (
@@ -60,24 +104,49 @@ def font(size, bold=False, lang="zh"):
     if lang == "en":
         if _AVENIR_TTC.is_file():
             # Avenir Next: 0=Bold, 2=Demi Bold, 5=Medium
-            return ImageFont.truetype(str(_AVENIR_TTC), size, index=0 if bold else 5)
-        return ImageFont.truetype(str(_HELVETICA_TTC), size, index=1 if bold else 0)
+            try:
+                return ImageFont.truetype(str(_AVENIR_TTC), size, index=0 if bold else 5)
+            except OSError:
+                pass
+        if _HELVETICA_TTC.is_file():
+            try:
+                return ImageFont.truetype(str(_HELVETICA_TTC), size, index=1 if bold else 0)
+            except OSError:
+                pass
+        return _load_first_font(_LINUX_EN_BOLD_FONTS if bold else _LINUX_EN_FONTS, size)
     if not bold and _HEITI_TTC.is_file() and size <= 24:
-        return ImageFont.truetype(str(_HEITI_TTC), size, index=1)
-    return ImageFont.truetype(str(_HIRAGINO_TTC), size, index=2 if bold else 0)
+        try:
+            return ImageFont.truetype(str(_HEITI_TTC), size, index=1)
+        except OSError:
+            pass
+    if _HIRAGINO_TTC.is_file():
+        try:
+            return ImageFont.truetype(str(_HIRAGINO_TTC), size, index=2 if bold else 0)
+        except OSError:
+            pass
+    return _load_first_font(_LINUX_ZH_BOLD_FONTS if bold else _LINUX_ZH_FONTS, size)
 
 
 @lru_cache(maxsize=128)
 def mono_font(size, bold=True):
     if _MENLO_TTC.is_file():
-        return ImageFont.truetype(str(_MENLO_TTC), size, index=1 if bold else 0)
-    return font(size, bold=bold, lang="en")
+        try:
+            return ImageFont.truetype(str(_MENLO_TTC), size, index=1 if bold else 0)
+        except OSError:
+            pass
+    en_face = font(size, bold=bold, lang="en")
+    if getattr(en_face, "path", None):
+        return en_face
+    return _load_first_font(_LINUX_MONO_FONTS, size)
 
 
 @lru_cache(maxsize=128)
 def metric_font(size):
     if _DIN_ALT_TTF.is_file():
-        return ImageFont.truetype(str(_DIN_ALT_TTF), size)
+        try:
+            return ImageFont.truetype(str(_DIN_ALT_TTF), size)
+        except OSError:
+            pass
     return font(size, bold=True, lang="en")
 
 

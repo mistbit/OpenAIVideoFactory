@@ -24,6 +24,35 @@ def perform(lines: list[str], beats: list[Beat], cache: Path, voice: Path | None
             raise ValueError("A/B 表演对比需要支持情绪指令的预设音色，请省略 --voice")
         return voice_lines(words, voice, cache)
 
+    from tts_backends import (
+        resolve_external_voice,
+        resolve_tts_config,
+        synthesize_to_wav,
+    )
+
+    tts_cfg = resolve_tts_config()
+    if tts_cfg["provider"] != "mlx":
+        cache.mkdir(exist_ok=True, parents=True)
+        eff_voice = resolve_external_voice(tts_cfg, "zh")
+        paths = []
+        for n, text in enumerate(words, 1):
+            key = "\0".join(
+                [
+                    "performance-ext-v1",
+                    tts_cfg["provider"],
+                    tts_cfg["model"],
+                    eff_voice,
+                    tts_cfg["base_url"],
+                    text,
+                ]
+            )
+            path = cache / (hashlib.sha256(key.encode()).hexdigest() + ".wav")
+            if not path.is_file():
+                synthesize_to_wav(text, path, lang="zh", config_override=tts_cfg)
+                print(f"  外部 TTS 配音 {n}/{len(words)}", flush=True)
+            paths.append(path)
+        return paths
+
     import mlx.core as mx
     from mlx_audio.tts.utils import load_model
 
@@ -73,7 +102,10 @@ def read_pcm(path):
 def voice_lines(lines: list[str], voice: Path, cache: Path) -> list[Path]:
     import mlx.core as mx
     try:
-        from open_vivid_dub.providers.dubbers import DEFAULT_QWEN3_TTS_MODEL, Qwen3MLXDubber
+        from open_vivid_dub.providers.dubbers import (
+            DEFAULT_QWEN3_TTS_MODEL,
+            Qwen3MLXDubber,
+        )
         from open_vivid_dub.schemas import SpeakerRef, TranslatedDoc, TranslatedSegment
     except ImportError as exc:
         raise RuntimeError(

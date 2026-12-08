@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone, time
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,7 +23,7 @@ class IntakeTest(unittest.TestCase):
     def setUp(self):
         self.day = datetime.now(SHANGHAI).date() - timedelta(days=1)
         self.start = datetime.combine(self.day, time.min, SHANGHAI)
-        self.now = datetime.now(timezone.utc)
+        self.now = datetime.now(UTC)
         self.one = post_id(self.start)
         self.two = post_id(self.start + timedelta(hours=1))
         self.candidates = tempfile.TemporaryDirectory()

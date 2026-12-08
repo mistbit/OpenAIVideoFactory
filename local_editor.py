@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 import wave
 from datetime import date, datetime
 from functools import lru_cache
@@ -28,6 +29,12 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import bilibili_publish
+import llm_client
+import media_utils
+import model_hub
+import sources_config
+import tts_backends
+import xnews
 from bilibili_publish import (
     QR_LOGIN_MANAGER,
     BilibiliPublishConfig,
@@ -44,16 +51,11 @@ from bilibili_publish import (
     resolve_cookies_path,
     save_bilibili_config,
 )
-import llm_client
-import media_utils
-import model_hub
-import sources_config
-import tts_backends
-import xnews
 from channels import (
     CHANNELS,
-    CustomChannelCreate,
     DEFAULT_CHANNEL,
+    CustomChannelCreate,
+    CustomChannelUpdate,
     all_channels,
     channel_for_brief,
     channel_for_root,
@@ -62,6 +64,8 @@ from channels import (
     delete_custom_channel,
     get_channel,
     is_builtin_channel,
+    resolve_channels_config_path,
+    update_custom_channel,
 )
 from digest import localize_section
 from editorial import Brief, Script, generate_edition_titles, save_json
@@ -82,7 +86,7 @@ from llm_client import LLM_PRESETS, resolve_llm_config
 from maintenance import cleanup_storage, disk_summary, resolve_cache_dir
 from media_utils import resolve_ffmpeg
 from pipeline_tasks import STAGES, TaskStore, read_worker_logs, sanitize_text
-from program_audio import ProgramSettings, TURN_FILE, load_program
+from program_audio import TURN_FILE, ProgramSettings, load_program
 from video_targets import TARGETS, TargetId, daily_targets, full_target
 
 WEB = ROOT / "editor_ui"
@@ -473,9 +477,9 @@ def _update_env_file(
 
 
 class Edit(BaseModel):
-    text: str = Field(min_length=1, max_length=400)
+    text: str = Field(min_length=1, max_length=420)
     previous: str
-    title: str | None = Field(default=None, min_length=1, max_length=100)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
     lang: Literal["zh", "en"] = "zh"
 
 
@@ -549,6 +553,7 @@ _CLEARABLE_ENV_FIELDS: tuple[tuple[str, str], ...] = (
     ("output_dir", "STUDIO_OUTPUT_DIR"),
     ("cache_dir", "STUDIO_CACHE_DIR"),
     ("sources_config", "STUDIO_SOURCES_CONFIG"),
+    ("channels_config", "STUDIO_CHANNELS_CONFIG"),
     ("ffmpeg_bin", "OVD_FFMPEG_BIN"),
     ("ffprobe_bin", "OVD_FFPROBE_BIN"),
     ("biliup_bin", "BILIUP_BIN"),
@@ -600,6 +605,7 @@ class RuntimeSettingsUpdate(BaseModel):
     output_dir: str | None = Field(default=None, max_length=400)
     cache_dir: str | None = Field(default=None, max_length=400)
     sources_config: str | None = Field(default=None, max_length=400)
+    channels_config: str | None = Field(default=None, max_length=400)
     ffmpeg_bin: str | None = Field(default=None, max_length=400)
     ffprobe_bin: str | None = Field(default=None, max_length=400)
     biliup_bin: str | None = Field(default=None, max_length=400)
@@ -685,6 +691,7 @@ class RuntimeSettingsUpdate(BaseModel):
         "output_dir",
         "cache_dir",
         "sources_config",
+        "channels_config",
         "ffmpeg_bin",
         "ffprobe_bin",
         "biliup_bin",
@@ -1308,8 +1315,8 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         text = body.text.strip()
         if not text:
             raise HTTPException(422, "口播稿不能为空")
-        max_text = 360 if target_lang == "en" else 92
-        max_title = 95 if target_lang == "en" else 38
+        max_text = 400 if target_lang == "en" else 92
+        max_title = 100 if target_lang == "en" else 38
         if len(text) > max_text:
             raise HTTPException(422, f"口播稿不能超过 {max_text} 字符")
         if body.title is not None and len(body.title.strip()) > max_title:
@@ -1662,9 +1669,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         except (RuntimeError, FileNotFoundError):
             media = False
 
-        has_chrome = Path("/Applications/Google Chrome.app").is_dir() or bool(
-            shutil.which("google-chrome")
-        )
+        has_chrome, _, browser_label = media_utils.detect_browser()
         has_local_pw = (
             ROOT / ".tools/playwright-cli/node_modules/.bin/playwright-cli"
         ).is_file() or bool(shutil.which("playwright-cli"))
@@ -1672,13 +1677,13 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         capture_ready = has_chrome and (has_local_pw or has_npx)
         capture_degraded = bool(capture_ready and not has_local_pw)
         if not has_chrome:
-            capture_hint = "未检测到 Google Chrome，请先安装 Google Chrome。"
+            capture_hint = "未检测到 Google Chrome / Chromium，请先安装浏览器。"
         elif capture_degraded:
             capture_hint = (
                 "未检测到项目隔离版 Playwright CLI，当前将回退使用 npx 临时拉取执行（建议运行 ./studio setup 安装至 .tools/playwright-cli）。"
             )
         else:
-            capture_hint = "截图使用 Chrome 和隔离在项目目录内的 Playwright CLI。"
+            capture_hint = f"截图使用 {browser_label or 'Chrome'} 和隔离在项目目录内的 Playwright CLI。"
 
         bili_bin = resolve_biliup_bin()
         bili_ver = bilibili_publish.biliup_version(bili_bin) if bili_bin else ""
@@ -1866,6 +1871,8 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             "effective_cache_dir": str(resolve_cache_dir(ROOT)),
             "sources_config": os.getenv("STUDIO_SOURCES_CONFIG", "").strip(),
             "effective_sources_config": str(sources_config.resolve_sources_config_path()),
+            "channels_config": os.getenv("STUDIO_CHANNELS_CONFIG", "").strip(),
+            "effective_channels_config": str(resolve_channels_config_path()),
             "ffmpeg_bin": os.getenv("OVD_FFMPEG_BIN", "").strip(),
             "ffmpeg_bin_effective": ffmpeg_eff,
             "ffprobe_bin": os.getenv("OVD_FFPROBE_BIN", "").strip(),
@@ -2121,7 +2128,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         voice_dir.mkdir(parents=True, exist_ok=True)
         dest_path = (voice_dir / "custom-ref.wav").resolve()
         try:
-            probe_tmp = voice_dir / "upload-tmp.wav"
+            probe_tmp = voice_dir / f"upload-{uuid.uuid4().hex[:8]}.wav"
             media_utils.decode_audio_to_pcm16_wav(
                 raw_bytes, probe_tmp, sample_rate=24000, suffix=suffix
             )
@@ -2134,8 +2141,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
                 )
             probe_tmp.replace(dest_path)
         except HTTPException:
+            probe_tmp.unlink(missing_ok=True)
             raise
         except Exception as exc:
+            probe_tmp.unlink(missing_ok=True)
             raise HTTPException(422, sanitize_text(str(exc), max_len=240)) from exc
 
         with lock:
@@ -2174,6 +2183,21 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             "channels": [channel_metadata(c) for c in all_channels().values()],
         }
 
+    @app.put("/api/channels/{channel}")
+    def update_channel_route(channel: str, body: CustomChannelUpdate):
+        if is_builtin_channel(channel):
+            raise HTTPException(400, "内置频道不可编辑")
+        try:
+            updated = update_custom_channel(channel, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "channel": channel_metadata(updated),
+            "channels": [channel_metadata(c) for c in all_channels().values()],
+        }
+
     @app.delete("/api/channels/{channel}")
     def delete_channel_route(channel: str):
         if is_builtin_channel(channel):
@@ -2185,6 +2209,18 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             delete_custom_channel(channel)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
+        label = _schedule_label(channel)
+        plist_path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+        if plist_path.is_file():
+            if sys.platform == "darwin":
+                subprocess.run(
+                    ["launchctl", "unload", str(plist_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+            plist_path.unlink(missing_ok=True)
         with lock:
             roots.pop(channel, None)
             stores.pop(channel, None)
@@ -2203,6 +2239,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             raise HTTPException(422, str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/models/download/cancel")
+    def models_download_cancel():
+        return model_hub.MODEL_DOWNLOAD_MANAGER.cancel()
 
     @app.get("/api/models/download/status")
     def models_download_status():

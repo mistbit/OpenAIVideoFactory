@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 import json
 import os
 import shutil
 import sqlite3
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
+from channels import all_channels, channel_for_root
 from editorial import Script
 from hexmedia import resolve_hf_cache_dir, voice_cache_name, zh_ref_audio_path
 from media_utils import resolve_cache_dir
@@ -163,7 +164,7 @@ def _protect_script_lines(
 
 def _referenced_audio_names(output_root: Path) -> set[str]:
     referenced: set[str] = set()
-    program = load_program(output_root)
+    program = load_program(output_root, channel=channel_for_root(output_root).id)
     en_voices = ("Ryan", "Aiden", "Serena", "Vivian")
     for text in (program.opening, program.closing):
         if text:
@@ -263,7 +264,21 @@ def disk_summary(
     )
     logs_bytes = dir_size_bytes(cache_dir / "logs") + worker_logs_bytes
     output_bytes = dir_size_bytes(output_root)
-    all_output_bytes = dir_size_bytes(output_root.parent if output_root.parent.is_dir() else (project_root / "output"))
+    if all_channel_roots:
+        all_output_bytes = sum(
+            dir_size_bytes(p)
+            for p in {Path(ch_path).resolve() for ch_path in all_channel_roots.values()}
+        )
+    else:
+        known_subdirs = {ch.storage_subdir for ch in all_channels().values()}
+        if output_root.name in known_subdirs and output_root.parent.is_dir():
+            all_output_bytes = sum(
+                dir_size_bytes(output_root.parent / sub)
+                for sub in known_subdirs
+                if (output_root.parent / sub).is_dir()
+            )
+        else:
+            all_output_bytes = output_bytes
     usage = shutil.disk_usage(output_root if output_root.exists() else project_root)
     summary = {
         "volume_free_bytes": usage.free,
@@ -327,20 +342,41 @@ def cleanup_storage(
         if not renders_dir.is_dir():
             continue
         kept: set[Path] = set()
+        kept_by_target: dict[str, int] = {}
+
+        def _render_target(rdir: Path) -> str:
+            qfile = rdir / "quality.json"
+            if qfile.is_file():
+                try:
+                    raw_t = json.loads(qfile.read_bytes()).get("target")
+                    if isinstance(raw_t, str) and raw_t.strip():
+                        return raw_t.strip()
+                except (OSError, ValueError):
+                    pass
+            return "unknown"
+
         for target in TARGETS.values():
             latest_file = renders_dir / target.pointer
             if latest_file.is_file():
                 try:
                     latest_version = json.loads(latest_file.read_bytes()).get("version")
                     if latest_version and (renders_dir / latest_version).is_dir():
-                        kept.add(renders_dir / latest_version)
+                        rdir = renders_dir / latest_version
+                        if rdir not in kept:
+                            kept.add(rdir)
+                            t_key = _render_target(rdir)
+                            kept_by_target[t_key] = kept_by_target.get(t_key, 0) + 1
                 except Exception:
                     pass
         candidates = [d for d in renders_dir.iterdir() if d.is_dir()]
         candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
         for cand in candidates:
-            if len(kept) < keep_renders:
+            if cand in kept:
+                continue
+            t_key = _render_target(cand)
+            if kept_by_target.get(t_key, 0) < keep_renders:
                 kept.add(cand)
+                kept_by_target[t_key] = kept_by_target.get(t_key, 0) + 1
         for cand in candidates:
             if cand not in kept:
                 size = dir_size_bytes(cand)

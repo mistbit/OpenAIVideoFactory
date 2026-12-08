@@ -5,10 +5,15 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
 from llm_client import resolve_llm_config
-from media_utils import ROOT, resolve_cache_dir, resolve_ffmpeg, resolve_ffprobe
+from media_utils import (
+    ROOT,
+    detect_browser,
+    resolve_cache_dir,
+    resolve_ffmpeg,
+    resolve_ffprobe,
+)
 from tts_backends import resolve_tts_config
 
 
@@ -43,16 +48,12 @@ def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> in
     except FileNotFoundError as exc:
         print(f"[WARN] FFmpeg/FFprobe 不可用：{exc}")
 
-    # 3. Check Google Chrome
-    has_chrome = (
-        Path("/Applications/Google Chrome.app").is_dir()
-        or bool(shutil.which("google-chrome"))
-        or bool(shutil.which("chromium"))
-    )
+    # 3. Check Google Chrome / Chromium
+    has_chrome, _, browser_label = detect_browser()
     if has_chrome:
-        print("[OK] 已检测到 Chrome / Chromium 浏览器")
+        print(f"[OK] 已检测到 {browser_label} 浏览器")
     else:
-        print("[WARN] 未检测到 Google Chrome（macOS 可执行 brew install --cask google-chrome）")
+        print("[WARN] 未检测到 Google Chrome / Chromium（macOS 可执行 brew install --cask google-chrome）")
 
     # 4. Install isolated Playwright CLI under .tools/playwright-cli if requested
     pw_bin = ROOT / ".tools" / "playwright-cli" / "node_modules" / ".bin" / "playwright-cli"
@@ -100,7 +101,11 @@ def run_setup(*, with_models: bool = False, skip_playwright: bool = False) -> in
         else:
             from huggingface_hub import snapshot_download
 
-            from hexmedia import resolve_cached_hf_model, resolve_hf_cache_dir, zh_tts_spec
+            from hexmedia import (
+                resolve_cached_hf_model,
+                resolve_hf_cache_dir,
+                zh_tts_spec,
+            )
 
             zh_repo, zh_rev = zh_tts_spec()
             cached = resolve_cached_hf_model(

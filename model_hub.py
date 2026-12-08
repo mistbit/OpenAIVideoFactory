@@ -90,6 +90,50 @@ def list_local_models() -> dict[str, Any]:
     }
 
 
+class _DownloadCancelled(RuntimeError):
+    """Internal signal raised when a HuggingFace download is cancelled."""
+
+
+def _make_tqdm_class(manager: ModelDownloadManager, cancel_event: threading.Event):
+    from huggingface_hub import utils as hf_utils
+
+    base_cls = hf_utils.tqdm
+
+    class _ProgressTracker(base_cls):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            if cancel_event.is_set():
+                raise _DownloadCancelled()
+            name = kwargs.get("name")
+            unit = kwargs.get("unit")
+            unit_scale = kwargs.get("unit_scale")
+            self._track_bytes = (
+                (unit == "B" or unit_scale is True)
+                and name != "huggingface_hub.snapshot_download"
+            )
+            kwargs["disable"] = True
+            super().__init__(*args, **kwargs)
+            if self._track_bytes:
+                total = int(kwargs.get("total") or 0)
+                initial = int(kwargs.get("initial") or 0)
+                manager._add_progress_totals(total, initial)
+
+        def update(self, n=1):
+            if cancel_event.is_set():
+                raise _DownloadCancelled()
+            res = super().update(n)
+            if self._track_bytes and n and n > 0:
+                manager._add_progress_bytes(int(n))
+            return res
+
+        def close(self):
+            try:
+                super().close()
+            except Exception:
+                pass
+
+    return _ProgressTracker
+
+
 class ModelDownloadManager:
     """Manage a single background HuggingFace snapshot download task."""
 
@@ -103,6 +147,29 @@ class ModelDownloadManager:
         self._finished_at = ""
         self._completed = 0
         self._total = 0
+        self._bytes_downloaded = 0
+        self._bytes_total = 0
+        self._progress_pct = 0.0
+        self._cancel_event: threading.Event | None = None
+
+    def _add_progress_totals(self, total: int, initial: int) -> None:
+        with self._lock:
+            if total > 0:
+                self._bytes_total += total
+            if initial > 0:
+                self._bytes_downloaded += initial
+            if self._bytes_total > 0:
+                self._progress_pct = min(
+                    100.0, (self._bytes_downloaded / self._bytes_total) * 100.0
+                )
+
+    def _add_progress_bytes(self, delta: int) -> None:
+        with self._lock:
+            self._bytes_downloaded += delta
+            if self._bytes_total > 0:
+                self._progress_pct = min(
+                    100.0, (self._bytes_downloaded / self._bytes_total) * 100.0
+                )
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -115,45 +182,117 @@ class ModelDownloadManager:
                 "finished_at": self._finished_at,
                 "completed": self._completed,
                 "total": self._total,
+                "bytes_downloaded": self._bytes_downloaded,
+                "bytes_total": self._bytes_total,
+                "bytes_downloaded_human": format_bytes(self._bytes_downloaded),
+                "bytes_total_human": (
+                    format_bytes(self._bytes_total) if self._bytes_total > 0 else ""
+                ),
+                "progress_pct": round(self._progress_pct, 1),
             }
 
     def is_downloading(self) -> bool:
         with self._lock:
             return self._state == "downloading"
 
-    def _run(self, specs: list[dict[str, Any]], cache_dir: Path, endpoint: str | None) -> None:
+    def cancel(self) -> dict[str, Any]:
+        with self._lock:
+            if self._state == "downloading":
+                if self._cancel_event is not None:
+                    self._cancel_event.set()
+                self._state = "cancelled"
+                self._current_model = ""
+                self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                self._message = "已取消模型下载"
+            return self.status()
+
+    def _run(
+        self,
+        specs: list[dict[str, Any]],
+        cache_dir: Path,
+        endpoint: str | None,
+        cancel_event: threading.Event,
+    ) -> None:
         from huggingface_hub import snapshot_download
+
         from pipeline_tasks import sanitize_text
 
         cache_dir.mkdir(parents=True, exist_ok=True)
         try:
+            tqdm_cls = _make_tqdm_class(self, cancel_event)
+        except Exception:
+            tqdm_cls = None
+        try:
             for idx, spec in enumerate(specs, 1):
+                if cancel_event.is_set():
+                    raise _DownloadCancelled()
                 with self._lock:
                     self._current_model = spec["repo_id"]
                     self._message = f"正在下载 ({idx}/{len(specs)}) {spec['label']}：{spec['repo_id']}"
                 local_dir = Path(spec["repo_id"]).expanduser()
                 if not local_dir.is_dir():
-                    snapshot_download(
-                        repo_id=spec["repo_id"],
-                        revision=spec["revision"],
-                        cache_dir=str(cache_dir),
-                        endpoint=endpoint,
-                    )
+                    try:
+                        if tqdm_cls is not None:
+                            snapshot_download(
+                                repo_id=spec["repo_id"],
+                                revision=spec["revision"],
+                                cache_dir=str(cache_dir),
+                                endpoint=endpoint,
+                                tqdm_class=tqdm_cls,
+                            )
+                        else:
+                            snapshot_download(
+                                repo_id=spec["repo_id"],
+                                revision=spec["revision"],
+                                cache_dir=str(cache_dir),
+                                endpoint=endpoint,
+                            )
+                    except TypeError as exc:
+                        if "tqdm_class" not in str(exc):
+                            raise
+                        snapshot_download(
+                            repo_id=spec["repo_id"],
+                            revision=spec["revision"],
+                            cache_dir=str(cache_dir),
+                            endpoint=endpoint,
+                        )
+                if cancel_event.is_set():
+                    raise _DownloadCancelled()
                 with self._lock:
                     self._completed = idx
             with self._lock:
-                self._state = "done"
+                if cancel_event.is_set():
+                    self._state = "cancelled"
+                    self._current_model = ""
+                    self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                    self._message = "已取消模型下载"
+                else:
+                    self._state = "done"
+                    self._current_model = ""
+                    if self._bytes_total > 0:
+                        self._progress_pct = 100.0
+                    self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                    self._message = f"已完成 {len(specs)} 个模型权重下载并就绪"
+        except _DownloadCancelled:
+            with self._lock:
+                self._state = "cancelled"
                 self._current_model = ""
                 self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
-                self._message = f"已完成 {len(specs)} 个模型权重下载并就绪"
+                self._message = "已取消模型下载"
         except Exception as exc:
             with self._lock:
-                self._state = "error"
-                self._current_model = ""
-                self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
-                self._message = "模型下载失败：" + sanitize_text(
-                    f"{type(exc).__name__}: {exc}", max_len=240
-                )
+                if cancel_event.is_set():
+                    self._state = "cancelled"
+                    self._current_model = ""
+                    self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                    self._message = "已取消模型下载"
+                else:
+                    self._state = "error"
+                    self._current_model = ""
+                    self._finished_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+                    self._message = "模型下载失败：" + sanitize_text(
+                        f"{type(exc).__name__}: {exc}", max_len=240
+                    )
 
     def start(self, target_id: str) -> dict[str, Any]:
         all_specs = _model_specs()
@@ -169,6 +308,7 @@ class ModelDownloadManager:
 
         cache_dir = resolve_hf_cache_dir()
         endpoint = os.getenv("HF_ENDPOINT", "").strip() or None
+        cancel_event = threading.Event()
         with self._lock:
             if self._state == "downloading":
                 raise RuntimeError("已有模型正在下载中，请等待完成")
@@ -180,11 +320,15 @@ class ModelDownloadManager:
             self._finished_at = ""
             self._completed = 0
             self._total = len(chosen)
+            self._bytes_downloaded = 0
+            self._bytes_total = 0
+            self._progress_pct = 0.0
+            self._cancel_event = cancel_event
             snap = self.status()
 
         threading.Thread(
             target=self._run,
-            args=(chosen, cache_dir, endpoint),
+            args=(chosen, cache_dir, endpoint, cancel_event),
             daemon=True,
         ).start()
         return snap

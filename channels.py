@@ -741,9 +741,30 @@ CHANNELS: dict[str, ChannelProfile] = {
 }
 
 BUILTIN_CHANNELS = CHANNELS
+RESERVED_CHANNEL_IDS = frozenset(
+    {"all", "default", "hex2077", "intake", "playwright", "tmp", "cache"}
+)
 _CHANNEL_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _CUSTOM_CHANNELS_CACHE: dict[str, Any] = {"sig": None, "data": {}}
+
+
+def _validate_regex_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if any(ch in text for ch in ("\r", "\n", "\x00")):
+        raise ValueError("配置项不能包含换行符")
+    if text:
+        try:
+            re.compile(text)
+        except re.error as exc:
+            raise ValueError(f"筛选正则语法无效：{exc}") from exc
+    return text
+
+
+def _short_section_label(sec: str) -> str:
+    if all(ord(ch) < 128 for ch in sec):
+        return sec if len(sec) <= 12 else sec[:12].rstrip()
+    return sec[:6]
 
 
 def resolve_channels_config_path() -> Path:
@@ -760,6 +781,7 @@ class CustomChannelCreate(BaseModel):
     label_en: str = Field(default="", max_length=48)
     accent: str = Field(default="#007aff")
     sections: list[str] = Field(min_length=1, max_length=6)
+    section_en: dict[str, str] = Field(default_factory=dict)
     scope_zh: str = Field(default="", max_length=200)
     douyin_tags: str = Field(default="", max_length=160)
     default_opening: str = Field(default="", max_length=200)
@@ -775,17 +797,23 @@ class CustomChannelCreate(BaseModel):
         cid = str(value or "").strip().lower()
         if not _CHANNEL_ID_RE.match(cid):
             raise ValueError("频道 ID 须为 2–24 位小写字母、数字、- 或 _，且以字母开头")
-        if cid in CHANNELS or cid in ("all", "default"):
+        reserved = RESERVED_CHANNEL_IDS | {c.storage_subdir for c in CHANNELS.values()}
+        if cid in CHANNELS or cid in reserved:
             raise ValueError(f"频道 ID「{cid}」为内置保留标识")
         return cid
 
-    @field_validator("label_zh", "label_en", "scope_zh", "douyin_tags", "default_opening", "default_closing", "topic_pattern_en", "topic_pattern_zh", mode="before")
+    @field_validator("label_zh", "label_en", "scope_zh", "douyin_tags", "default_opening", "default_closing", mode="before")
     @classmethod
     def _clean_str(cls, value: Any) -> str:
         text = str(value or "").strip()
         if any(ch in text for ch in ("\r", "\n", "\x00")):
             raise ValueError("配置项不能包含换行符")
         return text
+
+    @field_validator("topic_pattern_en", "topic_pattern_zh", mode="before")
+    @classmethod
+    def _validate_pattern(cls, value: Any) -> str:
+        return _validate_regex_text(value)
 
     @field_validator("accent", mode="before")
     @classmethod
@@ -808,6 +836,55 @@ class CustomChannelCreate(BaseModel):
         if not unique:
             raise ValueError("请至少填写 1 个新闻栏目名称")
         return unique[:6]
+
+
+class CustomChannelUpdate(BaseModel):
+    label_zh: str | None = Field(default=None, min_length=1, max_length=32)
+    label_en: str | None = Field(default=None, max_length=48)
+    accent: str | None = None
+    sections: list[str] | None = Field(default=None, min_length=1, max_length=6)
+    section_en: dict[str, str] | None = None
+    scope_zh: str | None = Field(default=None, max_length=200)
+    douyin_tags: str | None = Field(default=None, max_length=160)
+    default_opening: str | None = Field(default=None, max_length=200)
+    default_closing: str | None = Field(default=None, max_length=200)
+    default_en_voice: Literal["Ryan", "Aiden", "Serena", "Vivian"] | None = None
+    topic_pattern_en: str | None = Field(default=None, max_length=400)
+    topic_pattern_zh: str | None = Field(default=None, max_length=400)
+
+    @field_validator("label_zh", "label_en", "scope_zh", "douyin_tags", "default_opening", "default_closing", mode="before")
+    @classmethod
+    def _clean_opt_str(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if any(ch in text for ch in ("\r", "\n", "\x00")):
+            raise ValueError("配置项不能包含换行符")
+        return text
+
+    @field_validator("topic_pattern_en", "topic_pattern_zh", mode="before")
+    @classmethod
+    def _validate_opt_pattern(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        return _validate_regex_text(value)
+
+    @field_validator("accent", mode="before")
+    @classmethod
+    def _validate_opt_accent(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not _HEX_COLOR_RE.match(text):
+            raise ValueError("主题色须为 #RRGGBB 十六进制颜色")
+        return text.lower()
+
+    @field_validator("sections", mode="before")
+    @classmethod
+    def _clean_opt_sections(cls, value: Any) -> list[str] | None:
+        if value is None:
+            return None
+        return CustomChannelCreate._clean_sections(value)
 
 
 def _build_custom_profile(raw: dict[str, Any]) -> ChannelProfile | None:
@@ -865,6 +942,11 @@ def _build_custom_profile(raw: dict[str, Any]) -> ChannelProfile | None:
                     exclude_deals=bool(f.get("exclude_deals")),
                 )
             )
+        raw_sec_en = raw.get("section_en") if isinstance(raw.get("section_en"), dict) else {}
+        section_en = {
+            sec: str(raw_sec_en.get(sec) or sec).strip() or sec
+            for sec in sections
+        } | {"要闻": "Top Stories"}
         return ChannelProfile(
             id=cid,
             storage_subdir=cid,
@@ -880,8 +962,8 @@ def _build_custom_profile(raw: dict[str, Any]) -> ChannelProfile | None:
             cyber_palette=palette[:4],
             section_colors=section_colors,
             sections=sections,
-            section_en={sec: sec for sec in sections} | {"要闻": "Top Stories"},
-            section_short={sec: sec[:6] for sec in sections},
+            section_en=section_en,
+            section_short={sec: _short_section_label(sec) for sec in sections},
             default_opening=default_opening,
             default_closing=default_closing,
             default_opening_en=f"Welcome to {label_en}. Let's review today's top stories.",
@@ -984,6 +1066,32 @@ def create_custom_channel(spec: CustomChannelCreate) -> ChannelProfile:
     return prof
 
 
+def update_custom_channel(channel_id: str, spec: CustomChannelUpdate) -> ChannelProfile:
+    cid = (channel_id or "").strip().lower()
+    if cid in CHANNELS:
+        raise ValueError("内置频道不可编辑")
+    path = resolve_channels_config_path()
+    if not path.is_file():
+        raise KeyError(f"未找到自定义频道：{cid}")
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            raw = json.loads(path.read_bytes())
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"读取自定义频道配置失败：{exc}") from exc
+        if not isinstance(raw, dict) or cid not in raw or not isinstance(raw[cid], dict):
+            raise KeyError(f"未找到自定义频道：{cid}")
+        merged = {**raw[cid], **spec.model_dump(exclude_unset=True, exclude_none=True), "id": cid}
+        validated = CustomChannelCreate.model_validate(merged)
+        entry = validated.model_dump()
+        prof = _build_custom_profile(entry)
+        if prof is None:
+            raise ValueError("自定义频道配置无效")
+        raw[cid] = entry
+        _write_custom_channels_raw(path, raw)
+    return prof
+
+
 def delete_custom_channel(channel_id: str) -> None:
     cid = (channel_id or "").strip()
     if cid in CHANNELS:
@@ -1058,6 +1166,7 @@ def channel_metadata(ch: ChannelProfile) -> dict:
         "id": ch.id,
         "label": ch.label_zh,
         "label_en": ch.label_en,
+        "scope": ch.scope_zh,
         "source_label": source_label,
         "source_kind": source_kind,
         "accent": ch.ui_accent or ch.palette[0],

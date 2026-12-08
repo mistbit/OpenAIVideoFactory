@@ -10,18 +10,18 @@ Supports two visual themes:
 
 from __future__ import annotations
 
-from functools import lru_cache
-from pathlib import Path
 import math
 import re
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from artwork import (
-    W,
     H,
+    W,
     font,
     has_cjk,
     mono_font,
@@ -2485,7 +2485,7 @@ def render_cover_image(
     ink_col = CYBER_TEXT if dark else INK
     sub_col = CYBER_SUB if dark else SECOND
 
-    stories = list(zip(brief.stories, script.stories))
+    stories = list(zip(brief.stories, script.stories, strict=False))
     lead_src, lead_copy = stories[0]
     lead_title = _strip_emoji(lead_copy.headline if is_en else spaced_text(lead_copy.headline))
     lead_narr = lead_copy.narration[0] if lead_copy.narration else ""

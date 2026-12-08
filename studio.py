@@ -2,10 +2,12 @@
 
 import math
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
-from artwork import W, H, font, paragraph, wrap
+
+from artwork import H, W, font, metric_font, paragraph, wrap
 
 WHITE, MUTED, GRID = "#f5f6f3", "#abb6cc", "#344053"
 MINT, PEACH, PURPLE = "#a3ffda", "#ffb58d", "#bebbff"
@@ -13,11 +15,17 @@ TOP, BOTTOM = 151, 860
 TAU = 2 * math.pi
 
 
+_DIN_CONDENSED_TTF = Path("/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf")
+
+
 @lru_cache(maxsize=100)
 def digits(px):
-    return ImageFont.truetype(
-        "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf", px
-    )
+    if _DIN_CONDENSED_TTF.is_file():
+        try:
+            return ImageFont.truetype(str(_DIN_CONDENSED_TTF), px)
+        except OSError:
+            pass
+    return metric_font(px)
 
 
 def rgb(color):
@@ -72,7 +80,7 @@ def ribbon(d, t, accent, intensity):
             "#31595f", accent, 0.35 + 0.65 * (0.5 + 0.5 * math.sin(band * 0.075 + 0.35))
         )
         d.line(
-            list(zip(x.astype(int), y.astype(int))),
+            list(zip(x.astype(int), y.astype(int), strict=True)),
             fill=col,
             width=2 if band % 5 else 3,
         )
@@ -304,7 +312,7 @@ class Shot:
             chart = self.source.chart
             maxval = max(chart.values) or 1
             row = min(114, 430 // len(chart.values))
-            for j, (name, val) in enumerate(zip(chart.labels, chart.values)):
+            for j, (name, val) in enumerate(zip(chart.labels, chart.values, strict=True)):
                 yy = 277 + j * row
                 col = (PEACH, MINT, PURPLE, "#cde9fd")[j]
                 txt(d, (854, yy), name, 30, WHITE, True)

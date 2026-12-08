@@ -31,7 +31,6 @@ from pipeline_tasks import render_deliveries
 from program_audio import ProgramSettings, default_program_for_channel, load_program
 from video_targets import TARGETS
 
-
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 

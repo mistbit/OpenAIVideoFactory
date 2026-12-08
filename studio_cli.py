@@ -11,18 +11,18 @@ import tempfile
 import uuid
 import wave
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError
 
 from artwork import PALETTES, caption_frame, card
+from broadcast import export_broadcast, video_encoder_args
+from channels import get_channel
 from editorial import Brief, Script, draft, save_json
 from media_utils import SubtitleCue, resolve_ffmpeg, write_srt_file
 from narration import perform, read_pcm
-from broadcast import export_broadcast, video_encoder_args
-from channels import get_channel
 from video_targets import TARGETS, daily_targets
 
 ROOT = Path(__file__).resolve().parent
@@ -287,6 +287,7 @@ def main():
         return
     if args.command == "publish":
         import shlex
+
         from bilibili_publish import parse_schedule_time, publish_to_bilibili
         from local_editor import editions
 

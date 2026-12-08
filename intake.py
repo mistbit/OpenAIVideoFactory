@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 from zoneinfo import ZoneInfo
@@ -13,16 +13,16 @@ import httpx
 
 from editorial import Brief, Source, save_json
 from events import group_events, review_queue
-from feeds import DEFAULT_FEEDS, NEWS_FEEDS, NEWS_CHANNELS, feed_entries
+from feeds import DEFAULT_FEEDS, NEWS_CHANNELS, NEWS_FEEDS, feed_entries
 from xnews import (
-    PROVIDERS,
     DAILY_RSS,
-    linked_posts,
+    PROVIDERS,
     embedded_post,
+    linked_posts,
     post_time,
     recent_pages,
-    vendor_pages,
     select_provider,
+    vendor_pages,
     watched_accounts,
 )
 
@@ -339,7 +339,7 @@ def finish_previous_window(client, database, day, now, accounts, provider, pages
 
 
 def intake(args, *, monitor=False):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     day = args.date or now.astimezone(SHANGHAI).date()
     urls = args.x_index or [f"https://daily.juya.uk/issues/{day}/", DAILY_RSS]
     accounts = tuple(

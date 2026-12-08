@@ -23,6 +23,65 @@ _EN_MONTHS = (
 )
 
 
+def _tts_render_fingerprint(lang: str, en_voice: str) -> dict[str, str] | None:
+    """Include active TTS backend/voice/reference overrides in render_key without breaking defaults."""
+    from hexmedia import (
+        EN_MODEL,
+        EN_REVISION,
+        MODEL,
+        REF_TEXT,
+        REVISION,
+        ROOT,
+        en_tts_spec,
+        zh_ref_audio_path,
+        zh_ref_text,
+        zh_tts_spec,
+    )
+    from tts_backends import resolve_external_voice, resolve_tts_config
+
+    cfg = resolve_tts_config()
+    if cfg["provider"] != "mlx":
+        return {
+            "provider": cfg["provider"],
+            "model": str(cfg.get("model") or ""),
+            "base_url": str(cfg.get("base_url") or ""),
+            "voice": resolve_external_voice(
+                cfg, lang, en_voice if lang == "en" else None
+            ),
+        }
+    if lang == "en":
+        en_repo, en_rev = en_tts_spec()
+        if en_repo == EN_MODEL and en_rev == EN_REVISION:
+            return None
+        return {"provider": "mlx", "en_model": en_repo, "en_rev": en_rev or ""}
+    zh_repo, zh_rev = zh_tts_spec()
+    ref_path = zh_ref_audio_path()
+    ref_txt = zh_ref_text()
+    default_ref = (ROOT / "assets/serena-reference.wav").resolve()
+    try:
+        is_default_ref = ref_path.resolve() == default_ref
+    except OSError:
+        is_default_ref = False
+    if (
+        zh_repo == MODEL
+        and zh_rev == REVISION
+        and ref_txt == REF_TEXT
+        and is_default_ref
+    ):
+        return None
+    if ref_path.is_file():
+        ref_hash = hashlib.sha256(ref_path.read_bytes()).hexdigest()[:16]
+    else:
+        ref_hash = str(ref_path)
+    return {
+        "provider": "mlx",
+        "zh_model": zh_repo,
+        "zh_rev": zh_rev or "",
+        "ref_hash": ref_hash,
+        "ref_text": ref_txt,
+    }
+
+
 def _synthesize_studio_bgm(total_samples: int, rate: int) -> np.ndarray:
     """Generate a subtle, modern tech-ambient pad with gentle rhythmic pulse for briefings."""
     loop_sec = 16.0
@@ -247,6 +306,12 @@ class ProgramSettings(BaseModel):
             content += b"\0" + json.dumps(extra, sort_keys=True).encode()
             if self.bgm and self.bgm_volume > 0 and CUSTOM_BGM_FILE.is_file():
                 content += hashlib.sha256(CUSTOM_BGM_FILE.read_bytes()).digest()
+        tts_fp = _tts_render_fingerprint(target, self.en_voice)
+        if tts_fp is not None:
+            content += (
+                b"\0tts\0"
+                + json.dumps(tts_fp, sort_keys=True, ensure_ascii=False).encode()
+            )
         if extra_key:
             content += b"\0plan\0" + extra_key.encode()
         return hashlib.sha256(content).hexdigest()[:24]
