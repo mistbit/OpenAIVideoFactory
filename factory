@@ -9,7 +9,7 @@ if [ ! -x "$python_bin" ]; then
 fi
 
 # Confine all caches, model weights, temp files, Playwright CLI, and portable FFmpeg inside the project & OpenVividDub directories.
-export PATH="$root/.tools/playwright-cli/node_modules/.bin:$ovd/.tools/bin:$ovd/.venv/bin:$PATH"
+export PATH="$root/.tools/bin:$root/.tools/playwright-cli/node_modules/.bin:$ovd/.tools/bin:$ovd/.venv/bin:$PATH"
 if [ -x "$ovd/.tools/bin/ffmpeg" ]; then
     export OVD_FFMPEG_BIN="${OVD_FFMPEG_BIN:-$ovd/.tools/bin/ffmpeg}"
 fi

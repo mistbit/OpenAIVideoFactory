@@ -8,7 +8,7 @@
 | **YouTube** | 完整英文日报，独立英文稿、配音和字幕 | 16:9 · 1920 × 1080 |
 | **抖音** | 中文竖屏快讯，取中文审稿顺序中前 3 条未跳过的新闻 | 9:16 · 1080 × 1920 |
 
-三版共用选题、原文和证据截图；B 站和抖音复用中文配音。各版依次播报本期日期、审定顺序的新闻和结束语。抖音在首末条新闻画面上播报开场和收尾，不另插包装卡、不裁切横屏视频或截断口播。每版可分别预览和下载 MP4、SRT 与封面；不自动上传。
+三版共用选题、原文和证据截图；B 站和抖音复用中文配音。各版依次播报本期日期、审定顺序的新闻和结束语。抖音在首末条新闻画面上播报开场和收尾，不另插包装卡、不裁切横屏视频或截断口播。默认仅本地制作；如需投稿，支持通过本机 `biliup` 按需一键推送至 B 站。
 
 详见[三平台出片技术方案与 UI 设计](docs/delivery-design.md)。
 
@@ -112,6 +112,8 @@ cp -n .env.example .env
 | `./factory hex --topics-only` | 仅抓取今日选题、栏目与来源链接。 |
 | `./factory hex --date 2026-12-03 --prepare` | 仅准备指定日期的中文、英文口播稿及共享证据截图。 |
 | `./factory titles [--lang zh\|en] [--style "..."]` | 为最新一期（或指定期号目录）生成 B 站中文或 YouTube 英文发布文案。 |
+| `./factory bilibili install\|login\|status\|renew\|seasons` | 安装隔离在 `.tools/bin/` 的 `biliup`、扫码登录 B 站、查看或续期凭据及合集列表。 |
+| `./factory publish [--channel <id>] [--mode only_self\|scheduled\|public]` | 将最新一期（或指定目录）的 B 站成片连同封面、标题、简介与章节时间轴自动投稿至 B 站（支持 `--schedule "+5h"`、`--dry-run`）。 |
 | `./factory cleanup [--keep-renders 2]` | 清理旧成片渲染、无引用配音缓存并自动轮转超大日志 |
 | `./factory ui [--port 8740]` | 前台启动本地编辑室 |
 | `./factory demo` | 使用仓库自带样例与定稿离线生成一条演示视频 |
@@ -121,6 +123,29 @@ cp -n .env.example .env
 | `./factory intake` / `monitor` / `shortlist` | 多源 RSS 与 X 监测、事件归并与选题导出（详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)） |
 
 运行 `./factory --help` 或 `./factory <子命令> --help` 查看全部参数。
+
+---
+
+## B 站自动投稿（`biliup`）
+
+项目支持在本地编辑室 Web UI 内全流程完成安装、扫码登录与投稿（无需打开终端），也支持通过命令行执行：
+
+- **Web UI 一站式操作**：在右上角「制作环境」或「出片台 → B 站」点击 **「一键安装 biliup」**、**「浏览器内扫码登录」**、**「拉取合集」** 并点击 **「投稿到 B 站」**（也会在「发布标题与简介」卡片右上角提供快捷投稿按钮）。
+- **命令行方式**：
+
+```sh
+./factory bilibili install               # 下载独立 biliup 二进制至 .tools/bin/biliup
+./factory bilibili login                 # 扫码或短信登录 B 站，凭据隔离保存在 .cache/bilibili/cookies.json
+./factory bilibili status                # 查看工具版本、登录态与当前频道默认分区/接口配置
+
+./factory publish --dry-run              # 预览将提交的标题、简介、标签与完整命令行（不上传）
+./factory publish                        # 默认以「仅自己可见」+ web 提交接口推送最新一期 B 站成片
+./factory publish --mode scheduled --schedule "+5h"   # 定时发布（需晚于当前至少 4 小时，不超过 15 天）
+./factory publish --mode public          # 立即公开投稿
+```
+
+- **安全与隔离**：`biliup` 可执行文件保存在 `.tools/bin/biliup`，`cookies.json` 保存在 `.cache/bilibili/cookies.json`（均在 `.gitignore` 中，且不会被 `./factory cleanup` 删除）。
+- **防误发与风控**：默认使用 `submit=web` 与 `only_self`（仅自己可见）模式，方便在 B 站创作中心核对 AI 生成自主声明或微调后再公开；每次投稿回执记录在对应期号 `.editor/publishes/bilibili.json` 中，防止重复投稿同一渲染版本。
 
 ---
 

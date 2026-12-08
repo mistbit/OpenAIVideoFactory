@@ -275,8 +275,10 @@
                 <a id="download" class="btn primary compact" download hidden><span data-icon="download"></span>下载 MP4</a>
                 <a id="download-srt" aria-label="下载字幕" class="btn secondary compact" download hidden>字幕</a>
                 <a id="download-cover" aria-label="下载封面" class="btn secondary compact" download hidden>封面</a>
+                <button id="publish-bilibili-btn" class="btn primary compact" type="button" hidden><span data-icon="upload"></span>投稿到 B 站</button>
                 <button id="render-target" class="btn secondary compact" type="button">制作此版</button>
               </div>
+              <div id="bilibili-published-badge" class="publish-receipt" hidden></div>
             </div>
             <div class="release-chapters" id="release-chapters" hidden>
               <div class="card-head">
@@ -317,6 +319,9 @@
               </button>
               <button id="gen-titles-btn" class="btn primary compact" type="button">
                 <span data-icon="sparkles"></span>生成标题与简介
+              </button>
+              <button id="publish-card-bili-btn" class="btn primary compact" type="button" hidden>
+                <span data-icon="upload"></span>投稿到 B 站
               </button>
             </div>
           </div>
@@ -616,6 +621,25 @@
             </div>
           </div>
 
+          <div id="env-bili-section" class="settings-group">
+            <div class="group-head">
+              <h3>B 站自动投稿账号（biliup）</h3>
+              <span id="env-bili-pill" class="status-pill">检测中…</span>
+            </div>
+            <p id="env-bili-detail" class="field-hint">正在检测 biliup 工具与 B 站登录态…</p>
+            <div class="bili-env-actions">
+              <button id="env-bili-install" class="btn secondary compact" type="button" hidden>一键安装 biliup</button>
+              <button id="env-bili-qr" class="btn primary compact" type="button">扫码登录 B 站</button>
+              <button id="env-bili-renew" class="btn secondary compact" type="button" hidden>验证 / 续期</button>
+              <button id="env-bili-logout" class="btn ghost compact" type="button" hidden>退出登录</button>
+            </div>
+            <div id="env-bili-qr-box" class="bili-qr-box" hidden>
+              <img id="env-bili-qr-img" alt="B 站登录二维码" />
+              <p id="env-bili-qr-msg"></p>
+              <button id="env-bili-qr-cancel" class="btn ghost compact" type="button">取消扫码</button>
+            </div>
+          </div>
+
           <div class="settings-group">
             <div class="group-head">
               <div class="dialog-title-line">
@@ -685,6 +709,186 @@
       <div class="dialog-body image-body">
         <img id="full-image" alt="完整来源截图" />
       </div>
+    </dialog>
+
+    <!-- 投稿到 B 站 -->
+    <dialog id="bilibili-dialog" class="modal modal-md" aria-labelledby="bilibili-dialog-title">
+      <div class="dialog-top">
+        <div>
+          <div class="dialog-title-line">
+            <h2 id="bilibili-dialog-title">投稿到 B 站</h2>
+            <span class="channel-badge" data-channel-badge hidden></span>
+            <span id="bili-auth-pill" class="status-pill">检测中…</span>
+          </div>
+          <p class="dialog-sub">通过本机 biliup 直传投稿，默认「仅自己可见」便于在 B 站后台复核后再公开。</p>
+        </div>
+        <button class="close-btn" type="button" data-close aria-label="关闭">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="bilibili-form" class="modal-form">
+        <div class="dialog-body">
+          <div id="bili-setup-box" class="bili-setup-box" hidden>
+            <p id="bili-setup-msg"></p>
+            <div class="bili-env-actions">
+              <button id="bili-install-btn" class="btn primary compact" type="button" hidden>一键安装 biliup</button>
+              <button id="bili-start-qr-btn" class="btn primary compact" type="button" hidden>浏览器内扫码登录</button>
+              <button id="bili-refresh-status" class="btn secondary compact" type="button">重新检测</button>
+            </div>
+            <div id="bili-qr-box" class="bili-qr-box" hidden>
+              <img id="bili-qr-img" alt="B 站登录二维码" />
+              <p id="bili-qr-msg"></p>
+              <button id="bili-cancel-qr-btn" class="btn ghost compact" type="button">取消扫码</button>
+            </div>
+            <details class="bili-cli-fallback">
+              <summary>或使用终端命令手动操作</summary>
+              <div class="bili-cmd-row">
+                <code>./factory bilibili install</code>
+                <button id="bili-copy-install" class="btn secondary compact" type="button">复制</button>
+              </div>
+              <div class="bili-cmd-row">
+                <code>./factory bilibili login</code>
+                <button id="bili-copy-login" class="btn secondary compact" type="button">复制</button>
+              </div>
+            </details>
+          </div>
+
+          <div id="bili-dup-banner" class="bili-dup-banner" hidden>
+            <p id="bili-dup-text"></p>
+            <label class="bili-force-check">
+              <input id="bili-force" type="checkbox" />
+              <span>确认重复投稿此成片</span>
+            </label>
+          </div>
+
+          <div class="settings-group">
+            <div class="field-row">
+              <div class="desc-head">
+                <label for="bili-title">视频标题</label>
+                <span id="bili-title-count" class="char-pill">0 / 80</span>
+              </div>
+              <input id="bili-title" type="text" maxlength="80" required autocomplete="off" placeholder="输入 B 站投稿标题（最多 80 字）" />
+            </div>
+            <div class="field-row">
+              <div class="desc-head">
+                <label for="bili-desc">视频简介</label>
+                <span id="bili-desc-count" class="char-pill">0 / 2000</span>
+              </div>
+              <textarea id="bili-desc" rows="5" maxlength="2000" spellcheck="false" placeholder="视频简介与看点摘要"></textarea>
+            </div>
+            <label class="switch-row">
+              <span class="switch-copy">
+                <strong>自动附带章节时间轴</strong>
+                <small>在简介末尾附加 00:00 章节，B 站审核后可生成进度条看点</small>
+              </span>
+              <input id="bili-include-chapters" class="switch-input" type="checkbox" role="switch" checked />
+            </label>
+            <div class="field-row">
+              <label for="bili-tags">话题标签（逗号分隔，最多 10 个）</label>
+              <input id="bili-tags" type="text" autocomplete="off" placeholder="例如：AI日报, 人工智能, 科技资讯" />
+            </div>
+            <div class="field-row">
+              <label for="bili-tid-select">投稿分区</label>
+              <div class="bili-inline-tid">
+                <select id="bili-tid-select" class="select-input"></select>
+                <input id="bili-tid" type="number" min="1" step="1" required aria-label="自定义分区 ID" />
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <div class="speed-row">
+              <span class="speed-label">发布可见性</span>
+              <input id="bili-publish-mode" type="hidden" value="only_self" />
+              <div class="speed-pills" role="radiogroup" aria-label="发布可见性">
+                <button type="button" class="speed-pill bili-mode-pill active" data-bili-mode="only_self" aria-checked="true">仅自己可见</button>
+                <button type="button" class="speed-pill bili-mode-pill" data-bili-mode="scheduled" aria-checked="false">定时发布</button>
+                <button type="button" class="speed-pill bili-mode-pill" data-bili-mode="public" aria-checked="false">立即公开</button>
+              </div>
+            </div>
+            <div id="bili-schedule-row" class="field-row" hidden>
+              <label for="bili-schedule">定时发布时间（北京时间，须晚于当前 ≥ 4 小时）</label>
+              <input id="bili-schedule" type="datetime-local" />
+            </div>
+            <div class="field-row">
+              <label for="bili-dynamic">空间动态文案（可选）</label>
+              <input id="bili-dynamic" type="text" maxlength="233" autocomplete="off" placeholder="留空则不自定义动态正文" />
+            </div>
+          </div>
+
+          <details class="bili-advanced">
+            <summary>高级参数（提交接口、线路、版权声明、合集）</summary>
+            <div class="settings-group">
+              <div class="field-grid">
+                <div class="field-row">
+                  <label for="bili-copyright">稿件类型</label>
+                  <select id="bili-copyright" class="select-input">
+                    <option value="1">自制</option>
+                    <option value="2">转载</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label for="bili-submit-mode">提交接口</label>
+                  <select id="bili-submit-mode" class="select-input">
+                    <option value="web">web（网页端，推荐）</option>
+                    <option value="app">app（客户端）</option>
+                    <option value="b-cut-android">b-cut-android（必剪）</option>
+                  </select>
+                </div>
+              </div>
+              <div id="bili-source-row" class="field-row" hidden>
+                <label for="bili-source">转载来源 URL</label>
+                <input id="bili-source" type="text" maxlength="200" autocomplete="off" placeholder="https://..." />
+              </div>
+              <div class="field-grid">
+                <div class="field-row">
+                  <label for="bili-line">上传线路</label>
+                  <select id="bili-line" class="select-input"></select>
+                </div>
+                <div class="field-row">
+                  <label for="bili-limit">上传并发数（1–8）</label>
+                  <input id="bili-limit" type="number" min="1" max="8" value="3" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label for="bili-tid-v2">新版分区 tid_v2（可选）</label>
+                <input id="bili-tid-v2" type="number" min="1" placeholder="留空不传" />
+              </div>
+              <div class="field-row">
+                <label for="bili-season-select">自动加入合集小节（可选）</label>
+                <div class="bili-season-row">
+                  <select id="bili-season-select" class="select-input">
+                    <option value="">不加入合集</option>
+                    <option value="custom">自定义小节 ID…</option>
+                  </select>
+                  <input id="bili-section-id" type="number" min="1" placeholder="小节 ID" aria-label="合集小节 ID" />
+                  <button id="bili-load-seasons" class="btn secondary compact" type="button">拉取合集</button>
+                </div>
+              </div>
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <strong>未经作者授权禁止转载</strong>
+                  <small>仅自制稿件生效（对应 --no-reprint 1）</small>
+                </span>
+                <input id="bili-no-reprint" class="switch-input" type="checkbox" role="switch" checked />
+              </label>
+              <div class="field-row">
+                <label for="bili-extra-fields">扩展提交参数 extra_fields（JSON 对象，可选）</label>
+                <input id="bili-extra-fields" type="text" maxlength="1000" autocomplete="off" placeholder='例如：{"is_ai": 1}' />
+              </div>
+            </div>
+          </details>
+
+          <p id="bili-error" class="form-error" role="alert" hidden></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="bili-save-config" class="btn ghost compact" type="button">保存为默认配置</button>
+          <div class="dialog-footer-actions">
+            <button class="btn secondary compact" type="button" data-close>取消</button>
+            <button id="bili-submit" class="btn primary compact" type="submit">提交投稿任务</button>
+          </div>
+        </div>
+      </form>
     </dialog>
 
     <div class="toast" id="toast" role="status" hidden></div>

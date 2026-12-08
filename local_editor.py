@@ -23,6 +23,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from bilibili_publish import (
+    QR_LOGIN_MANAGER,
+    BilibiliPublishConfig,
+    BilibiliPublishError,
+    BilibiliUploadRequest,
+    bilibili_status,
+    build_publish_payload,
+    install_biliup,
+    list_biliup_seasons_structured,
+    load_publish_history,
+    logout_biliup,
+    renew_biliup_login,
+    resolve_biliup_bin,
+    resolve_cookies_path,
+    save_bilibili_config,
+)
 from channels import (
     CHANNELS,
     DEFAULT_CHANNEL,
@@ -340,6 +356,7 @@ def delivery_info(folder, eid, target, program, inputs, *, channel: str = DEFAUL
             continue
         base = f"/media/{eid}/film/{version}"
         info["film"] = {
+            "version": version,
             "url": base + "/video.mp4" + suffix,
             "srt_url": (base + "/captions.srt" + suffix) if (place / "captions.srt").is_file() else None,
             "cover_url": (base + "/cover.jpg" + suffix) if (place / "cover.jpg").is_file() else None,
@@ -417,6 +434,7 @@ class Task(BaseModel):
     target: TargetId | None = None
     targets: list[TargetId] | None = Field(default=None, min_length=1, max_length=3)
     channel: str = DEFAULT_CHANNEL
+    publish: dict | None = None
 
 
 class RuntimeSettingsUpdate(BaseModel):
@@ -518,7 +536,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             and request.headers.get("X-Editor") != "studio"
         ):
             return JSONResponse({"detail": "请从本地编辑室操作"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path in ("/", "/index.html", "/studio.js", "/studio.css"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     def folder_for(ch_root: Path, eid: str):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_[a-f0-9]{12}", eid):
@@ -609,6 +630,10 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                     and digest
                     and pack.get("content_hash") != digest
                 )
+            if key == "bilibili":
+                bili_history = load_publish_history(folder)
+                deliveries[key]["published"] = bili_history[0] if bili_history else None
+                deliveries[key]["publish_history"] = bili_history[:10]
 
         def evidence_items(s):
             items = (
@@ -972,6 +997,63 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                 }
                 payload.update(edition=body.edition, day=folder.parent.name, versions=versions)
             return submit(payload, channel=ch_obj.id)
+        if body.kind == "publish_bilibili":
+            folder = folder_for(ch_root, body.edition)
+            try:
+                req = BilibiliUploadRequest.model_validate(body.publish or {})
+                if not resolve_biliup_bin():
+                    raise BilibiliPublishError("未检测到 biliup，请先运行 ./factory bilibili install")
+                if not resolve_cookies_path().is_file():
+                    raise BilibiliPublishError("尚未登录 B 站，请先运行 ./factory bilibili login 扫码登录")
+                prepared = build_publish_payload(folder, ch_root, channel=ch_obj.id, req=req)
+            except BilibiliPublishError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            if prepared["existing_receipt"] and not req.force:
+                prev_vid = prepared["existing_receipt"].get("bvid") or "已有记录"
+                raise HTTPException(
+                    409,
+                    f"当前成片版本已投稿至 B 站（{prev_vid}）。如需重复投稿，请勾选“确认重复投稿此成片”。",
+                )
+            normalized_req = req.model_dump(exclude_none=True)
+            normalized_req.update(
+                title=prepared["title"],
+                desc=prepared["desc"],
+                tags=prepared["tags"],
+                tid=prepared["tid"],
+                copyright=prepared["copyright"],
+                source=prepared["source"],
+                publish_mode=prepared["publish_mode"],
+                dtime=prepared["dtime"],
+                dynamic=prepared["dynamic"],
+                include_chapters=prepared["include_chapters"],
+                no_reprint=prepared["no_reprint"],
+                submit=prepared["submit"],
+                line=prepared["line"],
+                limit=prepared["limit"],
+                force=req.force,
+                dry_run=False,
+            )
+            if prepared["tid_v2"] is not None:
+                normalized_req["tid_v2"] = prepared["tid_v2"]
+            if prepared["section_id"] is not None:
+                normalized_req["section_id"] = prepared["section_id"]
+            if prepared["extra_fields_dict"]:
+                normalized_req["extra_fields"] = json.dumps(
+                    prepared["extra_fields_dict"], ensure_ascii=False, separators=(",", ":")
+                )
+            return submit(
+                {
+                    "kind": "publish_bilibili",
+                    "day": folder.parent.name,
+                    "edition": body.edition,
+                    "target": "bilibili",
+                    "publish": normalized_req,
+                    **base_extra,
+                },
+                channel=ch_obj.id,
+            )
         if body.kind not in ("translate", "voice", "voice_all", "render"):
             raise HTTPException(422, "请选择有效操作")
         folder = folder_for(ch_root, body.edition)
@@ -1026,7 +1108,7 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                 raise ValueError("当前任务无法执行此操作")
             payload = {
                 k: old[k]
-                for k in ("kind", "day", "edition", "version", "versions", "story", "program", "lang", "target", "targets", "channel")
+                for k in ("kind", "day", "edition", "version", "versions", "story", "program", "lang", "target", "targets", "channel", "publish")
                 if k in old
             }
             result = old.get("result") or {}
@@ -1037,6 +1119,66 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
             raise HTTPException(404, "任务不存在") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/bilibili/status")
+    def get_bilibili_status(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        return bilibili_status(ch_root, channel=ch_obj.id)
+
+    @app.put("/api/bilibili/config")
+    def put_bilibili_config(body: BilibiliPublishConfig, channel: str = DEFAULT_CHANNEL):
+        _, ch_root, _ = ctx(channel)
+        return save_bilibili_config(ch_root, body).model_dump()
+
+    @app.post("/api/bilibili/renew")
+    def post_bilibili_renew(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        try:
+            result = renew_biliup_login()
+        except BilibiliPublishError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {**result, "status": bilibili_status(ch_root, channel=ch_obj.id)}
+
+    @app.post("/api/bilibili/install")
+    def post_bilibili_install(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        try:
+            install_biliup()
+        except (BilibiliPublishError, httpx.HTTPError) as exc:
+            raise HTTPException(502, sanitize_text(str(exc), max_len=240)) from exc
+        return {"ok": True, "status": bilibili_status(ch_root, channel=ch_obj.id)}
+
+    @app.post("/api/bilibili/login/start")
+    def post_bilibili_login_start(channel: str = DEFAULT_CHANNEL):
+        ctx(channel)
+        try:
+            return QR_LOGIN_MANAGER.start()
+        except BilibiliPublishError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/bilibili/login/status")
+    def get_bilibili_login_status(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        return {**QR_LOGIN_MANAGER.status(), "status": bilibili_status(ch_root, channel=ch_obj.id)}
+
+    @app.post("/api/bilibili/login/cancel")
+    def post_bilibili_login_cancel(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        return {**QR_LOGIN_MANAGER.cancel(), "status": bilibili_status(ch_root, channel=ch_obj.id)}
+
+    @app.post("/api/bilibili/logout")
+    def post_bilibili_logout(channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        QR_LOGIN_MANAGER.cancel()
+        logout_biliup()
+        return {"ok": True, "status": bilibili_status(ch_root, channel=ch_obj.id)}
+
+    @app.get("/api/bilibili/seasons")
+    def get_bilibili_seasons():
+        try:
+            return list_biliup_seasons_structured()
+        except BilibiliPublishError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/program")
     def program_settings(channel: str = DEFAULT_CHANNEL):
@@ -1107,6 +1249,12 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None):
                 "ready": weights("mlx-community/Qwen3-ForcedAligner-0.6B-8bit"),
                 "optional": True,
                 "hint": "可选。缺少模型时，仍可按文本比例生成字幕。",
+            },
+            {
+                "label": "B 站自动投稿 (biliup)",
+                "ready": bool(resolve_biliup_bin() and resolve_cookies_path().is_file()),
+                "optional": True,
+                "hint": "运行 ./factory bilibili install 安装工具，再执行 ./factory bilibili login 扫码登录。",
             },
         ]
 

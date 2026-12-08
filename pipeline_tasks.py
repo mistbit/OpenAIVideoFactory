@@ -26,12 +26,20 @@ STAGES = {
     "voice": ("voice",),
     "voice_all": ("voice",),
     "render": ("voice", "render", "verify"),
+    "publish_bilibili": ("check", "upload", "finalize"),
 }
 
 _SECRET_PATTERNS = (
     (re.compile(r"sk-[A-Za-z0-9_\-]{8,}"), "sk-***"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]{8,}", re.I), r"\1***"),
     (re.compile(r"((?:api[_-]?key|token|secret|password)\s*[=:]\s*)([^\s'\",;]+)", re.I), r"\1***"),
+    (
+        re.compile(
+            r'(["\']?(?:SESSDATA|bili_jct|DedeUserID__ckMd5|access_token|refresh_token|csrf)["\']?\s*[=:]\s*["\']?)([^\s\'",;}{]+)',
+            re.I,
+        ),
+        r"\1***",
+    ),
 )
 
 
@@ -275,6 +283,10 @@ def explain(exc, task):
     import httpx
     from openai import APIConnectionError, APIStatusError
 
+    from bilibili_publish import BilibiliPublishError
+
+    if isinstance(exc, BilibiliPublishError):
+        return sanitize_text(str(exc), max_len=240)
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
         return "该日期的日报页面尚未发布或已移动。核对期号，稍后重试。"
     if (
@@ -296,6 +308,9 @@ def explain(exc, task):
         "voice": "配音失败，请检查本机 TTS 权重、参考音频及磁盘空间。",
         "render": "视频合成失败，请检查 FFmpeg、素材及磁盘空间。",
         "verify": "成片未通过音画或章节校验，可重试本次制作。",
+        "check": "B 站投稿前校验失败，请检查登录状态、成片与参数设置。",
+        "upload": "B 站视频上传或稿件提交失败，请查看工作日志后重试。",
+        "finalize": "B 站稿件后续处理失败，请查看工作日志。",
     }.get(failed, "任务执行失败，可重试并查看本地工作日志。")
 
 
@@ -431,6 +446,16 @@ def execute(root, task):
         brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
         ensure_script(brief, folder, lang=target_lang)
         return {"edition": eid, "lang": target_lang, "channel": channel}
+    if kind == "publish_bilibili":
+        from bilibili_publish import publish_to_bilibili
+
+        return publish_to_bilibili(
+            folder,
+            root,
+            channel=channel,
+            req=task.get("publish") or {},
+            use_job_progress=True,
+        )
 
     snapshot = folder / ".editor" / "scripts" / (task["version"] + ".json")
     program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root, channel=channel)

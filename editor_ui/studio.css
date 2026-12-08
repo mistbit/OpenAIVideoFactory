@@ -2433,6 +2433,8 @@ dialog.modal::backdrop {
 }
 
 .settings-group input[type="text"],
+.settings-group input[type="number"],
+.settings-group input[type="datetime-local"],
 .settings-group textarea,
 .settings-group input[type="date"],
 #delivery-day,
@@ -2458,6 +2460,8 @@ dialog.modal::backdrop {
 }
 
 .settings-group input[type="text"]:focus,
+.settings-group input[type="number"]:focus,
+.settings-group input[type="datetime-local"]:focus,
 .settings-group textarea:focus,
 .settings-group input[type="date"]:focus,
 #delivery-day:focus,
@@ -2841,6 +2845,202 @@ dialog.modal::backdrop {
   color: var(--accent);
   border-color: var(--accent-ring);
   font-weight: 600;
+}
+
+/* ===== Bilibili Publish UI ===== */
+.publish-receipt {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--green-soft);
+  border: 1px solid rgba(20, 133, 79, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.publish-receipt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+
+.publish-receipt-head strong {
+  color: var(--green);
+  font-weight: 640;
+}
+
+.publish-receipt small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bili-setup-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(180, 101, 14, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bili-setup-box p {
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.bili-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+.bili-cmd-row code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+.bili-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bili-dup-banner {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(180, 101, 14, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.bili-force-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bili-inline-tid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: 8px;
+}
+
+.bili-advanced {
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--bg);
+}
+
+.bili-advanced > summary {
+  padding: 11px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.bili-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bili-advanced > summary::after {
+  content: "▾";
+  float: right;
+  color: var(--muted);
+}
+
+.bili-advanced[open] > summary::after {
+  content: "▴";
+}
+
+.bili-advanced .settings-group {
+  border: 0;
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 12px 12px;
+}
+
+.bili-env-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bili-qr-box {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.bili-qr-box img {
+  width: 188px;
+  height: 188px;
+  padding: 8px;
+  background: #fff;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  image-rendering: pixelated;
+}
+
+.bili-qr-box p {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.bili-cli-fallback {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bili-cli-fallback > summary {
+  cursor: pointer;
+  font-weight: 560;
+  padding: 4px 0;
+}
+
+.bili-cli-fallback .bili-cmd-row {
+  margin-top: 6px;
+}
+
+.bili-season-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 560px) {
+  .bili-season-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .bili-season-row select {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ===== Floating Apple Toast ===== */

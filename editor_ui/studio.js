@@ -31,6 +31,7 @@ const paths = {
   sparkles:
     '<path d="m12 3 1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8-4.7-1.8 4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  upload: '<path d="M12 15V3m-5 5 5-5 5 5M4 20h16"/>',
 
 };
 
@@ -621,6 +622,10 @@ function clearEmptyEdition() {
   $("douyin-copy").value = "";
   $("douyin-publish").hidden = true;
   $("publish-card").hidden = true;
+  $("publish-bilibili-btn").hidden = true;
+  $("publish-card-bili-btn").hidden = true;
+  $("bilibili-published-badge").hidden = true;
+  $("bilibili-published-badge").replaceChildren();
   $("chapters").replaceChildren();
   $("release-chapters").hidden = true;
   for (const id of ["download", "download-srt", "download-cover"]) {
@@ -755,6 +760,7 @@ video.addEventListener("timeupdate", highlightActiveChapter);
 function targetStatus(p) {
   const item = delivery(p.id);
   const matches = (task) => {
+    if (task.kind === "publish_bilibili") return false;
     const id = task.edition || task.result?.edition;
     return (id ? id === edition?.id : task.day === (edition?.date || shanghaiToday())) &&
       (task.target === p.id || task.targets?.includes(p.id));
@@ -767,9 +773,19 @@ function targetStatus(p) {
   }
   if (step?.state === "failed" || (!step && task?.state === "failed"))
     return { text: "最近制作失败", tone: "error" };
-  if (item?.film) return item.film.current && !unsaved(p.lang)
-    ? { text: "可下载", tone: "ready" }
-    : { text: "上次成片", tone: "dirty" };
+  if (item?.film) {
+    if (item.film.current && !unsaved(p.lang)) {
+      if (
+        p.id === "bilibili" &&
+        item.published &&
+        (!item.film.version || item.published.render_version === item.film.version)
+      ) {
+        return { text: "已投 B 站", tone: "ready" };
+      }
+      return { text: "可下载", tone: "ready" };
+    }
+    return { text: "上次成片", tone: "dirty" };
+  }
   return { text: "待制作", tone: "neutral" };
 }
 
@@ -824,6 +840,17 @@ function paintDeliveryStatus() {
   $("stage-empty-title").textContent = status.busy ? "正在制作此版本" : "成片将在这里预览";
   $("render-target").textContent = film ? "重新制作" : "制作此版";
   $("render-target").disabled = status.busy || pending;
+  const uploadingBili = Boolean(
+    p.id === "bilibili" &&
+      edition &&
+      tasks.some((t) => live(t) && t.kind === "publish_bilibili" && t.edition === edition.id),
+  );
+  $("publish-bilibili-btn").disabled = status.busy || pending || uploadingBili || !film;
+  $("publish-bilibili-btn").innerHTML =
+    (uploadingBili ? '<span class="spinner"></span>' : icon("upload")) +
+    (uploadingBili ? "投稿进行中…" : "投稿到 B 站");
+  $("publish-card-bili-btn").disabled = $("publish-bilibili-btn").disabled;
+  $("publish-card-bili-btn").innerHTML = $("publish-bilibili-btn").innerHTML;
 }
 
 function renderFilm() {
@@ -885,6 +912,7 @@ function renderFilm() {
     ].join("\n");
   }
   $("publish-card").hidden = !(film && !compact);
+  paintBilibiliReleaseCard(p, item, film);
   renderPublishPack();
   paintDeliveryStatus();
 }
@@ -1311,6 +1339,7 @@ const kindNames = {
   render: "制作成片",
   voice: "单条重新配音",
   voice_all: "批量补齐配音",
+  publish_bilibili: "投稿到 B 站",
 };
 const stepNames = {
   collect: "采集日报",
@@ -1320,6 +1349,9 @@ const stepNames = {
   render: "合成画面与字幕",
   verify: "校验成片",
   titles: "生成发布标题与简介",
+  check: "校验凭据与素材",
+  upload: "上传视频并提交稿件",
+  finalize: "合集归档与记录",
 };
 const states = {
   pending: "待执行",
@@ -1331,6 +1363,9 @@ const states = {
 };
 
 const taskName = (task) => {
+  if (task.kind === "publish_bilibili") {
+    return "投稿到 B 站" + (task.publish?.title ? "：" + task.publish.title.slice(0, 22) : "");
+  }
   const ids = task.targets || (task.target ? [task.target] : []);
   return (kindNames[task.kind] || "旧版任务") + (ids.length ? "：" + ids.map((id) => profile(id)?.label || id).join("、") : task.lang === "en" ? "（英文）" : "");
 };
@@ -1551,8 +1586,25 @@ function paintTasks(force = false) {
 
   const actions = node("div", "task-actions");
   const result = task.result;
+  if (result?.season_warning)
+    detail.append(node("p", "task-sub", "合集提示：" + result.season_warning));
   for (const [key, message] of Object.entries(result?.failures || {}))
     detail.append(node("p", "task-error-detail", `${stepName(key)}：${message}`));
+  if (task.kind === "publish_bilibili" && result?.url) {
+    const link = node("a", "btn primary compact", `打开 B 站稿件 (${result.bvid || "查看"})`);
+    link.href = result.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    actions.append(link);
+  }
+  if (task.kind === "publish_bilibili" && result?.edition) {
+    actions.append(button("回到出片台", async () => {
+      selectedTarget = "bilibili";
+      descMode = "long";
+      mode = "film";
+      await reload(result.edition, true);
+    }));
+  }
   const films = Object.keys(result?.deliveries || {});
   if (result?.film) films.push(result.target || (result.lang === "en" ? "youtube" : "bilibili"));
   for (const key of films) {
@@ -1657,7 +1709,8 @@ async function syncTasks() {
     }
     if (finished.length) {
       const task = finished[0];
-      notice(task.state === "done" ? "制作任务已完成" : task.error || "任务已取消");
+      const doneMsg = task.kind === "publish_bilibili" ? "B 站投稿已完成" : "制作任务已完成";
+      notice(task.state === "done" ? doneMsg : task.error || "任务已取消");
     }
   }
 }
@@ -1771,6 +1824,602 @@ async function openLogs() {
 }
 $("open-logs").onclick = attempt(openLogs);
 $("refresh-logs").onclick = attempt(loadLogs);
+
+/* ===== Bilibili Publish Modal ===== */
+let biliStatusCache = null;
+
+function defaultScheduleLocalValue() {
+  const target = new Date(Date.now() + 5 * 3600 * 1000);
+  const roundedMs = Math.ceil(target.getTime() / (15 * 60 * 1000)) * 15 * 60 * 1000;
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(roundedMs));
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
+}
+
+function paintBilibiliReleaseCard(p, item, film) {
+  const btn = $("publish-bilibili-btn");
+  const cardBtn = $("publish-card-bili-btn");
+  const badge = $("bilibili-published-badge");
+  const isBili = p?.id === "bilibili";
+  btn.hidden = !(isBili && Boolean(film));
+  cardBtn.hidden = !(isBili && Boolean(film));
+  badge.replaceChildren();
+  const pub = isBili ? item?.published : null;
+  if (!pub) {
+    badge.hidden = true;
+    return;
+  }
+  badge.hidden = false;
+  const modeMap = { only_self: "仅自己可见", scheduled: "定时发布", public: "立即公开" };
+  const head = node("div", "publish-receipt-head");
+  head.append(node("strong", "", "已投稿 B 站"));
+  if (pub.url) {
+    const link = node("a", "ext-link", pub.bvid || "查看稿件");
+    link.href = pub.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    head.append(link);
+  } else if (pub.bvid) {
+    head.append(node("span", "meta-pill", pub.bvid));
+  }
+  head.append(node("span", "meta-pill", modeMap[pub.publish_mode] || pub.publish_mode));
+  const matchVer = film?.version || film?.url?.match(/\/film\/([a-f0-9]{24}|original)\//)?.[1];
+  if (matchVer && pub.render_version && matchVer !== pub.render_version) {
+    head.append(node("span", "status-pill dirty", "旧成片版本"));
+  }
+  badge.append(head);
+  const subParts = [];
+  if (pub.published_at) subParts.push(timestamp(pub.published_at));
+  if (pub.dtime) {
+    subParts.push(
+      "定时 " +
+        new Date(pub.dtime * 1000).toLocaleString("zh-CN", {
+          timeZone: "Asia/Shanghai",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }),
+    );
+  }
+  if (pub.season_added && pub.section_id) subParts.push(`已入合集 ${pub.section_id}`);
+  if (subParts.length) badge.append(node("small", "", subParts.join(" · ")));
+}
+
+function updateBiliCounters() {
+  $("bili-title-count").textContent = Array.from($("bili-title").value).length + " / 80";
+  $("bili-desc-count").textContent = Array.from($("bili-desc").value).length + " / 2000";
+}
+
+function selectBiliMode(nextMode) {
+  const modeVal = ["only_self", "scheduled", "public"].includes(nextMode) ? nextMode : "only_self";
+  $("bili-publish-mode").value = modeVal;
+  document.querySelectorAll(".bili-mode-pill").forEach((pill) => {
+    const active = pill.dataset.biliMode === modeVal;
+    pill.classList.toggle("active", active);
+    pill.setAttribute("aria-checked", String(active));
+  });
+  $("bili-schedule-row").hidden = modeVal !== "scheduled";
+  if (modeVal === "scheduled" && !$("bili-schedule").value) {
+    $("bili-schedule").value = defaultScheduleLocalValue();
+  }
+}
+
+function syncBiliCopyright() {
+  $("bili-source-row").hidden = $("bili-copyright").value !== "2";
+}
+
+function syncBiliTidSelect() {
+  const val = String($("bili-tid").value || "").trim();
+  const hasOpt = Array.from($("bili-tid-select").options).some((opt) => opt.value === val);
+  $("bili-tid-select").value = hasOpt ? val : "custom";
+}
+
+let biliQrTimer = null;
+let biliQrActivePrefix = null;
+let biliSeasonsCache = [];
+
+function stopBiliQrPolling() {
+  if (biliQrTimer) {
+    clearTimeout(biliQrTimer);
+    biliQrTimer = null;
+  }
+}
+
+function hideBiliQrBoxes() {
+  for (const prefix of ["bili", "env-bili"]) {
+    $(prefix + "-qr-box").hidden = true;
+    $(prefix + "-qr-img").removeAttribute("src");
+    $(prefix + "-qr-msg").textContent = "";
+  }
+  biliQrActivePrefix = null;
+}
+
+function showBiliQrBox(prefix, qrDataUrl, message) {
+  biliQrActivePrefix = prefix;
+  const box = $(prefix + "-qr-box");
+  const img = $(prefix + "-qr-img");
+  const msg = $(prefix + "-qr-msg");
+  box.hidden = false;
+  if (qrDataUrl) {
+    img.src = qrDataUrl;
+    img.hidden = false;
+  } else {
+    img.removeAttribute("src");
+    img.hidden = true;
+  }
+  msg.textContent = message || "";
+}
+
+async function cancelBiliQrLogin() {
+  stopBiliQrPolling();
+  hideBiliQrBoxes();
+  try {
+    const res = await api("bilibili/login/cancel", "POST");
+    if (res?.status) {
+      renderBiliStatus(res.status);
+      renderEnvBiliStatus(res.status);
+    }
+  } catch {}
+}
+
+async function startBiliQrLogin(prefix) {
+  stopBiliQrPolling();
+  hideBiliQrBoxes();
+  if (prefix === "bili") $("bili-error").hidden = true;
+  showBiliQrBox(prefix, "", "正在向 B 站请求登录二维码…");
+  try {
+    const started = await api("bilibili/login/start", "POST");
+    showBiliQrBox(prefix, started.qr_data_url, started.message || "请使用手机 B 站 App 扫码确认");
+    const pollQr = async () => {
+      if (biliQrActivePrefix !== prefix) return;
+      try {
+        const res = await api("bilibili/login/status");
+        if (biliQrActivePrefix !== prefix) return;
+        if (res.state === "waiting") {
+          biliQrTimer = setTimeout(pollQr, 1500);
+          return;
+        }
+        stopBiliQrPolling();
+        if (res.status) {
+          renderBiliStatus(res.status);
+          renderEnvBiliStatus(res.status);
+        }
+        if (res.state === "done") {
+          hideBiliQrBoxes();
+          await refreshEnvCardsOnly();
+          notice("B 站扫码登录成功");
+        } else {
+          showBiliQrBox(prefix, "", res.message || "扫码未完成，请重试");
+        }
+      } catch (e) {
+        stopBiliQrPolling();
+        showBiliQrBox(prefix, "", e.message || "检测扫码状态失败");
+      }
+    };
+    biliQrTimer = setTimeout(pollQr, 1500);
+  } catch (e) {
+    hideBiliQrBoxes();
+    if (prefix === "bili") {
+      $("bili-error").textContent = e.message;
+      $("bili-error").hidden = false;
+    } else {
+      notice(e.message);
+    }
+  }
+}
+
+async function installBiliupFromUi(btn) {
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>正在下载安装…';
+  if ($("bili-error")) $("bili-error").hidden = true;
+  try {
+    const res = await api("bilibili/install", "POST");
+    if (res.status) {
+      renderBiliStatus(res.status);
+      renderEnvBiliStatus(res.status);
+    }
+    await refreshEnvCardsOnly();
+    notice("biliup 安装完成");
+  } catch (e) {
+    if ($("bilibili-dialog").open) {
+      $("bili-error").textContent = e.message;
+      $("bili-error").hidden = false;
+    } else {
+      notice(e.message);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
+}
+
+function populateBiliSeasons(items) {
+  biliSeasonsCache = Array.isArray(items) ? items : [];
+  const sel = $("bili-season-select");
+  sel.replaceChildren();
+  const noneOpt = document.createElement("option");
+  noneOpt.value = "";
+  noneOpt.textContent = "不加入合集";
+  sel.append(noneOpt);
+  for (const item of biliSeasonsCache) {
+    const opt = document.createElement("option");
+    opt.value = String(item.section_id);
+    opt.textContent = item.label || `${item.season_name} / ${item.section_name} (${item.section_id})`;
+    sel.append(opt);
+  }
+  const customOpt = document.createElement("option");
+  customOpt.value = "custom";
+  customOpt.textContent = "自定义小节 ID…";
+  sel.append(customOpt);
+  syncBiliSeasonSelect();
+}
+
+function syncBiliSeasonSelect() {
+  const raw = $("bili-section-id").value.trim();
+  if (!raw) {
+    $("bili-season-select").value = "";
+    return;
+  }
+  const hasOpt = Array.from($("bili-season-select").options).some((opt) => opt.value === raw);
+  $("bili-season-select").value = hasOpt ? raw : "custom";
+}
+
+async function loadBiliSeasons({ silent = false } = {}) {
+  const btn = $("bili-load-seasons");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "读取中…";
+  try {
+    const res = await api("bilibili/seasons");
+    populateBiliSeasons(res.items || []);
+    if (!silent) {
+      notice(
+        res.items?.length
+          ? `已加载 ${res.items.length} 个合集小节`
+          : "当前账号下暂无合集小节",
+      );
+    }
+  } catch (e) {
+    if (!silent) {
+      $("bili-error").textContent = e.message;
+      $("bili-error").hidden = false;
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+function renderEnvBiliStatus(st) {
+  biliStatusCache = st;
+  const pill = $("env-bili-pill");
+  const detail = $("env-bili-detail");
+  pill.className = "status-pill";
+  if (st.ready) {
+    pill.classList.add("ready");
+    pill.textContent = st.cookies?.mid_masked ? `已登录 ${st.cookies.mid_masked}` : "已就绪";
+    const exp = st.cookies?.expires_at ? ` · 有效期至 ${st.cookies.expires_at.slice(0, 10)}` : "";
+    detail.textContent = `${st.binary?.version || "biliup"} 已就绪${exp} · 默认模式：${st.config?.publish_mode === "only_self" ? "仅自己可见" : st.config?.publish_mode || "only_self"}`;
+  } else if (!st.binary?.installed) {
+    pill.classList.add("dirty");
+    pill.textContent = "未安装";
+    detail.textContent = "尚未安装 biliup 上传工具，点击下方按钮可一键下载安装到项目目录。";
+  } else {
+    pill.classList.add("dirty");
+    pill.textContent = "未登录";
+    detail.textContent = `已安装 ${st.binary?.version || "biliup"}，请点击下方按钮直接在浏览器内扫码登录 B 站。`;
+  }
+  $("env-bili-install").hidden = Boolean(st.binary?.installed);
+  $("env-bili-qr").hidden = !st.binary?.installed;
+  $("env-bili-qr").textContent = st.ready ? "重新扫码登录" : "扫码登录 B 站";
+  $("env-bili-renew").hidden = !st.cookies?.exists;
+  $("env-bili-logout").hidden = !st.cookies?.exists;
+}
+
+function renderBiliStatus(st) {
+  biliStatusCache = st;
+  const pill = $("bili-auth-pill");
+  const setup = $("bili-setup-box");
+  pill.className = "status-pill";
+  if (st.ready) {
+    pill.classList.add("ready");
+    pill.textContent = st.cookies?.mid_masked ? `已登录 ${st.cookies.mid_masked}` : "已就绪";
+    setup.hidden = true;
+    hideBiliQrBoxes();
+  } else if (!st.binary?.installed) {
+    pill.classList.add("dirty");
+    pill.textContent = "未安装 biliup";
+    setup.hidden = false;
+    $("bili-setup-msg").textContent = "尚未检测到 biliup 上传工具，可直接点击下方按钮一键安装，或展开终端命令手动操作：";
+  } else {
+    pill.classList.add("dirty");
+    pill.textContent = "未登录 B 站";
+    setup.hidden = false;
+    $("bili-setup-msg").textContent = `已安装 ${st.binary.version || "biliup"}，点击「浏览器内扫码登录」即可完成 B 站账号授权：`;
+  }
+  $("bili-install-btn").hidden = Boolean(st.binary?.installed);
+  $("bili-start-qr-btn").hidden = !st.binary?.installed || Boolean(st.ready);
+  $("bili-submit").disabled = !st.ready || pending;
+
+  const tidSel = $("bili-tid-select");
+  const curTid = $("bili-tid").value;
+  tidSel.replaceChildren();
+  for (const part of st.partitions || []) {
+    const opt = document.createElement("option");
+    opt.value = String(part.tid);
+    opt.textContent = `${part.label} (${part.tid})`;
+    tidSel.append(opt);
+  }
+  const customOpt = document.createElement("option");
+  customOpt.value = "custom";
+  customOpt.textContent = "自定义分区 ID…";
+  tidSel.append(customOpt);
+  if (curTid) syncBiliTidSelect();
+
+  const lineLabels = {
+    auto: "自动测速（推荐）",
+    bda2: "百度 bda2",
+    bldsa: "B 站自建 bldsa",
+    tx: "腾讯 tx",
+    txa: "腾讯 txa",
+    alia: "阿里 alia",
+    akbd: "akbd",
+    estx: "estx",
+  };
+  const lineSel = $("bili-line");
+  const prevLine = lineSel.value;
+  lineSel.replaceChildren();
+  for (const l of st.lines || ["auto", "bda2", "bldsa", "tx"]) {
+    const opt = document.createElement("option");
+    opt.value = l;
+    opt.textContent = lineLabels[l] || l;
+    lineSel.append(opt);
+  }
+  if (prevLine) lineSel.value = prevLine;
+}
+
+document.querySelectorAll(".bili-mode-pill").forEach((pill) => {
+  pill.onclick = () => selectBiliMode(pill.dataset.biliMode);
+});
+$("bili-title").oninput = updateBiliCounters;
+$("bili-desc").oninput = updateBiliCounters;
+$("bili-copyright").onchange = syncBiliCopyright;
+$("bili-tid-select").onchange = () => {
+  if ($("bili-tid-select").value !== "custom") {
+    $("bili-tid").value = $("bili-tid-select").value;
+  }
+};
+$("bili-tid").oninput = syncBiliTidSelect;
+$("bili-season-select").onchange = () => {
+  const val = $("bili-season-select").value;
+  if (val === "") {
+    $("bili-section-id").value = "";
+  } else if (val !== "custom") {
+    $("bili-section-id").value = val;
+  }
+};
+$("bili-section-id").oninput = syncBiliSeasonSelect;
+$("bili-load-seasons").onclick = () => loadBiliSeasons({ silent: false });
+$("bili-install-btn").onclick = () => installBiliupFromUi($("bili-install-btn"));
+$("bili-start-qr-btn").onclick = () => startBiliQrLogin("bili");
+$("bili-cancel-qr-btn").onclick = cancelBiliQrLogin;
+$("env-bili-install").onclick = () => installBiliupFromUi($("env-bili-install"));
+$("env-bili-qr").onclick = () => startBiliQrLogin("env-bili");
+$("env-bili-qr-cancel").onclick = cancelBiliQrLogin;
+$("env-bili-renew").onclick = attempt(async () => {
+  const res = await api("bilibili/renew", "POST");
+  if (res.status) renderEnvBiliStatus(res.status);
+  await refreshEnvCardsOnly();
+  notice(res.message || (res.ok ? "B 站登录态有效" : "登录态刷新失败"));
+});
+$("env-bili-logout").onclick = attempt(async () => {
+  const res = await api("bilibili/logout", "POST");
+  if (res.status) {
+    renderEnvBiliStatus(res.status);
+    renderBiliStatus(res.status);
+  }
+  await refreshEnvCardsOnly();
+  notice("已退出本地 B 站登录态");
+});
+$("bilibili-dialog").addEventListener("close", () => {
+  if (biliQrTimer || biliQrActivePrefix === "bili") cancelBiliQrLogin();
+});
+$("env-dialog").addEventListener("close", () => {
+  if (biliQrTimer || biliQrActivePrefix === "env-bili") cancelBiliQrLogin();
+});
+
+$("bili-copy-install").onclick = async () => {
+  await copyText("./factory bilibili install", "已复制安装命令");
+  $("bili-copy-install").textContent = "已复制";
+  setTimeout(() => ($("bili-copy-install").textContent = "复制"), 1800);
+};
+$("bili-copy-login").onclick = async () => {
+  await copyText("./factory bilibili login", "已复制登录命令");
+  $("bili-copy-login").textContent = "已复制";
+  setTimeout(() => ($("bili-copy-login").textContent = "复制"), 1800);
+};
+
+$("bili-refresh-status").onclick = async () => {
+  const errEl = $("bili-error");
+  errEl.hidden = true;
+  try {
+    if (biliStatusCache?.cookies?.exists) {
+      const res = await api("bilibili/renew", "POST");
+      renderBiliStatus(res.status);
+      if (res.ok) {
+        notice(res.message || "登录态已刷新");
+      } else {
+        errEl.textContent = res.message || "登录态刷新失败";
+        errEl.hidden = false;
+      }
+    } else {
+      const st = await api("bilibili/status");
+      renderBiliStatus(st);
+      if (!st.ready) {
+        $("bili-setup-msg").textContent = st.binary?.installed
+          ? `已检测到 ${st.binary.version || "biliup"}，请点击「浏览器内扫码登录」完成授权：`
+          : "仍未检测到 biliup，可点击下方按钮一键安装或查看终端命令：";
+      }
+    }
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.hidden = false;
+  }
+};
+
+async function openBilibiliDialog() {
+  if (!edition || !delivery("bilibili")?.film) return;
+  const st = await api("bilibili/status");
+  const info = delivery("bilibili");
+  const pack = info?.publish;
+  const ch = activeChannel();
+  $("bili-error").hidden = true;
+  $("bili-title").value = (
+    pack?.selected ||
+    pack?.titles?.[0]?.title ||
+    `${edition.date} ${ch.label}`
+  ).slice(0, 80);
+  $("bili-desc").value = ($("publish-desc").value.trim() || currentDescription(pack) || "").slice(0, 2000);
+  $("bili-tags").value = (pack?.tags || []).join(", ");
+
+  const cfg = st.config || {};
+  $("bili-tid").value = String(cfg.tid || 231);
+  renderBiliStatus(st);
+  syncBiliTidSelect();
+  $("bili-include-chapters").checked = cfg.include_chapters !== false;
+  selectBiliMode(cfg.publish_mode || "only_self");
+  $("bili-schedule").value = defaultScheduleLocalValue();
+  $("bili-dynamic").value = cfg.dynamic_template || "";
+  $("bili-copyright").value = String(cfg.copyright || 1);
+  syncBiliCopyright();
+  $("bili-source").value = cfg.source || "";
+  $("bili-submit-mode").value = cfg.submit || "web";
+  $("bili-line").value = cfg.line || "auto";
+  $("bili-limit").value = String(cfg.limit || 3);
+  $("bili-tid-v2").value = cfg.tid_v2 ? String(cfg.tid_v2) : "";
+  $("bili-section-id").value = cfg.section_id ? String(cfg.section_id) : "";
+  populateBiliSeasons(biliSeasonsCache);
+  $("bili-no-reprint").checked = cfg.no_reprint !== false;
+  $("bili-extra-fields").value = cfg.extra_fields || "";
+  updateBiliCounters();
+
+  const pub = info?.published;
+  const curVer = info?.film?.version || info?.film?.url?.match(/\/film\/([a-f0-9]{24}|original)\//)?.[1];
+  const isDup = Boolean(pub && (!curVer || !pub.render_version || pub.render_version === curVer));
+  $("bili-dup-banner").hidden = !isDup;
+  $("bili-force").checked = false;
+  if (isDup) {
+    $("bili-dup-text").textContent = `当前成片版本已投稿至 B 站（${pub.bvid || "已有记录"}）。重复提交前请确认：`;
+  }
+  $("bilibili-dialog").showModal();
+  if (st.ready && !biliSeasonsCache.length) {
+    loadBiliSeasons({ silent: true });
+  }
+}
+
+$("publish-bilibili-btn").onclick = attempt(openBilibiliDialog);
+$("publish-card-bili-btn").onclick = attempt(openBilibiliDialog);
+
+function readBiliSharedFields() {
+  const tid = Number($("bili-tid").value);
+  if (!Number.isFinite(tid) || tid < 1) throw Error("请填写有效的分区 ID");
+  const tidV2Raw = $("bili-tid-v2").value.trim();
+  const secRaw = $("bili-section-id").value.trim();
+  return {
+    tid: Math.trunc(tid),
+    tid_v2: tidV2Raw ? Math.trunc(Number(tidV2Raw)) : null,
+    copyright: Number($("bili-copyright").value) === 2 ? 2 : 1,
+    source: $("bili-source").value.trim(),
+    submit: $("bili-submit-mode").value || "web",
+    line: $("bili-line").value || "auto",
+    limit: Math.min(8, Math.max(1, Number($("bili-limit").value) || 3)),
+    publish_mode: $("bili-publish-mode").value || "only_self",
+    no_reprint: $("bili-no-reprint").checked,
+    include_chapters: $("bili-include-chapters").checked,
+    desc_mode: descMode === "short" ? "short" : "long",
+    section_id: secRaw ? Math.trunc(Number(secRaw)) : null,
+    extra_fields: $("bili-extra-fields").value.trim(),
+  };
+}
+
+$("bili-save-config").onclick = async () => {
+  const errEl = $("bili-error");
+  errEl.hidden = true;
+  try {
+    const base = readBiliSharedFields();
+    const saved = await api("bilibili/config", "PUT", {
+      ...base,
+      dynamic_template: $("bili-dynamic").value.trim(),
+    });
+    if (biliStatusCache) biliStatusCache.config = saved;
+    const btn = $("bili-save-config");
+    btn.textContent = "已保存默认配置 ✓";
+    setTimeout(() => {
+      if (btn.textContent === "已保存默认配置 ✓") btn.textContent = "保存为默认配置";
+    }, 2200);
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.hidden = false;
+  }
+};
+
+$("bilibili-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const errEl = $("bili-error");
+  errEl.hidden = true;
+  try {
+    if (!edition) throw Error("请先选择期号");
+    const base = readBiliSharedFields();
+    let dtime = null;
+    if (base.publish_mode === "scheduled") {
+      const schedVal = $("bili-schedule").value;
+      if (!schedVal) throw Error("请选择定时发布时间");
+      const ms = Date.parse(schedVal + ":00+08:00");
+      if (Number.isNaN(ms)) throw Error("定时发布时间格式无效");
+      dtime = Math.floor(ms / 1000);
+      if (dtime < Math.floor(Date.now() / 1000) + 4 * 3600 + 60) {
+        throw Error("定时发布时间必须晚于当前时间至少 4 小时");
+      }
+    }
+    const tags = $("bili-tags").value
+      .split(/[,，\n]+/)
+      .map((t) => t.trim().replace(/^#+/, "").trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    const publish = {
+      ...base,
+      title: $("bili-title").value.trim(),
+      desc: $("bili-desc").value.trim(),
+      tags: tags.length ? tags : null,
+      dtime,
+      dynamic: $("bili-dynamic").value.trim(),
+      force: $("bili-force").checked,
+    };
+    const task = await api("jobs", "POST", {
+      kind: "publish_bilibili",
+      edition: edition.id,
+      target: "bilibili",
+      channel: currentChannel,
+      publish,
+    });
+    $("bilibili-dialog").close();
+    await focusTask(task);
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.hidden = false;
+  }
+};
 
 /* ===== Program Settings Modal ===== */
 const turnPreview = new Audio();
@@ -1915,12 +2564,7 @@ function renderDiskSummary(d) {
   }
 }
 
-$("env-button").onclick = attempt(async () => {
-  const [rows, rt, disk] = await Promise.all([
-    api("environment"),
-    api("settings/runtime"),
-    api("maintenance/disk"),
-  ]);
+function paintEnvCards(rows) {
   const el = $("environment-list");
   el.replaceChildren();
   for (const row of rows) {
@@ -1941,6 +2585,25 @@ $("env-button").onclick = attempt(async () => {
     );
     el.append(card);
   }
+}
+
+async function refreshEnvCardsOnly() {
+  if (!$("env-dialog").open) return;
+  try {
+    paintEnvCards(await api("environment"));
+  } catch {}
+}
+
+$("env-button").onclick = attempt(async () => {
+  hideBiliQrBoxes();
+  const [rows, rt, disk, biliSt] = await Promise.all([
+    api("environment"),
+    api("settings/runtime"),
+    api("maintenance/disk"),
+    api("bilibili/status"),
+  ]);
+  paintEnvCards(rows);
+  renderEnvBiliStatus(biliSt);
   $("rt-model").value = rt.magpie_model || "";
   $("rt-effort").value = rt.magpie_reasoning_effort || "off";
   $("rt-encoder").value = rt.video_encoder || "auto";

@@ -106,6 +106,47 @@ def main():
     titler.add_argument("--style", default="", help="额外风格偏好，例如：偏B站硬核、YouTube tech deep-dive")
     titler.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
     titler.add_argument("--output-dir", type=Path, default=None)
+
+    bili_cmd = sub.add_parser("bilibili", help="管理 B 站投稿工具 biliup 与登录态")
+    bili_sub = bili_cmd.add_subparsers(dest="bilibili_action", required=True)
+    bili_status_cmd = bili_sub.add_parser("status", help="查看 biliup 工具、登录状态与频道默认投稿配置")
+    bili_status_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    bili_status_cmd.add_argument("--output-dir", type=Path, default=None)
+    bili_status_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
+    bili_install_cmd = bili_sub.add_parser("install", help="自动下载并安装 biliup 到项目 .tools/bin/")
+    bili_install_cmd.add_argument("--version", default=None, help="指定 Release 版本号（如 v1.3.8），默认下载最新版")
+    bili_login_cmd = bili_sub.add_parser("login", help="扫码或短信登录 B 站并保存 cookies.json")
+    bili_login_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
+    bili_renew_cmd = bili_sub.add_parser("renew", help="验证并续期 B 站登录凭据")
+    bili_renew_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
+    bili_seasons_cmd = bili_sub.add_parser("seasons", help="列出当前账号下的 B 站合集与小节 ID")
+    bili_seasons_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
+
+    pub_cmd = sub.add_parser("publish", help="将已制作完成的成片自动投稿到目标平台（目前支持 B 站）")
+    pub_cmd.add_argument("edition", nargs="?", type=Path, help="期号目录路径，默认自动选择最新一期")
+    pub_cmd.add_argument("--target", choices=["bilibili"], default="bilibili", help="目标平台（默认 bilibili）")
+    pub_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="指定频道（默认 ai）")
+    pub_cmd.add_argument("--output-dir", type=Path, default=None)
+    pub_cmd.add_argument("--cookies", type=Path, default=None, help="自定义 cookies.json 路径")
+    pub_cmd.add_argument("--title", default=None, help="覆盖投稿标题（默认使用审定选中的发布标题）")
+    pub_cmd.add_argument("--desc", default=None, help="覆盖视频简介")
+    pub_cmd.add_argument("--desc-mode", choices=["long", "short"], default=None, help="使用详细版或精简版简介")
+    pub_cmd.add_argument("--tags", default=None, help="覆盖标签（英文逗号分隔，最多 10 个）")
+    pub_cmd.add_argument("--tid", type=int, default=None, help="覆盖 B 站分区 ID")
+    pub_cmd.add_argument("--tid-v2", type=int, default=None, help="指定新版分区 tid_v2")
+    pub_cmd.add_argument("--copyright", type=int, choices=[1, 2], default=None, help="1-自制，2-转载")
+    pub_cmd.add_argument("--source", default=None, help="转载来源 URL（--copyright 2 时必填）")
+    pub_cmd.add_argument("--mode", dest="publish_mode", choices=["only_self", "scheduled", "public"], default=None, help="发布可见模式（默认 only_self 仅自己可见）")
+    pub_cmd.add_argument("--schedule", default=None, help="定时发布时间（支持 +5h / 2026-12-08 20:00 / 10位时间戳）")
+    pub_cmd.add_argument("--dynamic", default=None, help="同步发布的空间动态文案")
+    pub_cmd.add_argument("--line", default=None, help="指定上传线路（如 auto / bda2 / bldsa / tx）")
+    pub_cmd.add_argument("--submit", choices=["web", "app", "b-cut-android"], default=None, help="提交接口（默认 web）")
+    pub_cmd.add_argument("--limit", type=int, default=None, help="单文件上传并发数（1-8）")
+    pub_cmd.add_argument("--section-id", type=int, default=None, help="投稿完成后自动加入的合集小节 ID")
+    pub_cmd.add_argument("--no-chapters", action="store_true", help="不在简介末尾自动附带章节时间轴")
+    pub_cmd.add_argument("--extra-fields", default=None, help="透传给 biliup 的扩展 JSON 参数")
+    pub_cmd.add_argument("--force", action="store_true", help="即使当前成片已有投稿记录也强制再次投稿")
+    pub_cmd.add_argument("--dry-run", action="store_true", help="仅校验参数并打印最终执行的 biliup 命令，不实际上传")
     edition_cmd = sub.add_parser("edition", help="按频道制作日报（支持 ai / hardtech 等多频道）")
     edition_cmd.add_argument("--channel", choices=list(CHANNELS), default="ai", help="选择资讯频道（默认 ai）")
     edition_cmd.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
@@ -172,6 +213,158 @@ def main():
     if args.command == "ui":
         from local_editor import serve
         return serve(resolve_channel_dir(args.channel, args.output_dir), args.port)
+    if args.command == "bilibili":
+        from bilibili_publish import (
+            bilibili_status,
+            install_biliup,
+            list_biliup_seasons,
+            renew_biliup_login,
+            run_biliup_login,
+        )
+
+        if args.bilibili_action == "install":
+            installed = install_biliup(version=args.version)
+            from bilibili_publish import biliup_version
+
+            print(f"已安装 biliup：{installed} ({biliup_version(installed)})")
+            return
+        if args.bilibili_action == "login":
+            code = run_biliup_login(cookies_path=args.cookies)
+            if code != 0:
+                raise SystemExit(code)
+            return
+        if args.bilibili_action == "renew":
+            res = renew_biliup_login(cookies_path=args.cookies)
+            print(res["message"])
+            if not res["ok"]:
+                raise SystemExit(1)
+            return
+        if args.bilibili_action == "seasons":
+            out = list_biliup_seasons(cookies_path=args.cookies)
+            print(out or "当前账号下暂无合集")
+            return
+        out_dir = resolve_channel_dir(args.channel, args.output_dir).resolve()
+        st = bilibili_status(out_dir, channel=args.channel, cookies_path=args.cookies)
+        b_info = st["binary"]
+        c_info = st["cookies"]
+        cfg = st["config"]
+        print("=== B 站自动投稿状态 ===")
+        print(f"biliup 工具: {'已安装 ' + b_info['version'] + ' (' + b_info['path'] + ')' if b_info['installed'] else '未安装（运行 ./factory bilibili install）'}")
+        if c_info["has_session"]:
+            acct = f"账号 {c_info['mid_masked']}" if c_info["mid_masked"] else "已登录"
+            exp = f"，有效期至 {c_info['expires_at']}" if c_info["expires_at"] else ""
+            print(f"登录凭据: 已就绪（{acct}{exp}，路径 {c_info['path']}）")
+        elif c_info["exists"]:
+            print(f"登录凭据: 文件异常或已失效（{c_info['path']}，建议运行 ./factory bilibili login）")
+        else:
+            print(f"登录凭据: 未登录（运行 ./factory bilibili login，保存路径 {c_info['path']}）")
+        print(
+            f"频道默认配置 [{args.channel}]: 分区 tid={cfg['tid']}"
+            + (f" / tid_v2={cfg['tid_v2']}" if cfg.get("tid_v2") else "")
+            + f"，模式={cfg['publish_mode']}，接口={cfg['submit']}，线路={cfg['line']}"
+            + (f"，合集小节={cfg['section_id']}" if cfg.get("section_id") else "")
+        )
+        return
+    if args.command == "publish":
+        import shlex
+        from bilibili_publish import parse_schedule_time, publish_to_bilibili
+        from local_editor import editions
+
+        out_dir = resolve_channel_dir(args.channel, args.output_dir).resolve()
+        folder = args.edition.resolve() if args.edition else None
+        if folder is None:
+            found = editions(out_dir)
+            if not found:
+                raise ValueError("尚未找到已生成的期号，请先运行 ./factory edition")
+            folder = found[0]
+        ch_root = (
+            args.output_dir.resolve()
+            if args.output_dir is not None
+            else (folder.parents[1] if args.edition is not None and len(folder.parents) >= 2 else out_dir)
+        )
+        req_dict: dict = {
+            "force": args.force,
+            "dry_run": args.dry_run,
+        }
+        if args.title is not None:
+            req_dict["title"] = args.title
+        if args.desc is not None:
+            req_dict["desc"] = args.desc
+        if args.desc_mode is not None:
+            req_dict["desc_mode"] = args.desc_mode
+        if args.tags is not None:
+            req_dict["tags"] = args.tags
+        if args.tid is not None:
+            req_dict["tid"] = args.tid
+        if args.tid_v2 is not None:
+            req_dict["tid_v2"] = args.tid_v2
+        if args.copyright is not None:
+            req_dict["copyright"] = args.copyright
+        if args.source is not None:
+            req_dict["source"] = args.source
+        if args.schedule is not None:
+            if args.publish_mode not in (None, "scheduled"):
+                raise ValueError("--schedule 仅能用于定时发布模式（--mode scheduled）")
+            req_dict["publish_mode"] = "scheduled"
+            req_dict["dtime"] = parse_schedule_time(args.schedule)
+        elif args.publish_mode is not None:
+            req_dict["publish_mode"] = args.publish_mode
+        if args.dynamic is not None:
+            req_dict["dynamic"] = args.dynamic
+        if args.line is not None:
+            req_dict["line"] = args.line
+        if args.submit is not None:
+            req_dict["submit"] = args.submit
+        if args.limit is not None:
+            req_dict["limit"] = args.limit
+        if args.section_id is not None:
+            req_dict["section_id"] = args.section_id
+        if args.no_chapters:
+            req_dict["include_chapters"] = False
+        if args.extra_fields is not None:
+            req_dict["extra_fields"] = args.extra_fields
+
+        result = publish_to_bilibili(
+            folder,
+            ch_root,
+            channel=args.channel,
+            req=req_dict,
+            cookies_path=args.cookies,
+        )
+        if result.get("dry_run"):
+            p = result["payload"]
+            print("=== B 站投稿 Dry-Run 预览 ===")
+            print(f"期号: {p['edition']} (成片版本 {p['render_version']})")
+            print(f"视频: {p['video_path']}")
+            if p["cover_path"]:
+                print(f"封面: {p['cover_path']}")
+            print(f"标题: {p['title']}")
+            print(f"分区: tid={p['tid']}" + (f" / tid_v2={p['tid_v2']}" if p.get("tid_v2") else ""))
+            print(f"标签: {', '.join(p['tags'])}")
+            print(
+                f"模式: {p['publish_mode']}"
+                + (
+                    f" (dtime={p['dtime']} / {datetime.fromtimestamp(p['dtime'], ZoneInfo('Asia/Shanghai')).strftime('%Y-%m-%d %H:%M:%S')})"
+                    if p.get("dtime")
+                    else ""
+                )
+            )
+            print(f"接口/线路: submit={p['submit']}, line={p['line']}, limit={p['limit']}")
+            print(f"简介:\n{p['desc']}")
+            print(f"\n执行命令:\n{shlex.join(result['command'])}")
+            return
+        print("B 站投稿已完成！")
+        print(f"标题: {result['title']}")
+        if result.get("bvid"):
+            print(f"BV号: {result['bvid']}")
+        if result.get("url"):
+            print(f"链接: {result['url']}")
+        print(f"模式: {result['publish_mode']}")
+        if result.get("season_added") and result.get("section_id"):
+            print(f"合集: 已加入小节 {result['section_id']}")
+        if result.get("season_warning"):
+            print(f"合集提示: {result['season_warning']}")
+        return
     if args.command == "cleanup":
         from maintenance import cleanup_storage
 
