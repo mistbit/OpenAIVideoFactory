@@ -17,7 +17,7 @@
 - **可视化本地 Web 控制台**：审稿改稿、语音试听、多频道 RSS/X 订阅、爆款发布文案，以及 B 站 `biliup` 一键投稿。
 - **本地优先、零供应商锁定**：OpenAI / Claude / Gemini / DeepSeek / Ollama 热切换，缓存与模型权重隔离在项目目录。
 
-
+欢迎 [提交 PR](https://github.com/mistbit/news-video-studio/pulls)，也欢迎加入 [QQ 交流群](#参与与交流) 一起聊用法、想法和合作。
 
 https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
 
@@ -276,13 +276,13 @@ node --check editor_ui/studio.js && node --check hex_evidence.cjs
 
 ---
 
-## 联系方式
+## 参与与交流
 
-如有使用问题、功能建议或交流合作，欢迎通过以下方式联系：
+欢迎 PR，也欢迎加群交流。修 bug、补文档、加频道数据源、改进出片效果都可以直接开 [Pull Request](https://github.com/mistbit/news-video-studio/pulls)；使用上的问题、功能想法，或改动较大想先对一下方案，进群聊就行。
 
+- **QQ 交流群**：`1019170429`（mistbit-ai 技术交流，扫码加入）
 - **邮箱**：[sherlock.yin1994@gmail.com](mailto:sherlock.yin1994@gmail.com)
 - **QQ**：546253846
-- **QQ 交流群**：`1019170429`（mistbit-ai 技术交流，扫码加入）
 
 <p align="left">
   <img src="docs/qq-group-qr.jpg" width="240" alt="mistbit-ai 技术交流 QQ 群二维码（群号 1019170429）" />
