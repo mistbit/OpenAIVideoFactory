@@ -277,3 +277,8 @@ node --check editor_ui/studio.js && node --check hex_evidence.cjs
 
 - **邮箱**：[sherlock.yin1994@gmail.com](mailto:sherlock.yin1994@gmail.com)
 - **QQ**：546253846
+- **QQ 交流群**：`1019170429`（mistbit-ai 技术交流，扫码加入）
+
+<p align="left">
+  <img src="docs/qq-group-qr.jpg" width="240" alt="mistbit-ai 技术交流 QQ 群二维码（群号 1019170429）" />
+</p>
