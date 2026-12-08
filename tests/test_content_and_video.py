@@ -98,10 +98,16 @@ class ContentAndVideoTests(unittest.TestCase):
         canvas = Image.new("RGB", (1080, 400))
         pen = ImageDraw.Draw(canvas)
         face = font(68, True, "zh")
-        headline = "英伟达占 SK 海力士台积电营收近两成"
-        raw_rows = wrap(pen, headline, face, 856)
-        rows = balanced_title(pen, headline, face, 856, raw_rows)
+        headline = "英伟达占 SK 海力士营收"
+        # Force a break inside the brand if its characters were separate tokens,
+        # independent of the font metrics available on each platform.
+        width = pen.textlength("英伟达占 SK 海力", font=face)
+        raw_rows = wrap(pen, headline, face, width)
+        rows = balanced_title(pen, headline, face, width, raw_rows)
         self.assertEqual(len(rows), 2)
+        self.assertEqual("".join(rows).replace(" ", ""), headline.replace(" ", ""))
+        self.assertTrue(all(pen.textlength(row, font=face) <= width for row in rows))
+        self.assertTrue(any("SK 海力士" in row for row in rows), rows)
         for row in rows:
             self.assertFalse(row.endswith("海力"), rows)
             self.assertFalse(row.startswith("士"), rows)
