@@ -14,7 +14,7 @@
 
 - **一次采编，三端出片**：B 站（16:9 中文完整版）· YouTube（16:9 英文独立口播版）· 抖音（9:16 竖屏前 3 条快讯）。
 - **Apple Silicon 原生加速 + 跨平台支持**：Mac 上本地运行 MLX Qwen3-TTS / 精准字幕对齐 / VideoToolbox 硬编；Linux / NAS / WSL2 支持一键安装或 Docker Compose。
-- **可视化本地 Web 控制台**：审稿改稿、语音试听、多频道 RSS/X 订阅、爆款发布文案，以及 B 站 `biliup` 一键投稿。
+- **可视化本地 Web 控制台**：审稿改稿、语音试听、多频道 RSS/X 订阅、爆款发布文案，以及 B 站一键投稿和 YouTube 私密上传。
 - **本地优先、零供应商锁定**：OpenAI / Claude / Gemini / DeepSeek / Ollama 热切换，缓存与模型权重隔离在项目目录。
 
 欢迎 [提交 PR](https://github.com/mistbit/news-video-studio/pulls)，也欢迎加入 [QQ 交流群](#参与与交流) 一起聊用法、想法和合作。
@@ -177,7 +177,7 @@ uv sync --frozen --extra mlx
 </details>
 
 <details>
-<summary>B 站自动投稿（biliup）与每日定时自动化（launchd）</summary>
+<summary>B 站投稿、YouTube 上传和每日定时制作</summary>
 
 ### B 站自动投稿
 
@@ -195,6 +195,17 @@ uv sync --frozen --extra mlx
 ```
 
 - 默认使用 `submit=web` 与 `only_self`（仅自己可见），方便核对 AI 生成自主声明后再公开；投稿回执记录在 `.editor/publishes/bilibili.json`，防止重复投稿同一渲染版本。
+
+### YouTube 私密上传
+
+首次配置需要自己的 Google Cloud 项目。启用 **YouTube Data API v3**，配置 Google OAuth 同意页面，然后创建类型为 **Web 应用**的 OAuth 客户端。若应用处于「测试」状态，把负责上传的 Google 账号添加为测试用户；测试模式的授权会过期，届时可从上传面板断开后重新连接。
+
+1. 在客户端的「已获授权的重定向 URI」中添加 `http://127.0.0.1:8740/api/youtube/oauth/callback`。如果使用其他端口或通过 HTTPS 访问，配置实际地址，确保浏览器访问地址、回调 URI 的协议、主机、端口完全一致。
+2. 在工作台的 `.env` 中填写 `STUDIO_YOUTUBE_CLIENT_ID` 和 `STUDIO_YOUTUBE_CLIENT_SECRET`，重启工作台。非默认地址再设置 `STUDIO_YOUTUBE_REDIRECT_URI`。Docker Compose 可直接读取宿主机 `.env` 中这三项；不要提交这些凭据。
+3. 在「出片与发布」选择当前的 **YouTube 成片**，点击「上传到 YouTube」。首次按提示连接有 YouTube 频道的 Google 账号，在 Google 授权页选择要上传的频道。回到上传面板确认标题，再点「上传为私密视频」。
+4. 工作台提交英文 MP4、标题、简介和标签，符合格式的章节会附在简介内，并尝试上传 JPG 封面。在任务中心查看进度，完成后可从回执打开 YouTube Studio 检查视频、受众和内容披露；独立 SRT 仍可从工作台下载，在 YouTube Studio 单独上传。工作台不会自动公开或定时发布 YouTube 视频。
+
+授权保存在本机缓存（默认 `.cache/youtube/oauth.json`），供该工作台的所有栏目共用。上传失败可在任务中心重试，后台会尝试续传原会话；同一成片版本有回执时不会再上传。如提示无法确认最后一段是否收到，请先到 YouTube Studio 核对。不要将没有内置鉴权的工作台直接暴露到公网。
 
 ### 每日定时制作（macOS `launchd`）
 

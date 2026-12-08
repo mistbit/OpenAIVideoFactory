@@ -343,6 +343,7 @@ function topmostOpenOverlayEl() {
     "logs-dialog",
     "coverage-dialog",
     "bilibili-dialog",
+    "youtube-dialog",
     "edition-dialog",
     "delivery-dialog",
   ];
@@ -364,6 +365,7 @@ function closeTopmostOverlay() {
     "logs-dialog",
     "coverage-dialog",
     "bilibili-dialog",
+    "youtube-dialog",
     "edition-dialog",
     "delivery-dialog",
   ];
@@ -389,6 +391,7 @@ function hasAnyOverlayOpen() {
     "logs-dialog",
     "coverage-dialog",
     "bilibili-dialog",
+    "youtube-dialog",
     "edition-dialog",
     "delivery-dialog",
   ].some(isOverlayOpen);
@@ -1050,6 +1053,9 @@ function clearEmptyEdition() {
   $("douyin-copy").value = "";
   $("douyin-publish").hidden = true;
   $("publish-card").hidden = true;
+  $("publish-youtube-btn").hidden = true;
+  $("youtube-published-badge").hidden = true;
+  $("youtube-published-badge").replaceChildren();
   $("publish-bilibili-btn").hidden = true;
   $("publish-card-bili-btn").hidden = true;
   $("bilibili-published-badge").hidden = true;
@@ -1212,7 +1218,7 @@ video.addEventListener("timeupdate", highlightActiveChapter);
 function targetStatus(p) {
   const item = delivery(p.id);
   const matches = (task) => {
-    if (task.kind === "publish_bilibili") return false;
+    if (["publish_bilibili", "publish_youtube"].includes(task.kind)) return false;
     const id = task.edition || task.result?.edition;
     return (
       (id ? id === edition?.id : task.day === (edition?.date || shanghaiToday())) &&
@@ -1317,6 +1323,7 @@ function paintDeliveryStatus() {
     `<span>${uploadingBili ? "投稿进行中…" : "投稿到 B 站"}</span>`;
   $("publish-card-bili-btn").disabled = $("publish-bilibili-btn").disabled;
   $("publish-card-bili-btn").innerHTML = $("publish-bilibili-btn").innerHTML;
+  paintYouTubeReleaseCard(p, delivery(), film, status);
 
   const staleTargets = edition
     ? targets.filter((t) => {
@@ -1959,6 +1966,7 @@ const kindNames = {
   voice: "单条重新配音",
   voice_all: "批量补齐配音",
   publish_bilibili: "投稿到 B 站",
+  publish_youtube: "上传到 YouTube",
 };
 const stepNames = {
   collect: "采集日报",
@@ -1970,7 +1978,7 @@ const stepNames = {
   titles: "生成发布标题与简介",
   check: "校验凭据与素材",
   upload: "上传视频并提交稿件",
-  finalize: "合集归档与记录",
+  finalize: "处理附加素材与记录",
 };
 const states = {
   pending: "待执行",
@@ -1982,6 +1990,10 @@ const states = {
 };
 
 const taskName = (task) => {
+  if (task.kind === "publish_youtube") {
+    const title = task.publish?.snippet?.title;
+    return "上传到 YouTube" + (title ? "：" + title.slice(0, 22) : "");
+  }
   if (task.kind === "publish_bilibili") {
     return "投稿到 B 站" + (task.publish?.title ? "：" + task.publish.title.slice(0, 22) : "");
   }
@@ -2278,10 +2290,14 @@ function paintTasks(force = false) {
     link.rel = "noopener noreferrer";
     actions.append(link);
   }
-  if (task.kind === "publish_bilibili" && result?.edition) {
+  if (task.kind === "publish_youtube" && result?.url) {
+    actions.append(youtubeStudioLink(result, "btn primary compact pill"));
+    if (result.thumbnail_warning) detail.append(node("p", "task-sub", result.thumbnail_warning));
+  }
+  if (["publish_bilibili", "publish_youtube"].includes(task.kind) && result?.edition) {
     actions.append(
       button("回到出片台", async () => {
-        selectedTarget = "bilibili";
+        selectedTarget = result.target || "bilibili";
         descMode = "long";
         mode = "film";
         await reload(result.edition, true);
@@ -2470,7 +2486,9 @@ async function syncTasks() {
     }
     if (finished.length) {
       const task = finished[0];
-      const doneMsg = task.kind === "publish_bilibili" ? "B 站投稿已完成" : "制作任务已完成";
+      const doneMsg = task.kind === "publish_youtube"
+        ? "YouTube 私密视频已上传"
+        : task.kind === "publish_bilibili" ? "B 站投稿已完成" : "制作任务已完成";
       notice(task.state === "done" ? doneMsg : task.error || "任务已取消");
     }
   }
@@ -2668,6 +2686,160 @@ $("logs-follow-toggle").onclick = attempt(async () => {
 $("copy-logs").onclick = attempt((e) =>
   copyText($("worker-logs").textContent, "已复制工作日志", e.currentTarget),
 );
+
+/* ===== YouTube Private Upload ===== */
+let youtubeDraft = null;
+
+function youtubeStudioLink(receipt, className) {
+  const link = node("a", className, "打开 YouTube Studio");
+  link.href = receipt.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function paintYouTubeReleaseCard(p, item, film, status) {
+  const btn = $("publish-youtube-btn");
+  const badge = $("youtube-published-badge");
+  const isYouTube = p.id === "youtube" && Boolean(film);
+  const receipt = isYouTube ? item.published : null;
+  const uploading = isYouTube && tasks.some(
+    (task) => live(task) && task.kind === "publish_youtube" && task.edition === edition?.id,
+  );
+  btn.hidden = !isYouTube || Boolean(receipt);
+  btn.disabled = Boolean(uploading || pending || status.busy || !film?.current || (isYouTube && unsaved("en")));
+  btn.title = isYouTube && (!film.current || unsaved("en")) ? "请先制作最新英文成片" : "";
+  btn.innerHTML = (uploading ? '<span class="spinner"></span>' : icon("upload")) +
+    `<span>${uploading ? "上传进行中…" : "上传到 YouTube"}</span>`;
+  badge.hidden = !receipt && !(isYouTube && item.publish_error);
+  badge.replaceChildren();
+  if (receipt) {
+    const head = node("div", "publish-receipt-head");
+    head.append(node("strong", "", "已上传为私密视频"), youtubeStudioLink(receipt, "ext-link"));
+    badge.append(head);
+    if (receipt.thumbnail_warning) badge.append(node("small", "", receipt.thumbnail_warning));
+  } else if (isYouTube && item.publish_error) {
+    badge.append(node("small", "", item.publish_error));
+  }
+}
+
+function showYouTubeError(message) {
+  $("youtube-error").textContent = message || "";
+  $("youtube-error").hidden = !message;
+}
+
+function paintYouTubeDrawer(draft) {
+  const { preview, auth, authUrl, busy } = draft;
+  $("youtube-preview").hidden = !preview;
+  if (preview) {
+    $("youtube-title").textContent = preview.snippet.title;
+    $("youtube-assets").textContent = `英文成片、简介、标签${preview.has_cover ? "和封面" : ""}`;
+    $("youtube-description").textContent = preview.snippet.description;
+    $("youtube-description-details").hidden = !preview.snippet.description;
+  }
+  $("youtube-auth-message").textContent = auth?.connected
+    ? "已连接 Google 账号。"
+    : authUrl ? "在新标签页完成 Google 授权，再回到这里。"
+      : auth?.message || (auth ? "上传前需要连接 Google 账号。" : "正在检查 Google 授权…");
+  $("youtube-connect").hidden = !auth?.configured || auth.connected;
+  $("youtube-connect").disabled = busy;
+  $("youtube-disconnect").hidden = !auth?.connected;
+  $("youtube-disconnect").disabled = busy;
+  $("youtube-refresh").hidden = !authUrl;
+  $("youtube-auth-link").hidden = !authUrl;
+  if (authUrl) $("youtube-auth-link").href = authUrl;
+  else $("youtube-auth-link").removeAttribute("href");
+  $("youtube-submit").disabled = !preview || !auth?.connected || busy;
+}
+
+async function refreshYouTubeAuth(draft) {
+  const auth = await api("youtube/status", "GET", null, draft.channel);
+  if (youtubeDraft !== draft || !isOverlayOpen("youtube-dialog")) return;
+  draft.auth = auth;
+  if (auth.connected) draft.authUrl = "";
+  paintYouTubeDrawer(draft);
+}
+
+$("publish-youtube-btn").onclick = attempt(async () => {
+  const film = delivery("youtube")?.film;
+  if (!edition || !film) return;
+  const draft = youtubeDraft = { edition: edition.id, version: film.version, channel: currentChannel };
+  showYouTubeError("");
+  paintYouTubeDrawer(draft);
+  openOverlay("youtube-dialog");
+  await Promise.all([
+    refreshYouTubeAuth(draft),
+    api(`youtube/preview/${draft.edition}?version=${draft.version}`, "GET", null, draft.channel).then((preview) => {
+      if (youtubeDraft !== draft || !isOverlayOpen("youtube-dialog")) return;
+      draft.preview = preview;
+      paintYouTubeDrawer(draft);
+    }),
+  ]).catch((e) => {
+    if (youtubeDraft === draft && isOverlayOpen("youtube-dialog")) showYouTubeError(e.message);
+  });
+});
+
+$("youtube-connect").onclick = attempt(async () => {
+  const draft = youtubeDraft;
+  if (!draft || draft.busy) return;
+  const tab = window.open("about:blank", "_blank");
+  if (tab) tab.opener = null;
+  draft.busy = true;
+  showYouTubeError("");
+  paintYouTubeDrawer(draft);
+  try {
+    const { url } = await api("youtube/oauth/start", "POST", null, draft.channel);
+    draft.authUrl = url;
+    if (tab && !tab.closed) tab.location.replace(url);
+  } catch (e) {
+    if (tab && !tab.closed) tab.close();
+    if (youtubeDraft === draft) showYouTubeError(e.message);
+  } finally {
+    draft.busy = false;
+    if (youtubeDraft === draft) paintYouTubeDrawer(draft);
+  }
+});
+
+$("youtube-refresh").onclick = attempt(() => refreshYouTubeAuth(youtubeDraft));
+window.addEventListener("focus", () => {
+  if (youtubeDraft?.authUrl && isOverlayOpen("youtube-dialog")) {
+    refreshYouTubeAuth(youtubeDraft).catch(() => {});
+  }
+});
+
+$("youtube-disconnect").onclick = attempt(async () => {
+  const draft = youtubeDraft;
+  const confirmed = await confirmAction({
+    title: "断开 YouTube 连接？",
+    description: "已上传的视频不会被删除。下次上传时，需要重新授权 Google 账号。",
+    confirmLabel: "断开连接",
+  });
+  if (!confirmed || youtubeDraft !== draft) return;
+  draft.auth = await api("youtube/oauth/disconnect", "POST", null, draft.channel);
+  paintYouTubeDrawer(draft);
+});
+
+$("youtube-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const draft = youtubeDraft;
+  if (!draft?.preview || !draft.auth?.connected || draft.busy) return;
+  draft.busy = true;
+  showYouTubeError("");
+  paintYouTubeDrawer(draft);
+  try {
+    const task = await api("jobs", "POST", {
+      kind: "publish_youtube", edition: draft.edition, version: draft.version,
+      publish: { preview_key: draft.preview.preview_key },
+    }, draft.channel);
+    if (youtubeDraft === draft) closeOverlay("youtube-dialog");
+    if (draft.channel === currentChannel) await focusTask(task);
+  } catch (e) {
+    if (youtubeDraft === draft) showYouTubeError(e.message);
+  } finally {
+    draft.busy = false;
+    if (youtubeDraft === draft) paintYouTubeDrawer(draft);
+  }
+};
 
 /* ===== Bilibili Publish Drawer ===== */
 let biliStatusCache = null;

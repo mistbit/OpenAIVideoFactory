@@ -7,6 +7,7 @@ import json
 import os
 import plistlib
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -16,14 +17,16 @@ import wave
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
 from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -35,6 +38,7 @@ import model_hub
 import sources_config
 import tts_backends
 import xnews
+import youtube_publish
 from bilibili_publish import (
     QR_LOGIN_MANAGER,
     BilibiliPublishConfig,
@@ -1091,6 +1095,11 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
                 bili_history = load_publish_history(folder)
                 deliveries[key]["published"] = bili_history[0] if bili_history else None
                 deliveries[key]["publish_history"] = bili_history[:10]
+            elif key == "youtube" and (rendered := deliveries[key].get("film")):
+                try:
+                    deliveries[key]["published"] = youtube_publish.get_receipt(folder, rendered["version"])
+                except youtube_publish.YouTubePublishError as exc:
+                    deliveries[key]["publish_error"] = str(exc)
 
         def evidence_items(s):
             items = (
@@ -1430,6 +1439,33 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         ch_store.wake()
         return task
 
+    def youtube_preview(folder, eid, version, ch_obj, ch_root):
+        if not script_path_for(folder, "en").is_file():
+            raise youtube_publish.YouTubePublishError("请先制作 YouTube 英文成片。")
+        brief = Brief.model_validate_json((folder / "brief.json").read_bytes())
+        order = [s.id for s in brief.stories]
+        script, _ = load_copy(folder, lang="en")
+        script = script.check_sources(brief)
+        plan = load_plan(folder, order, lang="en")
+        info = delivery_info(
+            folder, eid, TARGETS["youtube"], load_program(ch_root, channel=ch_obj.id),
+            (brief, script, plan, order), channel=ch_obj.id,
+        )
+        film = info.get("film")
+        if not film or film["version"] != version or not film["current"]:
+            raise youtube_publish.YouTubePublishError("YouTube 成片已过时或已更新，请重新制作或载入当前版本。")
+        _, cover, chapters = youtube_publish.render_assets(folder, version)
+        titles = titles_path_for(folder, "en")
+        if not titles.is_file():
+            raise youtube_publish.YouTubePublishError("请先生成英文发布标题与简介。")
+        pack = read(titles)
+        active_brief, active_script = apply_plan(brief, script, plan, drop_excluded=True)
+        if pack.get("content_hash") and pack["content_hash"] != title_pack_digest(active_brief, active_script, lang="en"):
+            raise youtube_publish.YouTubePublishError("英文发布文案已过时，请先生成最新文案。")
+        snippet = youtube_publish.make_snippet(pack, chapters)
+        key = hashlib.sha256(json.dumps(snippet, sort_keys=True).encode()).hexdigest()
+        return {"snippet": snippet, "preview_key": key, "has_cover": cover.is_file()}
+
     @app.post("/api/jobs")
     def start(body: Task, channel: str | None = None):
         ch_obj, ch_root, _ = ctx(channel or body.channel or DEFAULT_CHANNEL)
@@ -1454,6 +1490,26 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
                 }
                 payload.update(edition=body.edition, day=folder.parent.name, versions=versions)
             return submit(payload, channel=ch_obj.id)
+        if body.kind == "publish_youtube":
+            folder = folder_for(ch_root, body.edition)
+            try:
+                config = youtube_publish.oauth_config()
+                connection = youtube_publish.load_connection(config)
+                if not connection:
+                    raise youtube_publish.YouTubePublishError("请先连接 Google 账号。")
+                preview = youtube_preview(folder, body.edition, body.version, ch_obj, ch_root)
+                if youtube_publish.get_receipt(folder, body.version):
+                    raise HTTPException(409, "当前成片已上传到 YouTube，请打开已有稿件。")
+                if (body.publish or {}).get("preview_key") != preview["preview_key"]:
+                    raise HTTPException(409, "英文发布文案已更新，请重新打开上传确认面板。")
+            except (youtube_publish.YouTubePublishError, ValueError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return submit({
+                "kind": "publish_youtube", "day": folder.parent.name, "edition": body.edition,
+                "target": "youtube", "version": body.version,
+                "publish": {"snippet": preview["snippet"], "connection_id": connection["id"]},
+                **base_extra,
+            }, channel=ch_obj.id)
         if body.kind == "publish_bilibili":
             folder = folder_for(ch_root, body.edition)
             try:
@@ -1576,6 +1632,92 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             raise HTTPException(404, "任务不存在") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    youtube_oauth_lock = threading.Lock()
+    youtube_auth: dict = {}
+    youtube_cookie = "studio_youtube_oauth"
+    oauth_headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+    @app.get("/api/youtube/status")
+    def get_youtube_status():
+        return youtube_publish.status()
+
+    @app.get("/api/youtube/preview/{eid}")
+    def get_youtube_preview(eid: str, version: str, channel: str = DEFAULT_CHANNEL):
+        ch_obj, ch_root, _ = ctx(channel)
+        try:
+            return youtube_preview(folder_for(ch_root, eid), eid, version, ch_obj, ch_root)
+        except (youtube_publish.YouTubePublishError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/youtube/oauth/start")
+    def start_youtube_oauth(request: Request):
+        try:
+            config = youtube_publish.oauth_config()
+        except youtube_publish.YouTubePublishError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        redirect = urlsplit(config.redirect_uri)
+        if request.url.netloc != redirect.netloc or request.headers.get("origin", f"{redirect.scheme}://{redirect.netloc}") != f"{redirect.scheme}://{redirect.netloc}":
+            raise HTTPException(409, f"请先用 {redirect.scheme}://{redirect.netloc} 打开工作台，再连接 Google 账号。")
+        state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+        with youtube_oauth_lock:
+            youtube_auth.update(state=state, verifier=verifier, config=config, expires=monotonic() + 600)
+        response = JSONResponse({"url": youtube_publish.authorization_url(config, state, verifier)}, headers=oauth_headers)
+        response.set_cookie(
+            youtube_cookie, state, max_age=600, path=youtube_publish.CALLBACK_PATH,
+            httponly=True, secure=redirect.scheme == "https", samesite="lax",
+        )
+        return response
+
+    @app.get(youtube_publish.CALLBACK_PATH)
+    def youtube_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        # Uvicorn logs the request scope; never include the authorization code in it.
+        request.scope["query_string"] = b""
+        outcome, matched, secure = "expired", False, False
+        with youtube_oauth_lock:
+            candidate = youtube_auth.get("state", "")
+            cookie = request.cookies.get(youtube_cookie, "")
+            if state and state == candidate == cookie:
+                matched = True
+                config = youtube_auth["config"]
+                redirect = urlsplit(config.redirect_uri)
+                secure = redirect.scheme == "https"
+                verifier, expires = youtube_auth["verifier"], youtube_auth["expires"]
+                youtube_auth.clear()
+                if monotonic() <= expires and request.url.netloc == redirect.netloc:
+                    if error or not code:
+                        outcome = "denied"
+                    else:
+                        try:
+                            youtube_publish.connect(config, code, verifier)
+                            outcome = "connected"
+                        except (youtube_publish.YouTubePublishError, OSError):
+                            outcome = "failed"
+        response = RedirectResponse(f"/api/youtube/oauth/result?status={outcome}", status_code=303, headers=oauth_headers)
+        if matched:
+            response.delete_cookie(youtube_cookie, path=youtube_publish.CALLBACK_PATH, httponly=True, secure=secure)
+        return response
+
+    @app.get("/api/youtube/oauth/result", response_class=HTMLResponse)
+    def youtube_oauth_result(status: str):
+        messages = {
+            "connected": "YouTube 已连接。关闭此标签页，回到上传面板。",
+            "denied": "未授权 YouTube 上传。回到工作台后可以重新连接。",
+            "failed": "连接失败。请检查 Google OAuth 客户端配置和测试用户权限，再回到工作台重试。",
+        }
+        message = messages.get(status, "授权请求已过期或与浏览器不匹配。请返回工作台重新连接。")
+        return HTMLResponse(
+            f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>YouTube 授权</title><main><h1>YouTube 授权</h1><p>{message}</p></main></html>',
+            headers={**oauth_headers, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"},
+        )
+
+    @app.post("/api/youtube/oauth/disconnect")
+    def disconnect_youtube():
+        with youtube_oauth_lock:
+            youtube_auth.clear()
+            youtube_publish.disconnect()
+        return youtube_publish.status()
 
     @app.get("/api/bilibili/status")
     def get_bilibili_status(channel: str = DEFAULT_CHANNEL):

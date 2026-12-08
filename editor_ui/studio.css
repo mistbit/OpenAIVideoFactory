@@ -1618,6 +1618,26 @@ select:focus-visible {
   color: var(--muted);
 }
 
+.youtube-preview {
+  background: var(--surface-sub);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius-sub);
+  padding: 14px 16px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.youtube-preview summary {
+  color: var(--accent-text);
+  cursor: pointer;
+  margin-top: 6px;
+}
+#youtube-description {
+  white-space: pre-line;
+  font-size: 13px;
+  margin-top: 8px;
+}
+
 .release-chapters {
   padding-top: 14px;
   border-top: 1px solid var(--edge);

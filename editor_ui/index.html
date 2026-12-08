@@ -309,11 +309,15 @@
                       <button id="publish-bilibili-btn" class="btn mono-primary compact pill" type="button" hidden>
                         <span data-icon="upload"></span><span>投稿到 B 站</span>
                       </button>
+                      <button id="publish-youtube-btn" class="btn mono-primary compact pill" type="button" aria-haspopup="dialog" hidden>
+                        <span data-icon="upload"></span><span>上传到 YouTube</span>
+                      </button>
                       <a id="download-srt" aria-label="下载字幕" class="btn secondary compact" download hidden>字幕</a>
                       <a id="download-cover" aria-label="下载封面" class="btn secondary compact" download hidden>封面</a>
                       <button id="render-target" class="btn secondary compact" type="button">制作此版</button>
                     </div>
                     <div id="bilibili-published-badge" class="publish-receipt" hidden></div>
+                    <div id="youtube-published-badge" class="publish-receipt" hidden></div>
                     <button id="preview-cover-btn" class="cover-preview-card" type="button" hidden aria-label="预览成片封面大图">
                       <img id="preview-cover-img" alt="成片封面预览" />
                       <span class="cover-preview-badge"><span data-icon="expand"></span><span>封面预览</span></span>
@@ -1666,6 +1670,49 @@
             <div class="dialog-footer-actions">
               <button class="btn secondary compact" type="button" data-close>取消</button>
               <button id="bili-submit" class="btn mono-primary compact pill" type="submit">提交投稿任务</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="youtube-dialog" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="youtube-dialog-title" hidden>
+      <div class="drawer-panel drawer-sm apple-drawer">
+        <div class="drawer-header apple-drawer-header">
+          <div class="drawer-header-copy">
+            <div class="dialog-title-line">
+              <h2 id="youtube-dialog-title">上传到 YouTube</h2>
+              <span class="meta-pill">私密</span>
+            </div>
+            <p class="dialog-sub">上传后，前往 YouTube Studio 检查受众、字幕和披露选项，再决定是否公开。</p>
+          </div>
+          <button class="drawer-close" type="button" data-close aria-label="关闭上传面板"><span data-icon="close"></span></button>
+        </div>
+        <form id="youtube-form" class="drawer-form">
+          <div class="drawer-body">
+            <div class="youtube-preview" id="youtube-preview" hidden>
+              <strong id="youtube-title"></strong>
+              <p class="field-hint" id="youtube-assets"></p>
+              <details id="youtube-description-details">
+                <summary>预览简介</summary>
+                <p id="youtube-description"></p>
+              </details>
+            </div>
+            <section class="settings-group" aria-label="Google 授权">
+              <p id="youtube-auth-message" class="field-hint" role="status">正在检查 Google 授权…</p>
+              <div class="film-head-actions">
+                <button id="youtube-connect" type="button" class="btn secondary compact" hidden>连接 Google 账号</button>
+                <a id="youtube-auth-link" class="btn secondary compact" target="_blank" rel="noopener noreferrer" hidden>打开 Google 授权</a>
+                <button id="youtube-refresh" type="button" class="btn secondary compact" hidden>刷新连接状态</button>
+                <button id="youtube-disconnect" type="button" class="btn ghost compact" hidden>断开连接</button>
+              </div>
+            </section>
+            <p id="youtube-error" class="form-error" role="alert" hidden></p>
+          </div>
+          <div class="drawer-footer">
+            <div class="dialog-footer-actions">
+              <button class="btn secondary compact" type="button" data-close>取消</button>
+              <button id="youtube-submit" class="btn mono-primary compact pill" type="submit" disabled>上传为私密视频</button>
             </div>
           </div>
         </form>

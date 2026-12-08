@@ -27,6 +27,7 @@ STAGES = {
     "voice_all": ("voice",),
     "render": ("voice", "render", "verify"),
     "publish_bilibili": ("check", "upload", "finalize"),
+    "publish_youtube": ("check", "upload", "finalize"),
 }
 
 _SECRET_PATTERNS = (
@@ -347,8 +348,9 @@ def explain(exc, task):
     from bilibili_publish import BilibiliPublishError
     from llm_client import LLMError
     from tts_backends import TTSError
+    from youtube_publish import YouTubePublishError
 
-    if isinstance(exc, (BilibiliPublishError, TTSError)):
+    if isinstance(exc, (BilibiliPublishError, YouTubePublishError, TTSError)):
         return sanitize_text(str(exc), max_len=240)
     if isinstance(exc, TimeoutError):
         return sanitize_text(str(exc), max_len=240) or "任务执行超时已中止，请检查网络或配置后重试。"
@@ -526,6 +528,11 @@ def execute(root, task):
             req=task.get("publish") or {},
             use_job_progress=True,
         )
+
+    if kind == "publish_youtube":
+        from youtube_publish import publish
+
+        return publish(folder, task["version"], task["publish"])
 
     snapshot = folder / ".editor" / "scripts" / (task["version"] + ".json")
     program = ProgramSettings.model_validate(task["program"]) if "program" in task else load_program(root, channel=channel)
