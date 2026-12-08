@@ -17,7 +17,12 @@
 - **可视化本地 Web 控制台**：审稿改稿、语音试听、多频道 RSS/X 订阅、爆款发布文案，以及 B 站 `biliup` 一键投稿。
 - **本地优先、零供应商锁定**：OpenAI / Claude / Gemini / DeepSeek / Ollama 热切换，缓存与模型权重隔离在项目目录。
 
-![News Video Studio 三平台出片与发布控制台](docs/publish.png)
+
+
+https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
+
+
+
 
 <details>
 <summary>展开查看更多界面截图（稿件审阅台 · 逐条试听与来源证据）</summary>
