@@ -180,6 +180,35 @@ def main():
     pub_cmd.add_argument("--extra-fields", default=None, help="透传给 biliup 的扩展 JSON 参数")
     pub_cmd.add_argument("--force", action="store_true", help="即使当前成片已有投稿记录也强制再次投稿")
     pub_cmd.add_argument("--dry-run", action="store_true", help="仅校验参数并打印最终执行的 biliup 命令，不实际上传")
+
+    lb_cmd = sub.add_parser("leaderboards", help="抓取、归档与查看大模型跑分及调用量周榜")
+    lb_sub = lb_cmd.add_subparsers(dest="lb_action", required=True)
+    lb_fetch = lb_sub.add_parser("fetch", help="抓取最新多源榜单并保存每周快照")
+    lb_fetch.add_argument("--sources", default=None, help="逗号分隔的数据源（openrouter,aa,lmarena,livebench,swebench,hf）")
+    lb_fetch.add_argument("--week", default=None, help="指定快照周次（如 2026-W50），默认当前北京时间 ISO 周")
+    lb_fetch.add_argument("--output-dir", type=Path, default=None, help="输出根目录或 leaderboards 目录")
+    lb_fetch.add_argument("--no-diff", action="store_true", help="跳过与上一周快照的升降对比")
+    lb_fetch.add_argument("--json", action="store_true", help="输出完整结构化 JSON")
+
+    lb_show = lb_sub.add_parser("show", help="查看已归档的大模型榜单快照")
+    lb_show.add_argument("--week", default=None, help="指定周次（如 2026-W50），默认最新一期")
+    lb_show.add_argument("--board", default=None, help="仅查看指定榜单 ID（如 openrouter_usage / artificial_analysis）")
+    lb_show.add_argument("--top", type=int, default=10, help="每个榜单展示前几名（默认 10）")
+    lb_show.add_argument("--output-dir", type=Path, default=None, help="输出根目录或 leaderboards 目录")
+    lb_show.add_argument("--json", action="store_true", help="输出结构化 JSON")
+
+    lb_hist = lb_sub.add_parser("history", help="列出本地已归档的所有周度快照")
+    lb_hist.add_argument("--output-dir", type=Path, default=None, help="输出根目录或 leaderboards 目录")
+    lb_hist.add_argument("--json", action="store_true", help="输出 JSON 格式历史索引")
+
+    lb_video = lb_sub.add_parser("video", help="基于周度榜单快照制作动态数据可视化视频（默认 B 站 16:9）")
+    lb_video.add_argument("--week", default=None, help="指定周次（如 2026-W50），默认最新一期")
+    lb_video.add_argument("--fetch", action="store_true", help="出片前先联网抓取最新一期榜单")
+    lb_video.add_argument("--target", action="append", choices=TARGETS, help="指定出片平台（默认仅 bilibili）")
+    lb_video.add_argument("--prepare", action="store_true", help="仅准备稿件与图表数据，不合成配音与视频")
+    lb_video.add_argument("--no-llm", action="store_true", help="使用纯数据确定性口播稿，不调用大模型润色")
+    lb_video.add_argument("--output-dir", type=Path, default=None, help="输出根目录或 leaderboards 目录")
+
     edition_cmd = sub.add_parser("edition", help="按频道制作日报（支持内置与自定义频道）")
     edition_cmd.add_argument("--channel", default="ai", help="选择资讯频道（默认 ai）")
     edition_cmd.add_argument("--date", type=date.fromisoformat, help="北京时间期号，默认今天")
@@ -490,7 +519,19 @@ def main():
         selected = daily_targets({"targets": args.target})
         languages = tuple(dict.fromkeys(TARGETS[key].lang for key in selected))
         eff_ch = effective_channel_profile(args.channel)
-        if eff_ch.source_kind == "hex2077":
+        if args.channel == "leaderboards":
+            if args.html:
+                raise ValueError("--html 仅适用于 ai 频道")
+            from leaderboard_edition import ensure_and_prepare_leaderboard_edition
+
+            folder = ensure_and_prepare_leaderboard_edition(
+                day=args.date,
+                output_dir=out_dir,
+            )
+            if args.topics_only:
+                print(f"榜单期号素材：{folder / 'brief.json'}")
+                return
+        elif eff_ch.source_kind == "hex2077":
             from hexnews import run_edition
 
             args.output_dir = out_dir
@@ -576,6 +617,141 @@ def main():
         from capture import capture
         capture(args.brief,args.output,OUTPUT/"playwright")
         return
+    if args.command == "leaderboards":
+        from leaderboards import (
+            compute_snapshot_diff,
+            fetch_weekly_snapshot,
+            format_snapshot_report,
+            load_latest_snapshot,
+            load_snapshot,
+            resolve_leaderboards_dir,
+            save_weekly_snapshot,
+        )
+
+        store_dir = resolve_leaderboards_dir(args.output_dir)
+        if args.lb_action == "fetch":
+            sources = (
+                [s.strip() for s in args.sources.split(",") if s.strip()]
+                if args.sources
+                else None
+            )
+            snap = fetch_weekly_snapshot(sources=sources, week=args.week)
+            if not args.no_diff:
+                prev = load_latest_snapshot(store_dir, before_week=snap.week)
+                compute_snapshot_diff(snap, prev)
+            saved_path = save_weekly_snapshot(snap, store_dir)
+            if args.json:
+                print(snap.model_dump_json(indent=2))
+            else:
+                print(format_snapshot_report(snap, top=5))
+                print(f"\n已归档每周快照：{saved_path}")
+            if snap.summary.get("ok_count", 0) == 0 and snap.summary.get("failed_count", 0) > 0:
+                raise SystemExit("所有榜单数据源均抓取失败，请检查网络连接或稍后重试")
+            return
+        if args.lb_action == "show":
+            if args.week:
+                target_path = store_dir / "weekly" / f"{args.week}.json"
+                if not target_path.is_file():
+                    raise ValueError(f"未找到 {args.week} 的榜单快照：{target_path}")
+                snap = load_snapshot(target_path)
+            else:
+                snap = load_latest_snapshot(store_dir)
+                if snap is None:
+                    raise ValueError("尚未抓取过榜单快照，请先运行 ./studio leaderboards fetch")
+            if args.json:
+                if args.board:
+                    if args.board not in snap.boards:
+                        raise ValueError(f"未找到榜单 '{args.board}'")
+                    print(snap.boards[args.board].model_dump_json(indent=2))
+                else:
+                    print(snap.model_dump_json(indent=2))
+            else:
+                print(format_snapshot_report(snap, board_filter=args.board, top=args.top))
+            return
+        if args.lb_action == "history":
+            index_path = store_dir / "index.json"
+            records = (
+                json.loads(index_path.read_text(encoding="utf-8"))
+                if index_path.is_file()
+                else []
+            )
+            if args.json:
+                print(json.dumps(records, ensure_ascii=False, indent=2))
+                return
+            if not records:
+                print(f"暂无归档快照（目录：{store_dir}），请运行 ./studio leaderboards fetch")
+                return
+            print(f"=== 大模型榜单周度历史索引 ({store_dir}) ===")
+            for rec in records:
+                ok_n = len(rec.get("ok_boards") or [])
+                fail_n = len(rec.get("failed_boards") or [])
+                prev_w = rec.get("previous_week") or "-"
+                print(
+                    f"• {rec.get('week')} ({rec.get('snapshot_date')}) | "
+                    f"成功 {ok_n} 榜 / 失败 {fail_n} 榜 | 基线 {prev_w}"
+                )
+            return
+        if args.lb_action == "video":
+            from leaderboard_edition import (
+                prepare_leaderboard_edition,
+                render_leaderboard_edition,
+            )
+            from local_editor import render_dir
+            from pipeline_tasks import DeliveryError
+
+            if args.fetch:
+                snap = fetch_weekly_snapshot(week=args.week)
+                prev = load_latest_snapshot(store_dir, before_week=snap.week)
+                compute_snapshot_diff(snap, prev)
+                save_weekly_snapshot(snap, store_dir)
+            elif args.week:
+                target_path = store_dir / "weekly" / f"{args.week}.json"
+                if not target_path.is_file():
+                    raise ValueError(f"未找到 {args.week} 的榜单快照：{target_path}")
+                snap = load_snapshot(target_path)
+            else:
+                snap = load_latest_snapshot(store_dir)
+                if snap is None:
+                    raise ValueError("尚未抓取过榜单快照，请先运行 ./studio leaderboards fetch")
+
+            folder = prepare_leaderboard_edition(
+                snap,
+                output_dir=store_dir,
+                use_llm=not args.no_llm,
+            )
+            print(f"榜单期号目录：{folder}", flush=True)
+            if args.prepare:
+                return
+
+            selected = daily_targets({"targets": args.target or ["bilibili"]})
+            try:
+                result = render_leaderboard_edition(
+                    folder,
+                    targets=selected,
+                    output_dir=store_dir,
+                )
+            except DeliveryError as exc:
+                result = exc.result
+            for key, film in result["deliveries"].items():
+                rdir = render_dir(folder, film["version"])
+                q_path = rdir / "quality.json"
+                dur = ""
+                if q_path.is_file():
+                    q_data = json.loads(q_path.read_text(encoding="utf-8"))
+                    dur = f" ({q_data.get('duration_seconds', 0):.1f} 秒)"
+                print(f"{TARGETS[key].label} 成片{dur}：{rdir / 'video.mp4'}", flush=True)
+                print(f"  封面：{rdir / 'cover.jpg'}", flush=True)
+                print(f"  字幕：{rdir / 'captions.srt'}", flush=True)
+                ch_path = rdir / "chapters.json"
+                if ch_path.is_file():
+                    chs = json.loads(ch_path.read_text(encoding="utf-8"))
+                    for ch_item in chs:
+                        sec = float(ch_item.get("start") or 0.0)
+                        print(f"  [{int(sec) // 60:02d}:{int(sec) % 60:02d}] {ch_item.get('title')}", flush=True)
+            if result["failures"]:
+                raise SystemExit("未完成：" + "、".join(TARGETS[key].label for key in result["failures"]))
+            return
+
     if args.command == "collect":
         from feeds import DEFAULT_FEEDS, collect
         if args.hours is not None and args.hours < 1:

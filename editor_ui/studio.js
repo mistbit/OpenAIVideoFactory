@@ -154,6 +154,14 @@ const CHANNEL_FALLBACKS = {
     accent: "#d9580c",
     douyin_tags: "#汽车资讯 #新能源汽车 #新车发布 #智能驾驶",
   },
+  leaderboards: {
+    id: "leaderboards",
+    label: "AI 大模型周榜",
+    short: "周榜",
+    source_label: "多源全球大模型调用与跑分周榜",
+    accent: "#38bdf8",
+    douyin_tags: "#AI大模型 #大模型跑分 #DeepSeek #Claude #Gemini",
+  },
 };
 
 const activeChannel = () => {
@@ -3750,6 +3758,7 @@ function isRuntimeDirty() {
 }
 
 function isSourcesDirty() {
+  if (sourcesState?.channel === "leaderboards") return false;
   return (
     mode === "environment" &&
     sourcesState !== null &&
@@ -4501,17 +4510,76 @@ function populateSourceChannels(selectedId) {
   }
 }
 
+function renderLeaderboardsStatus(data) {
+  const sumEl = $("src-lb-summary");
+  const listEl = $("src-lb-boards");
+  if (!sumEl || !listEl) return;
+  listEl.replaceChildren();
+  if (!data || !data.has_snapshot) {
+    sumEl.textContent = "尚无本地榜单周度快照；点击右侧「抓取最新周榜」或直接制作本期即可自动采集。";
+    return;
+  }
+  const prevNote = data.previous_week ? ` · 对比基线 ${data.previous_week}` : " · 首次基线快照";
+  sumEl.textContent = `当前快照：${data.week} (${data.snapshot_date}) · 成功 ${data.ok_count} 榜 / 失败 ${data.failed_count} 榜${prevNote} · 累计归档 ${data.history_count || 1} 周`;
+  for (const b of data.boards || []) {
+    const row = node("div", "src-feed-row");
+    const main = node("div", "src-feed-main");
+    const head = node("div", "src-feed-head");
+    const ok = b.status === "ok";
+    head.append(
+      node("strong", "", b.title_zh || b.id),
+      node("span", "src-badge" + (ok ? " is-official" : ""), ok ? `正常 · ${b.count} 条` : "失败"),
+    );
+    if (b.data_as_of) head.append(node("span", "src-badge", `截至 ${b.data_as_of}`));
+    const detail = ok
+      ? (b.top_model ? `榜首：${b.top_model}（来源：${b.source_name}）` : `来源：${b.source_name}`)
+      : `失败原因：${b.error || "未知错误"}`;
+    main.append(head, node("div", "src-feed-url", detail));
+    row.append(main);
+    listEl.append(row);
+  }
+}
+
+async function loadLeaderboardsStatus() {
+  if (!$("src-leaderboards-box")) return;
+  try {
+    const data = await api("leaderboards/status", "GET", undefined, null);
+    if (sourcesState?.channel === "leaderboards") {
+      renderLeaderboardsStatus(data);
+    }
+  } catch (err) {
+    if ($("src-lb-summary")) {
+      $("src-lb-summary").textContent = "加载榜单状态失败：" + (err?.message || "未知错误");
+    }
+  }
+}
+
 function renderSourcesPanel() {
   const st = sourcesState;
   if (!st) return;
   populateSourceChannels(st.channel);
   const curMeta = channels.find((c) => c.id === st.channel);
   const isCustom = Boolean(curMeta && curMeta.builtin === false);
+  const isLb = st.channel === "leaderboards";
   const editChBtn = $("src-edit-channel-btn");
   if (editChBtn) editChBtn.hidden = !isCustom;
   const delChBtn = $("src-delete-channel-btn");
   if (delChBtn) {
     delChBtn.hidden = !isCustom;
+  }
+
+  if ($("src-leaderboards-box")) $("src-leaderboards-box").hidden = !isLb;
+  if ($("src-controls-grid")) $("src-controls-grid").hidden = isLb;
+  if ($("src-feed-list")) $("src-feed-list").hidden = isLb;
+  if ($("src-add-box")) $("src-add-box").hidden = isLb;
+  if ($("src-reset-btn")) $("src-reset-btn").hidden = isLb;
+  if ($("src-save-btn")) $("src-save-btn").hidden = isLb;
+  if ($("src-config-path")) $("src-config-path").hidden = isLb;
+
+  if (isLb) {
+    refreshDirtyBar();
+    loadLeaderboardsStatus();
+    return;
   }
 
   const canSwitch = Boolean(st.can_switch_mode);
@@ -5046,6 +5114,23 @@ $("src-add-btn").onclick = attempt(async () => {
   notice("已添加到列表，请点击「保存信源配置」使其生效");
 });
 $("src-save-btn").onclick = attempt(() => saveSourcesPanel());
+if ($("src-lb-fetch-btn")) {
+  $("src-lb-fetch-btn").onclick = attempt(async () => {
+    const btn = $("src-lb-fetch-btn");
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "抓取中…";
+    clearEnvError($("sources-manager-card"));
+    try {
+      const data = await api("leaderboards/fetch", "POST", {}, null);
+      renderLeaderboardsStatus(data);
+      notice(`已抓取 ${data.week} 大模型周榜（成功 ${data.ok_count} 榜）`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  });
+}
 $("src-reset-btn").onclick = attempt(async () => {
   if (!sourcesState) return;
   const ok = await confirmAction({

@@ -397,7 +397,7 @@ class ChannelsAndHardTechTests(unittest.TestCase):
             self.assertEqual(ai_lib["editions"], [])
             self.assertEqual(ht_lib["channel"], "hardtech")
             self.assertEqual([e["id"] for e in ht_lib["editions"]], [eid])
-            self.assertEqual([c["id"] for c in ht_lib["channels"]], ["ai", "hardtech", "dev", "auto"])
+            self.assertEqual([c["id"] for c in ht_lib["channels"]], ["ai", "hardtech", "dev", "auto", "leaderboards"])
 
             ed = client.get(f"/api/edition/{eid}?channel=hardtech").json()
             self.assertEqual(ed["channel"], "hardtech")

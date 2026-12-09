@@ -54,6 +54,7 @@ PORTRAIT_LEFT, PORTRAIT_RIGHT = 68, 924
 PORTRAIT_CAPTION_Y = 1310
 PORTRAIT_CAPTION_H = 260
 CROSSFADE_SECS = 0.28
+LEADERBOARD_GRAPHICS = frozenset({"rank_bars", "scatter_quad", "split_pk", "takeaway_grid"})
 
 _SECTION_EN = {
     "产品与功能更新": "Product Updates",
@@ -1482,7 +1483,17 @@ class DigestShot:
         )
         self.voice_energy = _voice_energy_curve(samples, rate, fps=fps)
         self.kind = beat.graphic
-        if self.kind not in {"globe", "agenda", "evidence", "recap", "layers", "selector", "sound", "gauge"}:
+        if self.kind not in {
+            "globe",
+            "agenda",
+            "evidence",
+            "recap",
+            "layers",
+            "selector",
+            "sound",
+            "gauge",
+            *LEADERBOARD_GRAPHICS,
+        }:
             self.kind = "evidence" if source.evidence_image else "agenda"
 
         self.base = (
@@ -1499,8 +1510,10 @@ class DigestShot:
         self._icon_box = (98, 52, 146, 112)
         self._icon_bg = np.array(self.base.crop(self._icon_box), dtype=np.uint8)
         brand = ch.label_en if is_en else ch.label_zh
+        brand_face = font(40, True, lang)
         label(d, (156, 61), brand, 40, ink_col, True, lang=lang)
-        display(d, (392, 68), str(brief.date).replace("-", "."), 31, sub_col)
+        date_x = max(392, 156 + math.ceil(d.textlength(brand, font=brand_face)) + 26)
+        display(d, (date_x, 68), str(brief.date).replace("-", "."), 31, sub_col)
 
         raw_sec = (
             (getattr(story, "section", "") or localize_section(source.section, lang, channel=ch.id))
@@ -1528,9 +1541,10 @@ class DigestShot:
         )[:5]
 
         is_daily = getattr(brief, "is_daily", bool(brief.digest_url))
-        left_guard = 720 if is_daily else 580
+        counter_x = max(578, date_x + 184)
+        left_guard = max(720 if is_daily else 580, counter_x + (142 if is_daily else 20))
         if is_daily:
-            display(d, (578, 68), f"{index + 1:02}  /  {len(brief.stories):02}", 30, sub_col)
+            display(d, (counter_x, 68), f"{index + 1:02}  /  {len(brief.stories):02}", 30, sub_col)
 
         # Strictly bounded top-right masthead navigation (never collides with brand/date/counter)
         nav_sz = 24 if is_en and len(sections) >= 4 else (26 if len(sections) >= 4 else 28)
@@ -1564,14 +1578,53 @@ class DigestShot:
         d.line((102, 134, 1818, 134), fill=line_col, width=2)
         d.line((102, 886, 1818, 886), fill=line_col, width=2)
 
-        if self.kind not in ("agenda", "evidence"):
+        if self.kind not in ("agenda", "evidence", *LEADERBOARD_GRAPHICS):
             label(d, (110, 228), story_source if is_en else spaced_text(story_source), 38, self.color, True, lang=lang)
             title(d, 100, 325, beat.supertitle or story.headline, 900, 82 if is_en else 92, lang=lang, fill=ink_col)
             if self.kind not in ("globe", "sound", "gauge"):
                 label(d, (110, 707), beat.note if is_en else spaced_text(beat.note), 36, sub_col, lang=lang)
 
         self._hi_boxes: list[tuple[int, int, int, int]] = []
-        if self.kind == "evidence":
+        self._lb_renderer = None
+        if self.kind in LEADERBOARD_GRAPHICS:
+            import json
+
+            from leaderboard_charts import LeaderboardPanelRenderer
+
+            chart_map: dict = {}
+            chart_path = Path(root) / "chart_data.json"
+            if chart_path.is_file():
+                try:
+                    raw_charts = json.loads(chart_path.read_bytes())
+                    if isinstance(raw_charts, dict):
+                        chart_map = raw_charts
+                except (OSError, ValueError):
+                    chart_map = {}
+            spec = chart_map.get(source.id) or {}
+            self._lb_renderer = LeaderboardPanelRenderer(
+                self.kind,
+                spec,
+                self.color,
+                self.secs,
+                reveal=beat.reveal,
+            )
+            self._fast_key = None
+            self._fast_buf = None
+            self._color_rgb = np.array(
+                tuple(int(self.color[i : i + 2], 16) for i in (1, 3, 5)),
+                dtype=np.uint8,
+            )
+            self._draw_headline_header(
+                d,
+                story_section=story_section,
+                story_source=story_source,
+                beat=beat,
+                story=story,
+                is_en=is_en,
+                lang=lang,
+                ink_col=ink_col,
+            )
+        elif self.kind == "evidence":
             host = (source.evidence_page or source.url).host
             narr_src = beat.spoken or (story.narration[0] if story.narration else "")
             if self.dark:
@@ -1648,42 +1701,15 @@ class DigestShot:
                         lang=lang,
                     )
 
-            kicker = f"{story_section}   /   {_strip_emoji(story_source)}" if self.dark else f"{story_section}   /   {story_source}"
-            kx = 106
-            if self.dark:
-                d.ellipse((106, 186, 120, 200), fill=self.color)
-                kx = 132
-            label(
+            self._draw_headline_header(
                 d,
-                (kx, 176 if self.dark else 201),
-                kicker if is_en else spaced_text(kicker),
-                29 if is_en else 31,
-                self.color,
-                True,
+                story_section=story_section,
+                story_source=story_source,
+                beat=beat,
+                story=story,
+                is_en=is_en,
                 lang=lang,
-            )
-            metric = (beat.display_value or "").strip() or extract_metric_callout(narr_src, lang=lang)
-            if metric:
-                _draw_metric_pill(
-                    d,
-                    1814,
-                    168 if self.dark else 194,
-                    metric,
-                    self.color,
-                    size=26 if is_en else 28,
-                    lang=lang,
-                    dark=self.dark,
-                )
-            title(
-                d,
-                104,
-                242 if self.dark else 272,
-                beat.supertitle or story.headline,
-                1700,
-                64 if is_en else 72,
-                lang=lang,
-                max_height=96,
-                fill=ink_col,
+                ink_col=ink_col,
             )
 
         if self.kind == "agenda":
@@ -1696,6 +1722,61 @@ class DigestShot:
                 )
             )
             self.env /= max(0.001, np.percentile(self.env, 90))
+
+    def _draw_headline_header(
+        self,
+        d,
+        *,
+        story_section: str,
+        story_source: str,
+        beat,
+        story,
+        is_en: bool,
+        lang: str,
+        ink_col,
+    ) -> None:
+        narr_src = beat.spoken or (story.narration[0] if story.narration else "")
+        kicker = (
+            f"{story_section}   /   {_strip_emoji(story_source)}"
+            if self.dark
+            else f"{story_section}   /   {story_source}"
+        )
+        kx = 106
+        if self.dark:
+            d.ellipse((106, 186, 120, 200), fill=self.color)
+            kx = 132
+        label(
+            d,
+            (kx, 176 if self.dark else 201),
+            kicker if is_en else spaced_text(kicker),
+            29 if is_en else 31,
+            self.color,
+            True,
+            lang=lang,
+        )
+        metric = (beat.display_value or "").strip() or extract_metric_callout(narr_src, lang=lang)
+        if metric:
+            _draw_metric_pill(
+                d,
+                1814,
+                168 if self.dark else 194,
+                metric,
+                self.color,
+                size=26 if is_en else 28,
+                lang=lang,
+                dark=self.dark,
+            )
+        title(
+            d,
+            104,
+            242 if self.dark else 272,
+            beat.supertitle or story.headline,
+            1700,
+            64 if is_en else 72,
+            lang=lang,
+            max_height=96,
+            fill=ink_col,
+        )
 
     def _energy_at(self, t: float) -> float:
         idx = min(len(self.voice_energy) - 1, max(0, int(t * self.fps)))
@@ -1819,6 +1900,9 @@ class DigestShot:
             d.arc(box, 135, 135 + 270 * value / 100 * e, fill=self.color, width=40)
             display(d, (1418, 448 + dy), b.display_value, 115, self.color, anchor="mt")
             label(d, (1418, 610), b.note, 31, sub_col, anchor="mt")
+        elif self.kind in LEADERBOARD_GRAPHICS and self._lb_renderer is not None:
+            panel = self._lb_renderer.frame(t)
+            page.paste(panel, (102, 348), panel)
         elif self.kind == "evidence":
             switch_t = self.secs * 0.56
             sweep_step = min(12, max(0, int(min(1.0, max(0.0, (t - 0.35) / max(1.2, self.secs * 0.55))) * 12)))
@@ -1850,6 +1934,34 @@ class DigestShot:
 
     def frame_bytes(self, t, caption):
         """Fast RGB byte path avoiding redundant full-frame allocations during settled segments."""
+        if (
+            self.kind in LEADERBOARD_GRAPHICS
+            and self._lb_renderer is not None
+            and self._lb_renderer.is_settled(t)
+        ):
+            key = ("lb", id(caption) if caption is not None else 0)
+            if self._fast_key != key:
+                composed = self.base.copy()
+                panel = self._lb_renderer.frame(t)
+                composed.paste(panel, (102, 348), panel)
+                if caption:
+                    composed.paste(caption, (0, 902 if self.dark else 898), caption)
+                self._fast_buf = np.array(composed, dtype=np.uint8)
+                self._fast_key = key
+            _paint_live_bars_buf(
+                self._fast_buf,
+                self._icon_bg,
+                self._icon_box,
+                106,
+                82,
+                self._energy_at(t),
+                t,
+                self._color_rgb,
+            )
+            progress = (self.current + min(1, t / max(0.1, self.secs))) / self.count
+            bar_end = min(1818, 102 + max(1, round(1716 * progress)))
+            self._fast_buf[884:890, 102:bar_end] = self._color_rgb
+            return memoryview(self._fast_buf).cast("B")
         if self.kind == "evidence":
             e = 1 - (1 - min(1, t / 0.58)) ** 3
             dy = round(26 * (1 - e))
@@ -2317,6 +2429,61 @@ class PortraitDigestShot:
         paragraph(g, 28, 78, hl, cw - 56, ch_card - 94, 42 if self.lang != "en" else 38, "#ffffff", True, balance=True, lang=self.lang)
         return im
 
+    def _draw_headline_header(
+        self,
+        d,
+        *,
+        story_section: str,
+        story_source: str,
+        beat,
+        story,
+        is_en: bool,
+        lang: str,
+        ink_col,
+    ) -> None:
+        narr_src = beat.spoken or (story.narration[0] if story.narration else "")
+        kicker = (
+            f"{story_section}   /   {_strip_emoji(story_source)}"
+            if self.dark
+            else f"{story_section}   /   {story_source}"
+        )
+        kx = 106
+        if self.dark:
+            d.ellipse((106, 186, 120, 200), fill=self.color)
+            kx = 132
+        label(
+            d,
+            (kx, 176 if self.dark else 201),
+            kicker if is_en else spaced_text(kicker),
+            29 if is_en else 31,
+            self.color,
+            True,
+            lang=lang,
+        )
+        metric = (beat.display_value or "").strip() or extract_metric_callout(narr_src, lang=lang)
+        if metric:
+            _draw_metric_pill(
+                d,
+                1814,
+                168 if self.dark else 194,
+                metric,
+                self.color,
+                size=26 if is_en else 28,
+                lang=lang,
+                dark=self.dark,
+            )
+        title(
+            d,
+            104,
+            242 if self.dark else 272,
+            beat.supertitle or story.headline,
+            1700,
+            64 if is_en else 72,
+            lang=lang,
+            max_height=96,
+            fill=ink_col,
+        )
+
     def _energy_at(self, t: float) -> float:
         idx = min(len(self.voice_energy) - 1, max(0, int(t * self.fps)))
         return float(self.voice_energy[idx])
@@ -2489,7 +2656,9 @@ def render_cover_image(
     lead_src, lead_copy = stories[0]
     lead_title = _strip_emoji(lead_copy.headline if is_en else spaced_text(lead_copy.headline))
     lead_narr = lead_copy.narration[0] if lead_copy.narration else ""
-    lead_metric = extract_metric_callout(lead_narr, lang=lang)
+    lead_metric = (
+        (lead_copy.beats[0].display_value or "").strip() if lead_copy.beats else ""
+    ) or extract_metric_callout(lead_narr, lang=lang)
     date_str = str(brief.date).replace("-", ".")
     total_n = len(stories)
 
@@ -2629,7 +2798,9 @@ def render_cover_image(
             d.rounded_rectangle((rx0 + 18, cy + 26, rx0 + 25, cy + card_h - 26), 3, fill=scol)
             sec_s = (cp_item.section or localize_section(src_item.section, lang, channel=ch.id)) if is_en else (src_item.section or "重点关注")
             label(d, (rx0 + 44, cy + 24), f"#{offset:02d}  ·  {sec_s[:18]}", 24, scol, True, lang=lang)
-            m_sub = extract_metric_callout(cp_item.narration[0] if cp_item.narration else "", lang=lang)
+            m_sub = (
+                (cp_item.beats[0].display_value or "").strip() if cp_item.beats else ""
+            ) or extract_metric_callout(cp_item.narration[0] if cp_item.narration else "", lang=lang)
             if m_sub:
                 _draw_metric_pill(d, rx0 + rw - 22, cy + 18, m_sub, scol, size=20, lang=lang, dark=dark)
             st_title = _strip_emoji(cp_item.headline if is_en else spaced_text(cp_item.headline))

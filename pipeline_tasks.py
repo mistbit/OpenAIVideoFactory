@@ -492,7 +492,14 @@ def execute(root, task):
 
             langs = ("zh", "en") if lang == "both" else (lang,)
             eff_ch = effective_channel_profile(channel)
-            if eff_ch.source_kind == "hex2077":
+            if channel == "leaderboards":
+                from leaderboard_edition import ensure_and_prepare_leaderboard_edition
+
+                folder = ensure_and_prepare_leaderboard_edition(
+                    day=date.fromisoformat(task["day"]),
+                    output_dir=root,
+                )
+            elif eff_ch.source_kind == "hex2077":
                 folder = run_edition(
                     SimpleNamespace(date=date.fromisoformat(task["day"]), output_dir=root, html=None, topics_only=False),
                     languages=langs if kind == "prepare" else (),

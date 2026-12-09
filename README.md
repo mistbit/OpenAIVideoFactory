@@ -128,6 +128,7 @@ uv sync --frozen --extra mlx
 | `STUDIO_CAPTURE_TIMEOUT_MS` | `12000` | 单页证据截图超时时间（毫秒） |
 | `STUDIO_CAPTURE_SKIP_HOSTS` | *(空)* | 跳过截图的逗号分隔域名列表 |
 | `STUDIO_UI_HOST` / `STUDIO_UI_PORT` | `127.0.0.1` / `8740` | Web 编辑室监听地址与端口（Docker / 局域网按需配合 `STUDIO_ALLOWED_HOSTS` 放开） |
+| `OPENROUTER_API_KEY` / `ARTIFICIAL_ANALYSIS_API_KEY` | *(可选)* | 大模型榜单官方 API 凭据（留空仍可零 Key 抓取全部公开榜单） |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(空)* | 可选网络代理，启动脚本会自动透传 |
 
 > AI 频道支持「何夕 2077 聚合页」或「独立多源 RSS / GitHub / HN」模式；所有频道均可在 Web UI **「环境与维护 → 新闻数据源」** 中开关订阅、添加自定义源或新建自定义频道。
@@ -157,7 +158,9 @@ uv sync --frozen --extra mlx
 | :--- | :--- |
 | `./studio setup [--tts auto\|mlx\|edge] [--hf-mirror] [--with-models]` | 初始化 `.env`、安装隔离 Playwright CLI、检测依赖并可选预下载中文 TTS 权重 |
 | `./studio hex` | 执行 AI 频道流水线（遵循 `sources.json` 模式设置） |
-| `./studio edition --channel <id>` | 执行指定内置或自定义频道流水线（`hardtech` / `dev` / `auto` / 自定义频道） |
+| `./studio edition --channel <id>` | 执行指定内置或自定义频道流水线（`hardtech` / `dev` / `auto` / `leaderboards` / 自定义频道） |
+| `./studio leaderboards fetch\|show\|history` | 抓取、归档与查看 6 源 10 榜大模型周度快照（零 Key 默认可用，支持 `--week` / `--board` / `--json`） |
+| `./studio leaderboards video [--fetch] [--target bilibili]` | 基于周度快照生成动态条形图、双榜 PK、性价比四象限与抄作业卡片视频 |
 | `./studio edition --channel <id> --topics-only` | 仅采集并编审指定频道今日选题与来源链接（无 Key 时自动走离线均衡挑选） |
 | `./studio edition --channel <id> --prepare` | 准备指定频道今日中文、英文口播稿及共享证据截图待审 |
 | `./studio hex --target douyin` | 只制作抖音版；用 `--target bilibili` 或 `--target youtube` 指定其余版本 |
@@ -252,6 +255,7 @@ output/hex2077/
 
 ### 自备素材、多信源与声音专题
 
+- **大模型榜单周报（`leaderboards` 频道）**：内置 6 大公开数据源（**OpenRouter** 周调用量与热门 Agent 应用、**Artificial Analysis** 智力/单价/吞吐、**LMArena** Text/WebDev/Agent CC BY 4.0 Parquet、**LiveBench 2.0**、**SWE-bench** Verified/Multilingual、**Hugging Face** 开源热榜），默认零 Key 抓取并归档周度快照至 `output/leaderboards/weekly/<YYYY-Www>.json`；支持直接生成含动态排行榜、双榜反差 PK、对数性价比四象限与 2×2 抄作业网格的 B 站成片（`./studio leaderboards video --fetch --target bilibili`），也可在 Web 控制台「AI 大模型周榜」频道直接一键抓榜并审阅出片。
 - **自备素材与定稿**：参考 [素材示例](examples/brief.json) 与 [分镜说明](examples/briefing-2026-12-03/format.md)，直接运行 `./studio build examples/daily-2026-12-03/edition.json`。
 - **多来源监测**：使用 `intake`、`monitor`、`shortlist` 订阅 RSS、归并同一事件并按需接入 X 凭据，详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)。
 - **声音专题路线**：支持逐句表演提示、句末留白与参考音色克隆（`--voice`），参考 [专题素材](examples/voice-report/brief.json) 与 [专题分镜稿](examples/voice-report/script.json)。

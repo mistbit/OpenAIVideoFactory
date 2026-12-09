@@ -17,6 +17,7 @@ dependencies = [
     "scipy>=1.13.0",
     "opencv-python-headless>=4.10.0",
     "huggingface-hub>=0.25.0",
+    "pyarrow>=18.0.0",
 ]
 
 [project.optional-dependencies]

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **LLM Leaderboard Weekly channel (`leaderboards`)**: Multi-source ingestion (`leaderboards.py`) covering OpenRouter weekly token usage & top apps, Artificial Analysis intelligence/pricing/throughput, LMArena (`text` / `webdev` / `agent`) official Parquet snapshots, LiveBench 2.0, SWE-bench (`Verified` / `Multilingual`), and Hugging Face trending models, with zero-key default scraping, optional API key fallbacks (`OPENROUTER_API_KEY`, `ARTIFICIAL_ANALYSIS_API_KEY`), week-over-week diffs, cross-board insights, and atomic weekly archive snapshots (`weekly/<YYYY-Www>.json`).
+- **Animated 16:9 leaderboard data-viz renderer (`leaderboard_charts.py`, `digest.py`)**: Four dark-cyber animated chart panels (`rank_bars`, `split_pk`, `scatter_quad`, `takeaway_grid`) integrated into `DigestShot` and `render_cover_image`.
+- **Snapshot-to-video pipeline & CLI (`leaderboard_edition.py`, `studio_cli.py`)**: Added `./studio leaderboards fetch|show|history|video`, built-in `leaderboards` channel (`channels.py`, Bilibili `tid=231`), and `charts/*.png` + `coverage.json` generation for the Web Editor.
+- **Web Console leaderboard integration (`local_editor.py`, `editor_ui/`)**: Added `GET /api/leaderboards/status` and `POST /api/leaderboards/fetch` routes and replaced the RSS feed manager with a dedicated multi-source leaderboard status & one-click fetch panel when viewing the `AI 大模型周榜` channel.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

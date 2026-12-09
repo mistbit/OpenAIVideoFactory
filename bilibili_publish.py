@@ -52,6 +52,7 @@ DEFAULT_CHANNEL_TID: dict[str, int] = {
     "hardtech": 95,
     "dev": 231,
     "auto": 227,
+    "leaderboards": 231,
 }
 
 BILIBILI_PARTITIONS: tuple[dict[str, Any], ...] = (

@@ -1369,7 +1369,19 @@
                     </div>
                   </div>
 
-                  <div class="src-controls-grid">
+                  <div id="src-leaderboards-box" class="src-add-box" hidden>
+                    <div class="src-add-head">
+                      <div>
+                        <strong>大模型多源榜单引擎（内置 6 源 10 榜 · 免 RSS 配置）</strong>
+                        <small class="field-hint">自动采编 OpenRouter、Artificial Analysis、LMArena、LiveBench 2.0、SWE-bench 与 Hugging Face，零 API Key 默认可用（可选在 .env 补充 OpenRouter / AA Key）。</small>
+                      </div>
+                      <button id="src-lb-fetch-btn" class="btn mono-primary compact pill" type="button">抓取最新周榜</button>
+                    </div>
+                    <small id="src-lb-summary" class="field-hint">正在检查本地周度快照…</small>
+                    <div id="src-lb-boards" class="src-feed-list"></div>
+                  </div>
+
+                  <div id="src-controls-grid" class="src-controls-grid">
                     <div id="src-mode-row" class="field-row" hidden>
                       <label for="src-mode">AI 频道采集来源模式</label>
                       <select id="src-mode" class="apple-input select-input">
@@ -1391,7 +1403,7 @@
                     <span class="field-hint">正在加载信源配置…</span>
                   </div>
 
-                  <div class="src-add-box">
+                  <div id="src-add-box" class="src-add-box">
                     <div class="src-add-head">
                       <strong>添加自定义新闻源</strong>
                       <small class="field-hint">支持标准 RSS/Atom，以及 Spaceflight / GitHub Trending / Hacker News JSON API</small>

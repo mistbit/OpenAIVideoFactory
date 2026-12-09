@@ -37,7 +37,29 @@ class Beat(BaseModel):
     take: Literal["A", "B"] | None = None
     reveal: str = ""
     examples: list[Text] = Field(default_factory=list, max_length=3)
-    graphic: Literal["cover", "sound", "metric", "browser", "matrix", "chart", "recap", "headline", "evidence", "agenda", "globe", "selector", "layers", "gauge"] | None = None
+    graphic: (
+        Literal[
+            "cover",
+            "sound",
+            "metric",
+            "browser",
+            "matrix",
+            "chart",
+            "recap",
+            "headline",
+            "evidence",
+            "agenda",
+            "globe",
+            "selector",
+            "layers",
+            "gauge",
+            "rank_bars",
+            "scatter_quad",
+            "split_pk",
+            "takeaway_grid",
+        ]
+        | None
+    ) = None
     display_value: str = ""
 
 

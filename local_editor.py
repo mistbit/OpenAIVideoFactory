@@ -2445,6 +2445,99 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             raise HTTPException(422, str(exc)) from exc
         return sources_config.test_feed_source(body.feed, body.channel)
 
+    def _leaderboard_status_payload(store_dir: Path) -> dict:
+        from leaderboards import load_latest_snapshot
+
+        index_path = store_dir / "index.json"
+        history: list[dict] = []
+        if index_path.is_file():
+            try:
+                raw_idx = json.loads(index_path.read_text(encoding="utf-8"))
+                if isinstance(raw_idx, list):
+                    history = [item for item in raw_idx if isinstance(item, dict)]
+            except (OSError, ValueError):
+                history = []
+
+        snap = load_latest_snapshot(store_dir)
+        if snap is None:
+            return {
+                "has_snapshot": False,
+                "store_dir": str(store_dir),
+                "week": None,
+                "snapshot_date": None,
+                "fetched_at": None,
+                "previous_week": None,
+                "ok_count": 0,
+                "failed_count": 0,
+                "boards": [],
+                "insights": [],
+                "history_count": len(history),
+                "history": list(reversed(history[-8:])),
+            }
+
+        boards_list = [
+            {
+                "id": b.id,
+                "title_zh": b.title_zh,
+                "category": b.category,
+                "source_name": b.source_name,
+                "status": b.status,
+                "data_as_of": b.data_as_of,
+                "count": len(b.entries),
+                "top_model": b.entries[0].name if b.entries else "",
+                "error": b.error,
+            }
+            for b in snap.boards.values()
+        ]
+        ok_n = sum(1 for b in boards_list if b["status"] == "ok")
+        fail_n = sum(1 for b in boards_list if b["status"] == "failed")
+        return {
+            "has_snapshot": True,
+            "store_dir": str(store_dir),
+            "week": snap.week,
+            "snapshot_date": snap.snapshot_date,
+            "fetched_at": snap.fetched_at,
+            "previous_week": snap.previous_week,
+            "ok_count": ok_n,
+            "failed_count": fail_n,
+            "boards": boards_list,
+            "insights": [
+                {"kind": ins.kind, "title_zh": ins.title_zh, "summary_zh": ins.summary_zh}
+                for ins in snap.insights
+            ],
+            "history_count": len(history),
+            "history": list(reversed(history[-8:])),
+        }
+
+    @app.get("/api/leaderboards/status")
+    def get_leaderboards_status():
+        _reload_env_if_changed()
+        return _leaderboard_status_payload(root_for_channel("leaderboards"))
+
+    @app.post("/api/leaderboards/fetch")
+    def post_leaderboards_fetch():
+        _reload_env_if_changed()
+        from leaderboards import (
+            compute_snapshot_diff,
+            fetch_weekly_snapshot,
+            load_latest_snapshot,
+            save_weekly_snapshot,
+        )
+
+        store_dir = root_for_channel("leaderboards")
+        try:
+            snap = fetch_weekly_snapshot()
+        except Exception as exc:
+            raise HTTPException(
+                502, sanitize_text(f"抓取大模型榜单失败：{exc}", max_len=240)
+            ) from exc
+        if snap.summary.get("ok_count", 0) == 0 and snap.summary.get("failed_count", 0) > 0:
+            raise HTTPException(502, "所有大模型榜单数据源均抓取失败，请检查网络或代理设置后重试")
+        prev = load_latest_snapshot(store_dir, before_week=snap.week)
+        compute_snapshot_diff(snap, prev)
+        save_weekly_snapshot(snap, store_dir)
+        return _leaderboard_status_payload(store_dir)
+
     def _schedule_label(ch_id: str) -> str:
         return (
             "com.newsvideostudio.daily"
