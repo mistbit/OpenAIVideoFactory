@@ -18,6 +18,7 @@
       } catch (e) {}
     </script>
     <link rel="stylesheet" href="/studio.css" />
+    <link rel="stylesheet" href="/explainer.css" />
     <script type="module" src="/studio.js"></script>
   </head>
   <body>
@@ -86,6 +87,14 @@
                   <span>稿件审阅台</span>
                 </span>
                 <span class="nav-badge" id="nav-story-count" hidden></span>
+              </button>
+
+              <button class="nav-item" id="explainer-tab" type="button">
+                <span class="nav-item-main">
+                  <span class="nav-ico tone-indigo" data-icon="sparkles"></span>
+                  <span>科普动画工坊</span>
+                </span>
+                <span class="nav-badge" id="nav-explainer-count" hidden></span>
               </button>
 
               <button class="nav-item" id="tasks-tab" type="button">
@@ -1434,6 +1443,9 @@
                 </div>
               </div>
             </section>
+
+            <!-- View 6: 科普动画工坊 -->
+            <section id="explainer-panel" class="view-section apple-fade" hidden aria-label="科普动画工坊"></section>
           </div>
         </main>
       </div>

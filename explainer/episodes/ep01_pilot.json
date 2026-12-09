@@ -1,0 +1,171 @@
+{
+  "episode_id": "ep01-pilot",
+  "series_title": "AI 黑盒手记",
+  "episode_number": "01",
+  "title": "为什么能写代码的 AI，却数不清 strawberry 有几个 r？",
+  "cover_headline": "为什么 AI 数不清 strawberry？",
+  "cover_highlight": "数不清",
+  "cover_badge": "动画拆解 Tokenizer",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "tts_provider": "volc",
+  "default_speaker": "zh_female_tianmeixiaoyuan_uranus_bigtts",
+  "speech_rate": 12,
+  "tts_context": "请用标准大陆普通话、年轻清亮、干脆利落的硬核科技科普解说女声来讲述，语调自然克制不拖腔。",
+  "bgm_enabled": true,
+  "bgm_gain": 0.22,
+  "scenes": [
+    {
+      "id": "s01_bug",
+      "component": "ChatBugScene",
+      "chapter": "01 · 翻车现场",
+      "title": "能写算法，却数不对字母？",
+      "subtitle": "大语言模型的认知反差",
+      "transition_sfx": null,
+      "lead_in": 0.12,
+      "tail_out": 0.26,
+      "props": {
+        "codeTitle": "quicksort.py",
+        "codeLines": [
+          "def quicksort(arr):",
+          "    if len(arr) <= 1:",
+          "        return arr",
+          "    pivot = arr[len(arr) // 2]",
+          "    left = [x for x in arr if x < pivot]",
+          "    mid = [x for x in arr if x == pivot]",
+          "    right = [x for x in arr if x > pivot]",
+          "    return quicksort(left) + mid + quicksort(right)"
+        ],
+        "codeBadge": "3.1s · 全部通过",
+        "chatTitle": "LLM 对话现场",
+        "q1Prompt": "strawberry 里有几个 r？",
+        "q1AnswerPrefix": "一共有",
+        "q1AnswerWrong": "2 个 r",
+        "q2Prompt": "9.11 和 9.9 哪个大？",
+        "q2Answer": "9.11 > 9.9"
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "同一个 AI，三秒写出快排算法，却坚持说 strawberry 里只有两个 r。",
+          "direction": "",
+          "hold": 0.18,
+          "cues": [
+            { "id": "code_done", "match": "快排算法", "sfx": "wood_tick" },
+            { "id": "bug_r", "match": "两个", "sfx": "pencil_circle" }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "顺手，它还会一本正经地告诉你：9.11，其实比 9.9 更大。",
+          "spoken": "顺手，它还会一本正经地告诉你：九点一一，其实比九点九更大。",
+          "direction": "",
+          "hold": 0.22,
+          "cues": [
+            { "id": "show_num", "match": "九点一一", "sfx": "wood_tick" },
+            { "id": "bug_num", "match": "更大", "sfx": "muted_thud" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s02_reveal",
+      "component": "TitleRevealScene",
+      "chapter": "02 · 看不见的字母",
+      "title": "AI 从没见过你的字母",
+      "subtitle": "文字如何变成数字积木",
+      "transition_sfx": "page_turn",
+      "lead_in": 0.12,
+      "tail_out": 0.26,
+      "props": {
+        "word": "strawberry",
+        "targetLetter": "r",
+        "tokens": ["str", "aw", "berry"],
+        "tokenIds": [496, 675, 15717],
+        "marginNote": "AI 看到的不是字母，而是整数编号",
+        "coverEyebrow": "AI 黑盒手记 · EP01",
+        "coverTitle": "为什么 AI 数不清 strawberry？",
+        "coverHighlight": "数不清",
+        "coverSubtitle": "拆解大模型的“眼睛”：Tokenizer 分词器"
+      },
+      "lines": [
+        {
+          "id": "l3",
+          "text": "别急着笑它笨。不是它数学差，而是你发过去的每一个字母，它压根就没见过。",
+          "direction": "",
+          "hold": 0.18,
+          "cues": [
+            { "id": "highlight_letters", "match": "每一个字母", "sfx": "wood_tick" },
+            { "id": "never_seen", "match": "压根就没见过", "sfx": "snip" }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "今天，我们拆开大模型的眼睛，看看文字是怎么被切碎喂给它的。",
+          "direction": "",
+          "hold": 0.24,
+          "cues": [
+            { "id": "open_cover", "match": "拆开大模型", "sfx": "chime" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s03_tokenizer",
+      "component": "TokenSplitScene",
+      "chapter": "03 · 分词器透视",
+      "title": "实测切词：cl100k_base",
+      "subtitle": "从字符串到整数序列",
+      "transition_sfx": "whoosh",
+      "lead_in": 0.12,
+      "tail_out": 0.48,
+      "props": {
+        "word": "strawberry",
+        "encoding": "cl100k_base",
+        "tokens": ["str", "aw", "berry"],
+        "tokenIds": [496, 675, 15717],
+        "leftDecimal": { "text": "9.11", "parts": ["9", ".", "11"] },
+        "rightDecimal": { "text": "9.9", "parts": ["9", ".", "9"] },
+        "decimalNote": "11 > 9 ？ 语感错觉",
+        "stampText": "TOKENIZER · 分词器"
+      },
+      "lines": [
+        {
+          "id": "l5",
+          "text": "当你输入 strawberry，分词器查表一刀下去，它直接被切成三块积木：str、aw 和 berry。",
+          "spoken": "当你输入 strawberry，分词器查表一刀下去，这个词会被直接切成三块积木。",
+          "direction": "",
+          "hold": 0.16,
+          "cues": [
+            { "id": "slice_word", "match": "一刀下去", "sfx": "snip" },
+            { "id": "show_chunks", "match": "三块积木", "sfx": "wood_tick" }
+          ]
+        },
+        {
+          "id": "l6",
+          "text": "接着，三块积木各自翻面，变成编号 496、675 和 15717 送进神经网络。",
+          "spoken": "接着，三块积木各自翻面，变成三个数字编号送进神经网络。",
+          "direction": "",
+          "hold": 0.20,
+          "cues": [
+            { "id": "flip_ids", "match": "数字编号", "sfx": "chime" },
+            { "id": "enter_nn", "match": "神经网络", "sfx": "wood_tick" }
+          ]
+        },
+        {
+          "id": "l7",
+          "text": "同样，9.11 会被切成 9、. 和 11；顺着语感，模型自然觉得 11 比 9 大。这，就是 Tokenizer。",
+          "spoken": "同样，九点一一会被切成九、小数点和十一；顺着语感，模型自然觉得十一比九大。而这背后，就是大模型的分词器。",
+          "direction": "",
+          "hold": 0.36,
+          "cues": [
+            { "id": "show_decimal", "match": "九点一一", "sfx": "wood_tick" },
+            { "id": "compare_eleven", "match": "十一比九大", "sfx": "pencil_circle" },
+            { "id": "stamp_tokenizer", "match": "分词器", "sfx": "chime" }
+          ]
+        }
+      ]
+    }
+  ]
+}

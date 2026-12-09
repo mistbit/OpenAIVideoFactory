@@ -1,0 +1,22 @@
+{
+  "name": "explainer-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Warm-white editorial notebook animation studio for Audio-First AI/CS explainers.",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.280",
+    "@remotion/renderer": "^4.0.280",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.280"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}

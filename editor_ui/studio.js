@@ -1,3 +1,9 @@
+import {
+  leaveExplainerView,
+  mountExplainerView,
+  refreshExplainerView,
+} from "./explainer.js";
+
 const $ = (id) => document.getElementById(id);
 
 const paths = {
@@ -68,6 +74,7 @@ const urlChannel = new URLSearchParams(location.search).get("channel") || "";
 const VIEW_META = {
   film: { group: "制片工作台", page: "出片与发布", tabId: "film-tab" },
   edit: { group: "制片工作台", page: "稿件审阅台", tabId: "edit-tab" },
+  explainer: { group: "制片工作台", page: "科普动画工坊", tabId: "explainer-tab" },
   tasks: { group: "制片工作台", page: "任务与流水线", tabId: "tasks-tab" },
   program: { group: "系统与配置", page: "节目与视听", tabId: "program-tab" },
   environment: { group: "系统与配置", page: "环境与维护", tabId: "env-tab" },
@@ -79,6 +86,7 @@ function parseHashMode(hash = location.hash) {
     const match = clean.match(/^tasks\/([0-9a-f]{32})$/);
     return { mode: "tasks", taskId: match ? match[1] : null };
   }
+  if (clean.startsWith("explainer")) return { mode: "explainer", taskId: null };
   if (clean.startsWith("edit")) return { mode: "edit", taskId: null };
   if (clean.startsWith("program")) return { mode: "program", taskId: null };
   if (clean.startsWith("environment")) return { mode: "environment", taskId: null };
@@ -1466,6 +1474,8 @@ function setMode(next) {
   $("tasks-view").hidden = mode !== "tasks";
   $("program-panel").hidden = mode !== "program";
   $("env-panel").hidden = mode !== "environment";
+  $("explainer-panel").hidden = mode !== "explainer";
+  $("start-today").hidden = mode === "explainer";
   $("empty").hidden = !needEmpty;
 
   if (needEmpty) {
@@ -1500,6 +1510,7 @@ function setMode(next) {
     if (biliQrActivePrefix === "env-bili") cancelBiliQrLogin();
     stopModelDownloadPoll();
   }
+  if (mode !== "explainer") leaveExplainerView();
   if (mode !== "tasks") stopInlineLogs();
   if (mode === "edit") requestAnimationFrame(drawWave);
   if (mode === "film") renderFilm();
@@ -1511,6 +1522,7 @@ async function navigateToView(next) {
   if (!(await guardUnsavedSettings())) return;
   await flushPublishDescSave();
   setMode(next);
+  if (next === "explainer") await mountExplainerView({ notice, copyText });
   if (next === "tasks") await syncTasks();
   if (next === "program") await loadProgramView();
   if (next === "environment") await loadEnvironmentView();
@@ -1518,6 +1530,7 @@ async function navigateToView(next) {
 
 $("film-tab").onclick = attempt(() => navigateToView("film"));
 $("edit-tab").onclick = attempt(() => navigateToView("edit"));
+$("explainer-tab").onclick = attempt(() => navigateToView("explainer"));
 $("goto-edit-btn").onclick = attempt(() => navigateToView("edit"));
 $("program-tab").onclick = attempt(() => navigateToView("program"));
 $("env-tab").onclick = attempt(() => navigateToView("environment"));
@@ -2640,6 +2653,7 @@ $("refresh-btn").onclick = attempt(async () => {
     } else if (library.length) {
       await reload(library[0].id);
     }
+    if (mode === "explainer") await refreshExplainerView();
     if (mode === "program") await loadProgramView();
     if (mode === "environment") await loadEnvironmentView();
     await syncTasks();
@@ -5576,6 +5590,14 @@ function buildCommandItems() {
       run: () => navigateToView("edit"),
     },
     {
+      id: "nav-explainer",
+      title: "科普动画工坊",
+      subtitle: "编辑暖白手记脚本、豆包试听、增量渲染 1080p 科普动画",
+      cat: "导航",
+      ico: "sparkles",
+      run: () => navigateToView("explainer"),
+    },
+    {
       id: "nav-tasks",
       title: "任务与流水线",
       subtitle: "查看采集、配音、视频渲染与投稿队列进度",
@@ -5794,6 +5816,7 @@ window.addEventListener("hashchange", () => {
       }
       await flushPublishDescSave();
       setMode(parsed.mode);
+      if (parsed.mode === "explainer") attempt(() => mountExplainerView({ notice, copyText }))();
       if (parsed.mode === "tasks") attempt(syncTasks)();
       if (parsed.mode === "program") attempt(loadProgramView)();
       if (parsed.mode === "environment") attempt(loadEnvironmentView)();
@@ -5931,6 +5954,7 @@ attempt(async () => {
     setMode(mode);
   }
 
+  if (mode === "explainer") await mountExplainerView({ notice, copyText });
   if (mode === "program") await loadProgramView();
   else if (mode === "environment") {
     await loadEnvironmentView();

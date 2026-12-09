@@ -1,0 +1,1229 @@
+/* ==========================================================================
+   科普动画工坊 · Prompt-First Spacious Studio Stylesheet
+   Inherits Apple HIG Light/Dark design tokens from /studio.css
+   ========================================================================== */
+
+.exp-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 64px;
+}
+
+.exp-shell .apple-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.exp-shell .apple-input.exp-mini-input {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.exp-shell .select-input {
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   1. Hero Prompt Composer (Primary Creation Entry)
+   ========================================================================== */
+.exp-prompt-hero {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border: 1px solid var(--edge-strong);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(200, 90, 50, 0.06), transparent 44%),
+    var(--surface);
+}
+
+.dark .exp-prompt-hero {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(255, 159, 120, 0.08), transparent 46%),
+    var(--surface);
+}
+
+.exp-prompt-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.exp-prompt-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.exp-notebook-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  background: #f7f4ee;
+  color: #c85a32;
+  border: 1px solid #dfd5c5;
+  flex-shrink: 0;
+}
+
+.dark .exp-notebook-pill {
+  background: rgba(200, 90, 50, 0.16);
+  color: #ff9f78;
+  border-color: rgba(255, 159, 120, 0.28);
+}
+
+.exp-prompt-heading {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.exp-prompt-controls-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.exp-llm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  border: 1px solid var(--edge);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.exp-llm-pill.ready {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: rgba(52, 199, 89, 0.28);
+}
+
+.exp-llm-pill.warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: rgba(255, 149, 0, 0.3);
+  cursor: pointer;
+}
+
+.exp-prompt-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 13px 15px !important;
+  font-size: 15px !important;
+  line-height: 1.6 !important;
+  border-radius: 13px !important;
+  resize: vertical;
+  background: var(--surface-elevated);
+}
+
+.exp-prompt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.exp-chips-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.exp-prompt-chip {
+  border: 1px solid var(--edge-strong);
+  background: var(--surface-sub);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.exp-prompt-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.exp-prompt-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.exp-prompt-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.exp-inline-select {
+  width: auto !important;
+  min-width: 128px;
+  max-width: 210px;
+  font-size: 12.5px !important;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+}
+
+.exp-auto-build-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.exp-generate-cta {
+  padding: 9px 20px !important;
+  font-size: 13.5px !important;
+  font-weight: 650 !important;
+}
+
+/* ==========================================================================
+   2. Calm Utility Toolbar (Replaces Bulky 4-Card KPI Strip)
+   ========================================================================== */
+.exp-utility-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px;
+}
+
+.exp-utility-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 380px;
+}
+
+.exp-ep-select {
+  width: auto !important;
+  min-width: 220px;
+  max-width: 370px;
+  flex: 0 1 340px;
+  font-weight: 650;
+}
+
+.exp-meta-inline {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-bv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.exp-bv-badge:hover {
+  text-decoration: underline;
+}
+
+.exp-utility-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.exp-dirty-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.exp-more-wrap {
+  position: relative;
+}
+
+.exp-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 204px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge-strong);
+  box-shadow: var(--shadow-cmd);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.exp-more-menu button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.exp-more-menu button:hover {
+  background: var(--surface-hover);
+}
+
+.exp-bili-cta {
+  background: #fb7299;
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+
+.exp-bili-cta:hover:not(:disabled) {
+  background: #e85f87;
+}
+
+.exp-bili-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   3. Compact Collapsible Job Pill Bar
+   ========================================================================== */
+.exp-job-strip {
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exp-job-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.exp-log-box {
+  background: #16181d;
+  color: #d4d8e0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border-radius: 10px;
+  max-height: 170px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ==========================================================================
+   4. Main Spacious Two-Column Workspace
+   ========================================================================== */
+.exp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(360px, 0.95fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.exp-col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.exp-col-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: sticky;
+  top: 14px;
+  min-width: 0;
+}
+
+.exp-subtabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exp-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--seg-track);
+  width: fit-content;
+}
+
+.exp-subtab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.exp-subtab.active {
+  background: var(--seg-active);
+  color: var(--ink);
+  box-shadow: var(--seg-shadow);
+}
+
+/* Preflight Alert (shown ONLY when errors or warnings exist) */
+.exp-check-banner {
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  border: 1px solid var(--edge-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exp-check-banner.warn {
+  background: var(--amber-soft);
+  border-color: rgba(255, 149, 0, 0.28);
+  color: var(--amber);
+}
+
+.exp-check-banner.err {
+  background: var(--red-soft);
+  border-color: rgba(250, 45, 85, 0.28);
+  color: var(--red);
+}
+
+.exp-check-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Interactive Episode Rhythm Bar */
+.exp-timeline-track {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+}
+
+.exp-timeline-seg {
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 72px;
+  overflow: hidden;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.exp-timeline-seg:hover {
+  border-color: var(--accent);
+}
+
+.exp-timeline-seg.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.exp-timeline-seg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.exp-timeline-seg-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   5. Clean Storyboard Outline Cards (Default Tab)
+   ========================================================================== */
+.exp-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-outline-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-left: 3.5px solid var(--accent);
+}
+
+.exp-outline-card[data-comp-tone="amber"] {
+  border-left-color: #c85a32;
+}
+
+.exp-outline-card[data-comp-tone="green"] {
+  border-left-color: #2a7b62;
+}
+
+.exp-outline-card[data-comp-tone="indigo"] {
+  border-left-color: var(--indigo);
+}
+
+.exp-outline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exp-scene-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.exp-scene-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.exp-scene-heading {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.exp-comp-tag {
+  font-size: 11px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.exp-outline-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-outline-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exp-outline-textarea {
+  min-height: 54px;
+  padding: 10px 12px !important;
+  font-size: 14.5px !important;
+  line-height: 1.55 !important;
+  resize: vertical;
+  background: var(--surface-sub);
+}
+
+.exp-outline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.exp-cue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  border: 1px solid var(--edge);
+  color: var(--ink-2);
+}
+
+.exp-cue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ==========================================================================
+   6. Advanced Scene Cards (Power-User Tab)
+   ========================================================================== */
+.exp-scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-scene-card {
+  padding: 0;
+  overflow: hidden;
+  border-left: 3.5px solid var(--accent);
+}
+
+.exp-scene-card[data-comp-tone="amber"] {
+  border-left-color: #c85a32;
+}
+
+.exp-scene-card[data-comp-tone="green"] {
+  border-left-color: #2a7b62;
+}
+
+.exp-scene-card[data-comp-tone="indigo"] {
+  border-left-color: var(--indigo);
+}
+
+.exp-scene-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 18px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--edge);
+}
+
+.exp-scene-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-scene-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-field-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.exp-field-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.exp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.exp-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.exp-lines-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.exp-line-card {
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  padding: 13px 15px;
+  background: var(--surface-sub);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-line-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exp-line-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.exp-line-textarea {
+  min-height: 58px;
+  resize: vertical;
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+.exp-pron-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+.exp-pron-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.exp-pron-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.exp-pron-pill.is-explicit {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.exp-pron-pill.is-auto {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.exp-pron-pill.is-same {
+  background: var(--surface-sub);
+  color: var(--muted);
+}
+
+.exp-pron-text {
+  color: var(--ink-2);
+  word-break: break-word;
+}
+
+.exp-cues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exp-cue-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(110px, 1.3fr) minmax(110px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.exp-props-details summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.exp-props-textarea {
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  min-height: 132px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.exp-props-status {
+  font-size: 11px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.exp-props-status.is-err {
+  color: var(--red);
+}
+
+.exp-add-scene-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+/* ==========================================================================
+   7. Voice, Cover Mockup & Consolidated Right Stage
+   ========================================================================== */
+.exp-panel-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.exp-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.exp-cover-preview-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background-color: #f7f4ee;
+  background-image: radial-gradient(#dfd7c8 1.2px, transparent 1.2px);
+  background-size: 18px 18px;
+  border: 1px solid #dfd5c5;
+  color: #1f2328;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  box-shadow: inset 0 0 28px rgba(212, 200, 179, 0.35);
+}
+
+.exp-cover-mock-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exp-cover-mock-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exp-cover-mock-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fdfbf7;
+  border: 1px solid #ddd6c7;
+  color: #c85a32;
+}
+
+.exp-cover-mock-pill.blue {
+  background: rgba(43, 89, 195, 0.12);
+  border-color: rgba(43, 89, 195, 0.32);
+  color: #2b59c3;
+}
+
+.exp-cover-mock-headline {
+  font-family: "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 700;
+  line-height: 1.3;
+  color: #1f2328;
+  word-break: break-word;
+}
+
+.exp-cover-mock-hl {
+  background: rgba(200, 90, 50, 0.22);
+  color: #c85a32;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+.exp-cover-mock-foot {
+  font-size: 12px;
+  color: #656d76;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px dashed #d5cbb8;
+  padding-top: 10px;
+}
+
+.exp-speaker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.exp-speaker-item {
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface-sub);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.exp-speaker-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.exp-speaker-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.exp-speaker-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.exp-speaker-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.exp-speaker-note {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.exp-glossary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exp-glossary-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.exp-audition-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-audition-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--surface-sub);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exp-audition-row audio,
+.exp-audio-player {
+  width: 100%;
+  height: 36px;
+}
+
+.exp-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.exp-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-source-pill {
+  border: 1px solid var(--edge-strong);
+  background: var(--surface-sub);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.exp-source-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.exp-media-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #141416;
+  border: 1px solid var(--edge-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exp-media-box video,
+.exp-media-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.exp-media-empty {
+  color: #a1a1aa;
+  font-size: 13px;
+  text-align: center;
+  padding: 20px;
+}
+
+.exp-frames-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.exp-frame-tile {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-sub);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
+.exp-frame-tile img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+}
+
+.exp-frame-cap {
+  padding: 4px 6px;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-bili-receipt {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-sub);
+  border: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.exp-bili-receipt a {
+  color: var(--accent-text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.exp-bili-receipt a:hover {
+  text-decoration: underline;
+}
+
+.exp-dryrun-pre {
+  margin-top: 8px;
+  background: #16181d;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.exp-chapters-area {
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  min-height: 76px;
+}
+
+.exp-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Modals & Lightbox */
+.exp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.exp-modal-backdrop[hidden] {
+  display: none;
+}
+
+.exp-modal-card {
+  width: 100%;
+  max-width: 500px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-lightbox-img {
+  max-width: 92vw;
+  max-height: 86vh;
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 1180px) {
+  .exp-grid {
+    grid-template-columns: 1fr;
+  }
+  .exp-col-side {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .exp-field-grid-3,
+  .exp-field-grid-2,
+  .exp-speaker-grid,
+  .exp-frames-grid {
+    grid-template-columns: 1fr;
+  }
+  .exp-cue-row {
+    grid-template-columns: 1fr;
+  }
+}

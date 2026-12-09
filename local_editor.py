@@ -73,6 +73,7 @@ from channels import (
 )
 from digest import localize_section
 from editorial import Brief, Script, generate_edition_titles, save_json
+from explainer.web_api import build_explainer_router
 from hexmedia import (
     ROOT,
     aligner_model_id,
@@ -861,7 +862,14 @@ def resolve_allowed_hosts() -> list[str]:
     return base
 
 
-def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: Path | None = None):
+def create_app(
+    root,
+    *,
+    channel_roots: dict[str, Path] | None = None,
+    env_file: Path | None = None,
+    explainer_episodes_dir: Path | None = None,
+    explainer_output_dir: Path | None = None,
+):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     default_ch = channel_for_root(root)
@@ -998,7 +1006,15 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
         ):
             return JSONResponse({"detail": "请从本地编辑室操作"}, status_code=403)
         response = await call_next(request)
-        if request.url.path in ("/", "/index.html", "/studio.js", "/studio.css", "/logo.svg"):
+        if request.url.path in (
+            "/",
+            "/index.html",
+            "/studio.js",
+            "/studio.css",
+            "/explainer.js",
+            "/explainer.css",
+            "/logo.svg",
+        ):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -2728,6 +2744,12 @@ def create_app(root, *, channel_roots: dict[str, Path] | None = None, env_file: 
             all_channel_roots=all_channel_roots_map(),
         )
 
+    app.include_router(
+        build_explainer_router(
+            episodes_dir=explainer_episodes_dir,
+            output_dir=explainer_output_dir,
+        )
+    )
     app.mount("/", StaticFiles(directory=WEB, html=True), name="editor")
     return app
 
