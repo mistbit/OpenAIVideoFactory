@@ -1,25 +1,41 @@
-<p align="left">
-  <img src="editor_ui/logo.svg" width="52" height="52" alt="CueStudio Logo" />
-</p>
+<div align="center">
+  <img src="editor_ui/logo.svg" width="68" height="68" alt="CueStudio Logo" />
+  <h1>CueStudio</h1>
+  <p><strong>一句话，生成生产级新闻播报与深度科普动画</strong></p>
+  <p>
+    把一整个本地优先、全链路自动化的 <strong>AI 视频制片厂</strong> 装进你自己的电脑里——<br />
+    从自动采编取证、AI 导演编剧、词级音画咬合、广播级母带混音，到 Remotion / FFmpeg 渲染与 B 站 / YouTube 一键直传。<br />
+    <strong>零抽卡、零 PPT 拼接、全流程本地闭环。</strong>
+  </p>
 
-# CueStudio
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB.svg" alt="Python 3.12+" /></a>
+    <a href="web/package.json"><img src="https://img.shields.io/badge/UI-React%2019%20%2B%20Tailwind%20v4-06B6D4.svg" alt="React 19 + Tailwind v4" /></a>
+    <a href="explainer_studio/package.json"><img src="https://img.shields.io/badge/Engine-Remotion%204%20%2B%20FFmpeg-F97316.svg" alt="Remotion 4 + FFmpeg" /></a>
+    <a href="https://github.com/mistbit/cuestudio/actions/workflows/ci.yml"><img src="https://github.com/mistbit/cuestudio/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/mistbit/cuestudio/releases"><img src="https://img.shields.io/github/v/release/mistbit/cuestudio?include_prereleases" alt="Release" /></a>
+    <a href="#快速开始"><img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon%20%7C%20Linux%20%7C%20Docker-lightgrey.svg" alt="Platform" /></a>
+  </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
-[![CI](https://github.com/mistbit/cuestudio/actions/workflows/ci.yml/badge.svg)](https://github.com/mistbit/cuestudio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/mistbit/cuestudio?include_prereleases)](https://github.com/mistbit/cuestudio/releases)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon%20%7C%20Linux%20%7C%20Docker-lightgrey.svg)](#快速开始)
+  <p>
+    <a href="#演示预览">演示预览</a> ·
+    <a href="#为什么是-cuestudio">为什么是 CueStudio</a> ·
+    <a href="#双核心制片工坊">双核心制片工坊</a> ·
+    <a href="#端到端制片流水线">端到端流水线</a> ·
+    <a href="#快速开始">快速开始</a> ·
+    <a href="#进阶参考">进阶参考</a> ·
+    <a href="#参与与交流">参与与交流</a>
+  </p>
 
-**CueStudio** 是一套本地优先、多工坊的 **AI 视频制片工作室**——从自动采编取证、AI 导演编排、多语种配音到 Remotion / FFmpeg 渲染与 B 站 / YouTube 直传，一站完成多形态视频创作。
+  <p>
+    欢迎 <a href="https://github.com/mistbit/cuestudio/pulls">提交 PR</a> 共建新工坊与数据源，也欢迎加入 <a href="#参与与交流">QQ 交流群（1019170429）</a> 一起聊用法、想法与合作。
+  </p>
+</div>
 
-- **双核心制片工坊**：
-  - **资讯简报工坊**：自动采集 AI / 硬核科技 / 开发者 / 汽车资讯与 6 源 10 榜 **AI 大模型周榜**，一次采编同步产出 B 站（16:9 中文完整版）、YouTube（16:9 英文独立口播版）与抖音（9:16 竖屏前 3 条快讯）。
-  - **科普动画工坊**：输入一句提示词由 AI 导演编排暖白手记分镜，结合火山引擎 Seed-TTS / 本机 MLX 配音、词级强制对齐与 **Remotion 1080p 分镜增量缓存渲染**，并支持一键直传 B 站。
-- **Apple 专业工作室风 Web 控制台**（React 19 + TypeScript + Tailwind CSS）：支持浅色 / 深色工作室主题、全站统一后台任务抽屉、审稿与波形试听、`⌘K` 指令面板、多频道 RSS/X 订阅管理与一键投稿。
-- **Apple Silicon 原生加速 + 跨平台支持**：Mac 上本地运行 MLX Qwen3-TTS / Qwen3-ForcedAligner / VideoToolbox 硬编；Linux / NAS / WSL2 支持一键安装或 Docker Compose。
-- **本地优先、零供应商锁定**：OpenAI / Claude / Gemini / DeepSeek / Ollama 热切换，缓存与模型权重隔离在项目目录。
+---
 
-欢迎 [提交 PR](https://github.com/mistbit/cuestudio/pulls)，也欢迎加入 [QQ 交流群](#参与与交流) 一起聊用法、想法和合作。
+## 演示预览
 
 https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
 
@@ -30,12 +46,77 @@ https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
 
 </details>
 
-| 工坊 / 平台 | 内容与语言 | 画幅规格 |
+---
+
+## 为什么是 CueStudio
+
+大多数「AI 视频工具」要么在抽卡碰运气（文字生视频幻觉连篇、无法连续叙事），要么只是把静态图片贴成廉价幻灯片（音画各走各的、音量忽大忽小、换一句台词整片重渲）。**CueStudio 按真实广电与制片工作流的工程标准重构了整条流水线**——每一条新闻都有出处可查，每一帧动画都咬在字音的节拍上：
+
+| 对比维度 | 传统 AI 视频工具 / 人工剪辑 | CueStudio 生产级制片流水线 |
 | :--- | :--- | :--- |
-| **资讯简报 · B 站** | 完整中文日报 / 周榜数据动画（共享选题与原文证据） | 16:9 · 1920 × 1080 |
-| **资讯简报 · YouTube** | 完整英文日报（独立英文口播稿、配音与字幕） | 16:9 · 1920 × 1080 |
-| **资讯简报 · 抖音** | 中文竖屏快讯（取中文审稿前 3 条未跳过新闻） | 9:16 · 1080 × 1920 |
-| **科普动画 · B 站** | Prompt 驱动暖白手记科普动画（Remotion 增量渲染 + 章节/直传） | 16:9 · 1920 × 1080 |
+| **内容真实性** | 模型凭空编造事实，或人工翻网页截屏取证耗时 1–2 小时 | **Playwright 隔离取证截图 + 原文摘录核验**，自带来源链接与审稿证据链 |
+| **音画同步精度** | 按平均语速盲猜时长，字幕漂移、动画提前或滞后数秒 | **Audio-First 词级强制对齐**，关键词毫秒级触发高亮、数据动效与 9 种拟音 |
+| **长片制作与改稿效率** | 长脚本极易跑偏，改一句话往往要重新合成并重渲整支成片 | **一句话扩写 3–7 分钟科普长片 + SHA-256 分镜级增量缓存**，改哪一镜只重渲那一镜 |
+| **多平台原生适配** | 16:9 横屏直接居中裁成 9:16 竖屏，字幕、标题被平台按钮遮挡 | **一次采编同步三端原生重构**：B 站 16:9 中文、YouTube 16:9 英文独立口播、抖音 9:16 安全区竖屏 |
+| **母带规格与发布闭环** | 音频不均衡、无章节时间轴，手动填写标题标签、反复上传 | **`1080p 30fps BT.709`、`48 kHz`、`-14.2 / -13.2 / -13.0 LUFS` 响度与 `-1 dBTP` 限幅 + 自动质检 + B 站 / YouTube 直传** |
+
+---
+
+## 双核心制片工坊
+
+### 科普动画工坊（Explainer Studio）—— 一句话，直出 3–7 分钟硬核手记科普长片
+
+输入一句你想讲清楚的问题或技术原理，AI 导演直接完成从大纲规划、深度剧本扩写、分镜视觉组件映射、中英术语注音到音画渲染的全流程：
+
+- **一句话 AI 导演 & 自然语言改片**：自动规划 **3–7 分钟**结构化深度科普剧本（`explainer/planner.py`），自动生成专业英文术语 `pronunciation_map` 与逐句 Cue 触发词，并支持用自然语言直接对已有分镜做局部修改。
+- **Audio-First 毫秒级音画咬合**：集成 **火山引擎豆包 Seed-TTS V3** 与 **Apple Silicon 本机 MLX** 双引擎配音，经词级对齐后，在念到关键词的瞬间精确触发动画状态与 **9 种程序化文具拟音**（翻页、荧光笔划重点、铅笔圈选、打字机、轻敲等），并自动混入 **105 BPM 立体声氛围科技 BGM**。
+- **Remotion 4 参数化暖白手记组件库**：内置 6 大可配置工程动画模板（`ChatBugScene` 对比翻车现场、`TitleRevealScene` 标题揭秘、`TokenSplitScene` 切块编码透视、`AlgoStepBoardScene` 算法分步流程图、`BarDistributionScene` 概率柱状分布图、`TakeawaySheetScene` 工程师总结卡）及自动高清封面生成器 `CoverStill`。
+- **SHA-256 分镜级增量缓存 & 一键直传**：每个分镜独立计算 SHA-256 缓存键（组件源码变更自动失效），局部修稿秒级刷新；自动输出 B 站章节时间轴与 SRT 字幕，控制台或 CLI 一键投稿。
+
+```sh
+# 一句话让 AI 导演规划 4 分钟深度科普剧本并自动渲染 1080p 成片（也可在 Web 控制台顶部 AI 导演条直接输入）
+.venv/bin/python -m explainer.cli plan "为什么大模型连 strawberry 里有几个 r 都数不对？" --duration 240 --auto-build
+```
+
+### 资讯简报与榜单工坊（News & Leaderboard Studio）—— 一次采编，三端原生，7×24 无人值守
+
+专为高频科技日更、开发者周报与模型榜单追踪打造的工业化资讯引擎，真正实现「早上定好时间，打开电脑成片已在审稿台或草稿箱」：
+
+- **5 大内置频道 + 无限自定义订阅**：开箱内置 **AI 科技（何夕 2077 / 多源 RSS）**、**硬核科技（`hardtech`）**、**开发者（`dev`）**、**汽车（`auto`）** 与 **AI 大模型周榜（`leaderboards`）**，并可在 Web 控制台可视化开关 RSS / X 源或新建自定义频道。
+- **6 源 10 榜 AI 大模型周榜数据动画（零 Key 开箱即抓）**：原生抓取 **OpenRouter**、**Artificial Analysis**、**LMArena**（官方 Parquet）、**LiveBench 2.0**、**SWE-bench** 与 **Hugging Face**，自动归档周度快照并计算环比涨跌与跨榜洞察，直接生成含**动态排行榜、双榜反差 PK、对数性价比四象限与 2×2 抄作业网格**的暗黑赛博数据动画。
+- **三端原生出片，拒绝粗暴裁切**：共享同一次选题与 Playwright 原文证据截图，同步生成 **B 站 16:9 中文完整版**（含全目录片头墙与声纹律动条）、**YouTube 16:9 英文独立口播版**（独立英文写稿、英文配音与字幕），以及 **抖音 9:16 原生竖屏快讯**（前 3 条重排构图，严格避开右侧点赞栏与底部文案遮挡区）。
+- **无人值守定时出片 & 平台直传**：原生支持 macOS `launchd` / Linux Cron 每日自动备稿或三端成片；集成隔离版 `biliup` 扫码投稿 B 站（支持仅自己可见 / 定时 / 立即公开及合集选择），并支持 Google OAuth 断点续传至 YouTube 私密视频。
+
+| 工坊 / 出口 | 内容形态与语言 | 画幅规格 | 交付物与发布 |
+| :--- | :--- | :--- | :--- |
+| **科普动画 · B 站** | Prompt 驱动暖白手记科普长片（中文解说 + 6 大 Remotion 动画组件 + 拟音混音） | `16:9 · 1920 × 1080` | `1080p MP4`、封面 JPG、SRT、章节时间轴、一键投稿 B 站 |
+| **资讯简报 · B 站** | 完整中文日报 / 6 源 10 榜大模型周报数据动画（共享选题与原文证据） | `16:9 · 1920 × 1080` | `1080p MP4`、封面 JPG、SRT、发布文案、一键投稿 B 站 |
+| **资讯简报 · YouTube** | 完整英文日报（独立英文口播稿、英文配音与英文字幕） | `16:9 · 1920 × 1080` | `1080p MP4`、英文封面/文案、SRT、OAuth 私密上传与断点续传 |
+| **资讯简报 · 抖音** | 中文竖屏快讯（取中文审稿前 3 条未跳过新闻，独立竖屏安全区重构） | `9:16 · 1080 × 1920` | `1080p 竖屏 MP4`、封面 JPG、可复制发布文案 |
+
+---
+
+## 端到端制片流水线
+
+```mermaid
+flowchart LR
+  A1["一句话主题提示词"] --> B1["AI 导演编排与自然语言改片"]
+  A2["RSS / X / 日报 / 6 源 10 榜"] --> B2["自动采编与 Playwright 原文取证"]
+  B1 --> C["Audio-First 语音合成与词级强制对齐"]
+  B2 --> C
+  C --> D1["Remotion 4 分镜增量缓存渲染"]
+  C --> D2["FFmpeg 暗黑赛博与竖屏原生合成"]
+  D1 --> E["BT.709 · 48kHz 响度母带与自动质检"]
+  D2 --> E
+  E --> F["B 站直传 / YouTube 私密上传 / 抖音成片交付"]
+```
+
+## 硬核工程底座
+
+- **广播级视听母带与原子质检**：全线成片统一输出 **`30fps BT.709`** 视频与 **`48 kHz` 立体声**音频，资讯工坊执行 **`-14.2 LUFS`（横屏）/ `-13.2 LUFS`（抖音竖屏）**、科普工坊执行 **`-13.0 LUFS`** 响度校准及 **`-1 dBTP`** 真峰值限幅；所有成片先在临时目录编码并通过解码、规格与章节校验，合格后再原子切换指针，绝不产出半残文件。
+- **Apple 专业工作室风 Web 控制台**（`React 19 + TypeScript + Tailwind CSS v4`）：支持浅色 / 深色工作室主题、`⌘K` 全局指令面板、逐句波形试听与审稿、全站统一 SQLite 持久化后台任务队列抽屉，以及可视化环境与多频道订阅管理。
+- **Apple Silicon 原生满血加速 + 跨平台部署**：Mac 上本地运行 **MLX `Qwen3-TTS` / `Qwen3-ForcedAligner`** 与 **VideoToolbox** 硬件编码，零云端配音成本；Linux / Intel Mac / NAS / Windows WSL2 提供一键安装脚本与多阶段 `Docker Compose`。
+- **本地优先 · 零供应商锁定**：文稿与 AI 导演支持 **OpenAI / Claude / Gemini / DeepSeek / OpenRouter / 硅基流动 / 本地 Ollama** 热切换；语音支持 **MLX / 火山引擎 Seed-TTS V3 / OpenAI / Edge-TTS / HTTP**；依赖、模型权重、Playwright 与 `biliup` 全部隔离在项目目录内。
 
 ---
 
@@ -140,7 +221,7 @@ npm --prefix web ci && npm --prefix web run build
 </details>
 
 <details>
-<summary>服务管理与命令行参考（./studio-ui.sh 与 ./studio）</summary>
+<summary>服务管理与命令行参考（./studio-ui.sh、./studio 与科普动画 CLI）</summary>
 
 ### 服务管理（`./studio-ui.sh`）
 
@@ -156,7 +237,7 @@ npm --prefix web ci && npm --prefix web run build
 
 可选参数：`--host <地址>`（或 `STUDIO_UI_HOST`）、`-p / --port <端口>`（或 `STUDIO_UI_PORT`）、`--output-dir <输出目录>`。也可运行 `./studio ui` 或 `./studio --version` 查看版本。
 
-### 命令行参考（`./studio`）
+### 资讯简报命令行（`./studio`）
 
 | 命令 | 说明 |
 | :--- | :--- |
@@ -179,7 +260,17 @@ npm --prefix web ci && npm --prefix web run build
 | `./studio draft / render / build` | 使用自备素材单步写稿、渲染或一步出片 |
 | `./studio intake / monitor / shortlist` | 多源 RSS 与 X 监测、事件归并与选题导出（详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)） |
 
-运行 `./studio --help` 或 `./studio <子命令> --help` 查看全部参数。
+### 科普动画命令行（`.venv/bin/python -m explainer.cli`）
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `.venv/bin/python -m explainer.cli plan "<提示词>" [--duration 240] [--provider volc\|mlx] [--auto-build]` | 一句话由 AI 导演编排剧集 JSON，可选立即渲染成片 |
+| `.venv/bin/python -m explainer.cli check <script.json> [--json]` | 静态预检剧本结构、触发词、组件 Props 与英文读音表 |
+| `.venv/bin/python -m explainer.cli audition <script.json> [--provider volc\|mlx] [--speakers ...]` | 生成多音色对比试听 WAV |
+| `.venv/bin/python -m explainer.cli build <script.json> [--scene ...] [--force] [--verify-frames]` | 配音、词级对齐、增量 Remotion 渲染与响度母带合成（支持单分镜快速预览与关键帧抽检） |
+| `.venv/bin/python -m explainer.cli publish-bilibili <script.json> [--publish-mode only_self\|scheduled\|public] [--dry-run]` | 一键将科普成片、封面与章节时间轴投稿至 B 站 |
+
+运行 `./studio --help`、`.venv/bin/python -m explainer.cli --help` 或各子命令 `--help` 查看全部参数。
 
 </details>
 
@@ -302,7 +393,7 @@ node --check hex_evidence.cjs
 
 ## 参与与交流
 
-欢迎 PR，也欢迎加群交流。修 bug、补文档、加频道数据源、改进出片效果或贡献新的制片工坊都可以直接开 [Pull Request](https://github.com/mistbit/cuestudio/pulls)；使用上的问题、功能想法，或改动较大想先对一下方案，进群聊就行。
+欢迎 PR，也欢迎加群交流。修 bug、补文档、加频道数据源、改进出片效果或贡献新的制片工坊都可以直接开 [Pull Request](https://github.com/mistbit/cuestudio/pulls)；使用上的问题、功能想法，或改动较大想先对一下方案，进群聊就行。如果 CueStudio 对你有帮助，也欢迎点亮右上角 **Star** 支持我们！
 
 - **QQ 交流群**：`1019170429`（mistbit-ai 技术交流，扫码加入）
 - **邮箱**：[sherlock.yin1994@gmail.com](mailto:sherlock.yin1994@gmail.com)
