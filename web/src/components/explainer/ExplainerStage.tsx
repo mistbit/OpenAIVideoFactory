@@ -6,11 +6,10 @@ import {
   ExternalLink,
   Film,
   Maximize2,
-  Upload,
 } from "lucide-react";
 import { useStudio } from "../../context/StudioContext";
 import { rootApi } from "../../lib/api";
-import { cn, copyToClipboard } from "../../lib/format";
+import { cn, copyToClipboard, formatPadTwo } from "../../lib/format";
 import type { BilibiliStatus } from "../../lib/types";
 import { Button, Card, StatusPill } from "../ui/Primitives";
 
@@ -31,6 +30,12 @@ const STAGE_NAMES: Record<string, string> = {
   failed: "执行失败",
 };
 
+function cleanChapterLabel(chapter: string): string {
+  return String(chapter || "")
+    .replace(/^\s*0?\d+\s*[·.\-、:：]\s*/, "")
+    .trim();
+}
+
 export function ExplainerStage({
   videoRef,
 }: {
@@ -38,8 +43,8 @@ export function ExplainerStage({
 }) {
   const {
     explainerDetail,
+    explainerScript,
     explainerActiveJob,
-    setExplainerBiliOpen,
     setLightbox,
     notice,
   } = useStudio();
@@ -56,6 +61,9 @@ export function ExplainerStage({
   const previews = assets?.previews || [];
   const frames = assets?.preview_frames || [];
   const latestBili = assets?.latest_bilibili || null;
+  const timeline = explainerDetail?.timeline;
+  const fps = Number(timeline?.fps || explainerScript?.fps || 30);
+  const tlMap = new Map((timeline?.scenes || []).map((s) => [s.id, s]));
 
   useEffect(() => {
     setMediaMode("final");
@@ -88,7 +96,7 @@ export function ExplainerStage({
 
   return (
     <aside className="min-w-0 space-y-3 lg:sticky lg:top-5">
-      {/* Active or Failed Job Strip (auto-hidden when idle/done) */}
+      {/* Active or Failed Job Strip */}
       {showLiveJobCard && explainerActiveJob && (
         <Card className="space-y-2 p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -127,28 +135,15 @@ export function ExplainerStage({
         </Card>
       )}
 
-      {/* Unified Calm Stage Preview Card */}
+      {/* Hero Stage Preview Card */}
       <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <h3 className="text-[14.5px] font-bold text-[var(--ink)]">成片预览</h3>
-            <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
-              {[
-                "1080p",
-                summary?.duration_sec ? `${summary.duration_sec}s` : "",
-                assets?.video_size_mb ? `${assets.video_size_mb} MB` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          </div>
-
           <div className="flex flex-wrap gap-1">
             <button
               type="button"
               onClick={() => setMediaMode("final")}
               className={cn(
-                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition",
+                "rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold transition",
                 activeMode === "final"
                   ? "bg-[var(--accent)] text-white"
                   : "bg-[var(--surface-sub)] text-[var(--muted)] hover:text-[var(--ink)]",
@@ -161,7 +156,7 @@ export function ExplainerStage({
                 type="button"
                 onClick={() => setMediaMode("cover")}
                 className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition",
+                  "rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold transition",
                   activeMode === "cover"
                     ? "bg-[var(--accent)] text-white"
                     : "bg-[var(--surface-sub)] text-[var(--muted)] hover:text-[var(--ink)]",
@@ -175,7 +170,7 @@ export function ExplainerStage({
                 type="button"
                 onClick={() => setMediaMode("frames")}
                 className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition",
+                  "rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold transition",
                   activeMode === "frames"
                     ? "bg-[var(--accent)] text-white"
                     : "bg-[var(--surface-sub)] text-[var(--muted)] hover:text-[var(--ink)]",
@@ -185,9 +180,19 @@ export function ExplainerStage({
               </button>
             )}
           </div>
+
+          <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
+            {[
+              "1080p",
+              summary?.duration_sec ? `${summary.duration_sec}s` : "",
+              assets?.video_size_mb ? `${assets.video_size_mb} MB` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
         </div>
 
-        {/* Scene preview pills if individual scene renders exist */}
+        {/* Individual scene preview pills when present */}
         {previews.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {previews.map((p) => {
@@ -267,8 +272,48 @@ export function ExplainerStage({
           <div className="flex aspect-video flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--edge-strong)] bg-[var(--surface-sub)] text-center">
             <Film className="mb-2 h-8 w-8 text-[var(--muted)] opacity-60" />
             <span className="text-[12.5px] font-medium text-[var(--muted)]">
-              尚无成片，生成剧本或点击「增量渲染」合成输出
+              尚无成片，可在下方输入主题一键生成
             </span>
+          </div>
+        )}
+
+        {/* Integrated Interactive Chapter Scrubber directly below video */}
+        {explainerScript && explainerScript.scenes.length > 0 && (
+          <div className="flex w-full min-w-0 gap-1" aria-label="分镜时间轴">
+            {explainerScript.scenes.map((sc, idx) => {
+              const tls = tlMap.get(sc.id);
+              const weight = tls ? Math.max(1, tls.duration_frames) : 1;
+              const durSec = tls ? `${(tls.duration_frames / fps).toFixed(1)}s` : "";
+              const seekSec = tls ? tls.start_frame / fps : null;
+              const label = cleanChapterLabel(sc.chapter) || sc.title || sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  style={{ flex: weight }}
+                  onClick={() => {
+                    if (seekSec !== null && videoRef.current) {
+                      setMediaMode("final");
+                      videoRef.current.currentTime = seekSec;
+                      void videoRef.current.play().catch(() => {});
+                    }
+                    document
+                      .getElementById(`exp-outline-scene-${sc.id}`)
+                      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  }}
+                  title={`${formatPadTwo(idx + 1)} · ${label}${durSec ? ` (${durSec})` : ""}`}
+                  className="min-w-0 rounded-[8px] border border-[var(--edge)] bg-[var(--surface-sub)] px-2 py-1.5 text-left transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono text-[10.5px] font-semibold text-[var(--muted)] tabular-nums">
+                    <span>{formatPadTwo(idx + 1)}</span>
+                    {durSec && <span>{durSec}</span>}
+                  </div>
+                  <div className="truncate text-[11px] font-medium text-[var(--ink-2)]">
+                    {label}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -331,17 +376,17 @@ export function ExplainerStage({
           </div>
         )}
 
-        {/* Integrated Compact Bilibili Status & Chapters Strip */}
-        <div className="space-y-2 border-t border-[var(--edge)] pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <div className="flex min-w-0 items-center gap-2">
+        {/* Quiet Single-Line Bilibili Status & Collapsible Transcript/Chapters */}
+        <div className="space-y-2 border-t border-[var(--edge)] pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+            <div className="flex min-w-0 items-center gap-2 text-[var(--muted)]">
               <span
                 className={cn(
-                  "h-2 w-2 shrink-0 rounded-full",
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
                   biliStatus?.ready ? "bg-[var(--green-dot)]" : "bg-[var(--amber-dot)]",
                 )}
               />
-              <span className="truncate font-medium text-[var(--ink-2)]">
+              <span className="truncate">
                 {biliStatus
                   ? biliStatus.ready
                     ? `B 站已登录${biliStatus.cookies?.mid_masked ? ` (${biliStatus.cookies.mid_masked})` : ""}`
@@ -350,72 +395,57 @@ export function ExplainerStage({
                       : "B 站需扫码登录"
                   : "检测投稿环境…"}
               </span>
-            </div>
-
-            <div className="flex items-center gap-2">
               {latestBili && (
-                <span className="inline-flex items-center gap-1 font-mono text-[11.5px]">
+                <>
+                  <span>·</span>
                   {latestBili.url ? (
                     <a
                       href={latestBili.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-[var(--accent-text)] hover:underline"
+                      className="inline-flex items-center gap-0.5 font-mono font-semibold text-[var(--accent-text)] hover:underline"
                     >
                       {latestBili.bvid || latestBili.aid || "已投稿"}
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   ) : (
-                    latestBili.bvid
+                    <span className="font-mono">{latestBili.bvid}</span>
                   )}
-                </span>
+                </>
               )}
-              <Button
-                size="sm"
-                variant="bili"
-                pill
-                disabled={!assets?.video_url}
-                onClick={() => setExplainerBiliOpen(true)}
-                className="h-7 px-2.5 text-[11.5px]"
-              >
-                <Upload className="h-3 w-3" />
-                投稿
-              </Button>
             </div>
-          </div>
 
-          {(chapters || srt) && (
-            <div>
+            {(chapters || srt) && (
               <button
                 type="button"
                 onClick={() => setShowMetaText((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--muted)] hover:text-[var(--ink)]"
+                className="inline-flex items-center gap-1 font-medium text-[var(--muted)] hover:text-[var(--ink)]"
               >
-                <span>{showMetaText ? "收起章节与字幕预览" : "查看章节与字幕预览"}</span>
+                <span>{showMetaText ? "收起章节与字幕" : "章节与字幕"}</span>
                 <ChevronDown
                   className={cn("h-3 w-3 transition", showMetaText && "rotate-180")}
                 />
               </button>
+            )}
+          </div>
 
-              {showMetaText && (
-                <div className="mt-2 space-y-2">
-                  {chapters && (
-                    <textarea
-                      readOnly
-                      rows={3}
-                      value={chapters}
-                      className="apple-input w-full font-mono text-[11px]"
-                    />
-                  )}
-                  {srt && (
-                    <textarea
-                      readOnly
-                      rows={4}
-                      value={srt}
-                      className="apple-input w-full font-mono text-[11px]"
-                    />
-                  )}
-                </div>
+          {showMetaText && (chapters || srt) && (
+            <div className="space-y-2">
+              {chapters && (
+                <textarea
+                  readOnly
+                  rows={3}
+                  value={chapters}
+                  className="apple-input w-full font-mono text-[11px]"
+                />
+              )}
+              {srt && (
+                <textarea
+                  readOnly
+                  rows={4}
+                  value={srt}
+                  className="apple-input w-full font-mono text-[11px]"
+                />
               )}
             </div>
           )}

@@ -10,6 +10,7 @@ import {
   Layers,
   Moon,
   Play,
+  RefreshCw,
   Search,
   Sliders,
   Sparkles,
@@ -44,6 +45,7 @@ export function CommandPalette() {
     switchWorkspace,
     navigateToView,
     switchChannel,
+    refreshAll,
     reloadEdition,
     setSelectedStoryIdx,
     setProduceDrawerOpen,
@@ -209,6 +211,14 @@ export function CommandPalette() {
 
     list.push(
       {
+        id: "act-refresh",
+        title: "刷新当前数据",
+        subtitle: "重新同步期号、科普剧集与环境状态",
+        cat: "操作",
+        icon: <RefreshCw className="h-4 w-4" />,
+        run: () => refreshAll(),
+      },
+      {
         id: "act-logs",
         title: "查看后台工作日志",
         subtitle: "查看任务 Worker 最近输出",
@@ -272,6 +282,7 @@ export function CommandPalette() {
     explainerEpisodes,
     library,
     navigateToView,
+    refreshAll,
     reloadEdition,
     setEditionDrawerOpen,
     setExplainerAdvancedOpen,

@@ -1,0 +1,1030 @@
+{
+  "episode_id": "ep02-vibe-coding",
+  "series_title": "AI 黑盒手记",
+  "episode_number": "02",
+  "title": "从嘴炮到上线：Vibe Coding 发展史",
+  "cover_headline": "嘴巴写代码",
+  "cover_highlight": "嘴巴写代码",
+  "cover_badge": "AI 黑盒手记 · 第 02 期",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "tts_provider": "volc",
+  "default_speaker": "zh_female_tianmeixiaoyuan_uranus_bigtts",
+  "speech_rate": 12,
+  "tts_context": "请用标准大陆普通话、年轻清亮、干脆利落的硬核科技科普解说女声来讲述，语调自然克制不拖腔。",
+  "bgm_enabled": true,
+  "bgm_gain": 0.22,
+  "bgm_path": null,
+  "pronunciation_map": {
+    "GPT-3": "G P T 三",
+    "GPT-4": "G P T 四",
+    "Copilot": "Copilot",
+    "Cursor": "Cursor",
+    "Agent": "Agent",
+    "Claude": "Claude",
+    "ChatGPT": "Chat G P T"
+  },
+  "scenes": [
+    {
+      "id": "s01_hook",
+      "component": "ChatBugScene",
+      "chapter": "01 · 反直觉开场",
+      "title": "嘴一张，代码来？",
+      "subtitle": "当写代码变成对话，黑盒里到底发生了什么",
+      "props": {
+        "codeTitle": "todo_api.py",
+        "codeLines": [
+          "def create_todo(text):",
+          "    return db.insert(text)"
+        ],
+        "codeBadge": "2.8s · 一次通过",
+        "codeFooterLeft": "run create_todo.py",
+        "codeFooterRight": "✓ 已部署",
+        "chatTitle": "Vibe Coding 现场",
+        "chatBadge": "对话即开发",
+        "q1Prompt": "帮我写一个待办清单接口",
+        "q1AnswerPrefix": "模型回答",
+        "q1AnswerWrong": "已生成完整代码与测试",
+        "q1Tag": "",
+        "q2Prompt": "再加一个按日期过滤",
+        "q2Answer": "已追加函数并给出调用示例",
+        "q2Tag": "",
+        "q2Strike": false
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "你只需要对着屏幕说一句帮我写个待办接口，代码就哗啦啦出来了。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "code_done",
+              "match": "代码就哗啦啦出来了",
+              "sfx": "type_clack"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "这不是科幻，而是过去三年真实发生的工作方式迁移。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.22,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "bug_r",
+              "match": "过去三年",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l3",
+          "text": "二零二五年，Andrej Karpathy 提出 Vibe Coding 这个词，翻译过来叫氛围编程。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l4",
+          "text": "你不再逐行敲下循环和分号，而是描述意图，让模型把意图翻译成可运行的代码。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "show_num",
+              "match": "描述意图",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l5",
+          "text": "但问题也来了：为什么有时它一次就过，有时却连边界条件都懒得管？",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "今天我们就沿着时间线，把 Vibe Coding 的发展史拆成五个关键阶段。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "bug_num",
+              "match": "五个关键阶段",
+              "sfx": "pencil_circle"
+            }
+          ]
+        },
+        {
+          "id": "l7",
+          "text": "看完你会发现，它并不是魔法，而是一条工程能力逐步被产品化的长坡。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.14,
+      "tail_out": 0.28
+    },
+    {
+      "id": "s02_prehistory",
+      "component": "TitleRevealScene",
+      "chapter": "02 · 前史",
+      "title": "从补全到对话",
+      "subtitle": "二零二一到二零二二：代码模型的第一次跃迁",
+      "props": {
+        "word": "autocomplete",
+        "targetLetter": "c",
+        "tokens": [
+          "auto",
+          "complete"
+        ],
+        "tokenIds": [
+          3201,
+          7152
+        ],
+        "marginNote": "代码补全只是 Vibe Coding 的前传",
+        "coverEyebrow": "AI 黑盒手记 · 第 02 期",
+        "coverTitle": "Vibe Coding 发展史",
+        "coverHighlight": "发展史",
+        "coverSubtitle": "从代码补全到自然语言工程"
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "故事要从二零二一年说起，那时主流工具还是代码补全。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.22,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "highlight_letters",
+              "match": "代码补全",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "你敲下 for 循环的前几个字母，模型接着补出剩下的部分，像一个记忆力很好的副驾驶。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l3",
+          "text": "二零二一年六月，GitHub 发布 Copilot 预览版，背后是 OpenAI 的 Codex 模型。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "never_seen",
+              "match": "Copilot 预览版",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "Codex 在公开代码库上训练，能把自然语言注释直接翻译成函数体。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "这是第一次，大量普通开发者感觉到：写代码可以从查文档变成写注释。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "二零二二年十一月，ChatGPT 发布，代码生成从补全走向对话式多轮修改。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "open_cover",
+              "match": "对话式多轮修改",
+              "sfx": "page_turn"
+            }
+          ]
+        },
+        {
+          "id": "l7",
+          "text": "你可以说这块逻辑不对，它会解释、重写、再给出测试，交互形态彻底变了。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l8",
+          "text": "但此时的模型仍然更像一个实习生：热情、广博，却经常在细节上翻车。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.12,
+      "tail_out": 0.26
+    },
+    {
+      "id": "s03_breakthrough",
+      "component": "AlgoStepBoardScene",
+      "chapter": "03 · 质变点",
+      "title": "长上下文 + 工具调用",
+      "subtitle": "二零二三：模型第一次能读懂整个项目",
+      "props": {
+        "badge": "PIPELINE · Vibe Coding 三层跃迁",
+        "inputSample": "一句自然语言需求",
+        "outputSample": "可运行的多文件工程",
+        "note": "上下文长度、工具调用与仓库级理解共同支撑了氛围编程。",
+        "steps": [
+          {
+            "cue": "step_1",
+            "tag": "STEP 01",
+            "title": "长上下文窗口",
+            "detail": "从四千 token 扩到十万级，能读多个文件"
+          },
+          {
+            "cue": "step_2",
+            "tag": "STEP 02",
+            "title": "函数调用与工具",
+            "detail": "模型可以主动搜索、执行、看报错"
+          },
+          {
+            "cue": "step_3",
+            "tag": "STEP 03",
+            "title": "仓库级理解",
+            "detail": "跨文件追踪引用，改动更贴近真实工程"
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "二零二三年，真正的质变发生了：上下文窗口从四千 token 扩展到十万级。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_1",
+              "match": "上下文窗口",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "这意味着模型不再只看当前光标附近的十几行，而是能吞下整个模块甚至多个文件。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l3",
+          "text": "同年，函数调用能力成熟，模型可以主动调用搜索、终端和测试工具，形成闭环。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_2",
+              "match": "函数调用能力",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "它写完代码能自己运行，看到报错再回头改，这个过程被反复迭代。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "二零二三年三月，GPT-4 发布，代码能力大幅提升，同时支持更长的输入。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "开发者开始把报错日志整段贴进对话框，让模型定位问题，而不是自己一行行 debug。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_3",
+              "match": "定位问题",
+              "sfx": "pencil_circle"
+            }
+          ]
+        },
+        {
+          "id": "l7",
+          "text": "Vibe Coding 的雏形，就是在这个阶段从玩笑变成了可复用的工作流。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l8",
+          "text": "你负责描述和判断，模型负责检索、生成和验证，分工开始清晰。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.14,
+      "tail_out": 0.28
+    },
+    {
+      "id": "s04_term",
+      "component": "TokenSplitScene",
+      "chapter": "04 · 命名时刻",
+      "title": "Vibe Coding 诞生",
+      "subtitle": "二零二五年二月：一个词点燃一个赛道",
+      "props": {
+        "word": "Vibe Coding",
+        "encoding": "o200k_base",
+        "tokens": [
+          "Vibe",
+          " Coding"
+        ],
+        "tokenIds": [
+          27938,
+          30966
+        ],
+        "leftDecimal": {
+          "text": "vibe",
+          "parts": [
+            "v",
+            "ibe"
+          ]
+        },
+        "rightDecimal": {
+          "text": "code",
+          "parts": [
+            "c",
+            "ode"
+          ]
+        },
+        "decimalNote": "氛围 + 编程：描述意图优先于手写语法",
+        "stampText": "VIBE CODING · 氛围编程"
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "二零二五年二月，Karpathy 在社交平台上发了一句话，说自己正在用氛围编程。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "slice_word",
+              "match": "氛围编程",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "他的描述很生动：完全沉浸在氛围里，接受模型给的一切，不看 diff 直接点接受。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l3",
+          "text": "这个词迅速出圈，因为它精准命名了一种新的开发姿态：先跑起来，再慢慢收拾。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "show_chunks",
+              "match": "新的开发姿态",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "支持者说这是创造力的解放，反对者说这是把工程纪律扔进了垃圾桶。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "但无论站哪边，一个事实无法否认：代码生成产品的用户量开始指数级增长。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "flip_ids",
+              "match": "指数级增长",
+              "sfx": "chime"
+            }
+          ]
+        },
+        {
+          "id": "l6",
+          "text": "Cursor、Windsurf、Claude Code 等工具相继爆发，把对话式开发做成完整产品。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l7",
+          "text": "到二零二五年中，氛围编程已经从一条推文变成融资路演里的高频关键词。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "stamp_tokenizer",
+              "match": "高频关键词",
+              "sfx": "pencil_circle"
+            }
+          ]
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.12,
+      "tail_out": 0.26
+    },
+    {
+      "id": "s05_production",
+      "component": "AlgoStepBoardScene",
+      "chapter": "05 · 工程化",
+      "title": "从玩具到生产",
+      "subtitle": "二零二五：Agent、测试与可观测性补齐拼图",
+      "props": {
+        "badge": "PIPELINE · Vibe Coding 生产化",
+        "inputSample": "产品需求描述",
+        "outputSample": "带测试的可合并 PR",
+        "note": "生产级氛围编程需要规划、执行、验证三层 Agent 协作。",
+        "steps": [
+          {
+            "cue": "step_1",
+            "tag": "STEP 01",
+            "title": "规划 Agent",
+            "detail": "拆解需求，生成任务清单"
+          },
+          {
+            "cue": "step_2",
+            "tag": "STEP 02",
+            "title": "执行 Agent",
+            "detail": "修改文件，运行命令，生成补丁"
+          },
+          {
+            "cue": "step_3",
+            "tag": "STEP 03",
+            "title": "验证 Agent",
+            "detail": "跑测试、看结果、回滚失败改动"
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "二零二五年，行业关注点从能不能写，转向能不能安全地合入主干。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_1",
+              "match": "安全地合入主干",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "第一块拼图是 Agent 架构：一个大模型拆成规划、执行、验证三个角色。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_2",
+              "match": "Agent 架构",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l3",
+          "text": "规划 Agent 把需求拆成任务清单，执行 Agent 改文件跑命令，验证 Agent 负责兜底。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l4",
+          "text": "第二块拼图是测试先行：模型先写测试，再写实现，失败就自动回滚重来。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "step_3",
+              "match": "测试先行",
+              "sfx": "pencil_circle"
+            }
+          ]
+        },
+        {
+          "id": "l5",
+          "text": "第三块拼图是可观测性：每一次生成都留下日志、diff 和成本记录，方便审计。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "有了这三层，Vibe Coding 才从个人玩具变成团队可以依赖的生产工具。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l7",
+          "text": "但代价也很真实：一次复杂重构的 token 成本，可能比一个工程师一天的工资还高。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.27,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l8",
+          "text": "所以真正落地的团队，会限制自动合并权限，让人保留最后的否决权。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": []
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.14,
+      "tail_out": 0.28
+    },
+    {
+      "id": "s06_limits",
+      "component": "BarDistributionScene",
+      "chapter": "06 · 边界",
+      "title": "氛围编程的失效区",
+      "subtitle": "哪些任务不能只靠感觉",
+      "props": {
+        "badge": "DISTRIBUTION · 任务适配度",
+        "prompt": "在哪些任务上，Vibe Coding 的首次通过率最高？",
+        "callout": "越靠近确定性逻辑，氛围编程越容易翻车",
+        "formula": "Pass@1 = 成功样本 / 总样本",
+        "bars": [
+          {
+            "label": "脚手架与样板",
+            "value": 82,
+            "tag": "TOP-1",
+            "tone": "blue",
+            "highlight": true
+          },
+          {
+            "label": "前端页面",
+            "value": 64,
+            "tag": "高效",
+            "tone": "green"
+          },
+          {
+            "label": "脚本与自动化",
+            "value": 47,
+            "tag": "可用",
+            "tone": "amber"
+          },
+          {
+            "label": "并发与安全",
+            "value": 18,
+            "tag": "慎用",
+            "tone": "ink"
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "但 Vibe Coding 并不是万能钥匙，它的失效区非常清晰。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "dist_show",
+              "match": "失效区",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "第一类是高确定性逻辑：计费、权限、并发控制，错一个边界就是线上事故。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "dist_peak",
+              "match": "高确定性逻辑",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l3",
+          "text": "第二类是长链路调试：模型能改对局部，却常常破坏另一个模块的隐含假设。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l4",
+          "text": "第三类是性能敏感代码：缓存、内存布局、锁粒度，这些需要精确的量化实验。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "有团队统计过，氛围编程在脚手架任务上的首次通过率能到八成以上。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "但在并发与安全相关任务上，首次通过率可能跌到两成以下。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l7",
+          "text": "所以成熟的用法不是全盘接受，而是按任务风险分层：低风险放手，高风险收紧。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l8",
+          "text": "这恰好呼应了工程史的老规律：自动化提高上限，但判断力决定下限。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.12,
+      "tail_out": 0.28
+    },
+    {
+      "id": "s07_practice",
+      "component": "ChatBugScene",
+      "chapter": "07 · 正确姿势",
+      "title": "把氛围接进工程",
+      "subtitle": "真实团队的四条使用纪律",
+      "props": {
+        "codeTitle": "pull_request.diff",
+        "codeLines": [
+          "+ def transfer(amount):",
+          "+     assert amount > 0",
+          "+     with lock: ledger.move(amount)"
+        ],
+        "codeBadge": "已过测试 · 可回滚",
+        "codeFooterLeft": "review required",
+        "codeFooterRight": "✓ approved",
+        "chatTitle": "团队使用现场",
+        "chatBadge": "工作流对比",
+        "q1Prompt": "直接让模型改生产代码？",
+        "q1AnswerPrefix": "错误做法",
+        "q1AnswerWrong": "不看 diff 直接合并",
+        "q1Tag": "",
+        "q2Prompt": "正确姿势是什么？",
+        "q2Answer": "小步生成、测试护航、人工终审",
+        "q2Tag": "",
+        "q2Strike": false
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "那真实团队到底怎么用？我总结了四条纪律。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.22,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "code_done",
+              "match": "四条纪律",
+              "sfx": "highlighter"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "第一，小步生成：一次只让模型改一个函数或一个文件，控制爆炸半径。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l3",
+          "text": "第二，测试护航：任何由模型生成的代码，必须先有可运行的测试再谈合并。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "bug_r",
+              "match": "测试护航",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "第三，人工终审：diff 必须有人看过，尤其是涉及权限、资金和用户数据的部分。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "第四，上下文工程：把规范、接口文档和失败案例喂给模型，比反复抽卡有效得多。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.27,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "show_num",
+              "match": "上下文工程",
+              "sfx": "pencil_circle"
+            }
+          ]
+        },
+        {
+          "id": "l6",
+          "text": "你会发现，这些纪律没有一条是反对 AI，反而是在帮 AI 发挥最大价值。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l7",
+          "text": "真正的氛围编程高手，不是最敢点接受的人，而是最会设计护栏的人。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l8",
+          "text": "因为工程的目标从来不是写得快，而是改得动、查得清、回得去。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.25,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "bug_num",
+              "match": "改得动",
+              "sfx": "wood_tick"
+            }
+          ]
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.14,
+      "tail_out": 0.28
+    },
+    {
+      "id": "s08_takeaway",
+      "component": "TakeawaySheetScene",
+      "chapter": "08 · 收束",
+      "title": "三条工程直觉",
+      "subtitle": "把 Vibe Coding 放回技术演进的坐标里",
+      "props": {
+        "headline": "带走这三条工程直觉",
+        "stampText": "FIELD NOTES · 完",
+        "nextEpisode": "下集预告：Token 是怎么把文字切成积木的？",
+        "cards": [
+          {
+            "cue": "takeaway_1",
+            "badge": "01",
+            "title": "意图成为新接口",
+            "body": "从写语法到描述目标，工程师的核心能力转向问题拆解与验证设计。",
+            "highlight": true
+          },
+          {
+            "cue": "takeaway_2",
+            "badge": "02",
+            "title": "工具链决定上限",
+            "body": "上下文、工具调用、Agent 编排，每一层都在放大或限制模型能力。",
+            "highlight": false
+          },
+          {
+            "cue": "takeaway_outro",
+            "badge": "03",
+            "title": "判断力是最后防线",
+            "body": "风险分层、测试护航、人工终审，让氛围编程真正可落地。",
+            "highlight": false
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "text": "回顾这五年，Vibe Coding 的演进其实有一条清晰主线。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.24,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "takeaway_1",
+              "match": "清晰主线",
+              "sfx": "chime"
+            }
+          ]
+        },
+        {
+          "id": "l2",
+          "text": "第一，意图正在成为新的编程接口，语法不再是人和机器之间的唯一契约。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l3",
+          "text": "第二，工具链决定上限：同样的模型，接不接测试、有没有 Agent，效果天差地别。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.27,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "takeaway_2",
+              "match": "工具链决定上限",
+              "sfx": "wood_tick"
+            }
+          ]
+        },
+        {
+          "id": "l4",
+          "text": "第三，判断力是最后防线：模型越强，人的审查与分层设计就越值钱。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l5",
+          "text": "所以别把氛围编程当成偷懒借口，它更像一次工程能力的外包与重组。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l6",
+          "text": "你省下的不是思考，而是敲键盘的时间；你多出来的，是对系统和风险的判断。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.27,
+          "sfx_at_start": null,
+          "cues": []
+        },
+        {
+          "id": "l7",
+          "text": "下一期，我们继续往下钻，看看 Token 是怎么把文字切成积木的。",
+          "spoken": null,
+          "direction": "",
+          "hold": 0.26,
+          "sfx_at_start": null,
+          "cues": [
+            {
+              "id": "takeaway_outro",
+              "match": "Token",
+              "sfx": "page_turn"
+            }
+          ]
+        }
+      ],
+      "transition_sfx": "page_turn",
+      "lead_in": 0.14,
+      "tail_out": 0.3
+    }
+  ]
+}

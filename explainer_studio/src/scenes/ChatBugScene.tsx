@@ -8,12 +8,18 @@ interface ChatBugProps {
   codeTitle?: string;
   codeLines?: string[];
   codeBadge?: string;
+  codeFooterLeft?: string;
+  codeFooterRight?: string;
   chatTitle?: string;
+  chatBadge?: string;
   q1Prompt?: string;
   q1AnswerPrefix?: string;
   q1AnswerWrong?: string;
+  q1Tag?: string;
   q2Prompt?: string;
   q2Answer?: string;
+  q2Tag?: string;
+  q2Strike?: boolean;
 }
 
 const DEFAULT_CODE = [
@@ -28,7 +34,7 @@ const DEFAULT_CODE = [
 ];
 
 function renderCodeLine(line: string): React.ReactNode {
-  const keywords = /\b(def|if|return|for|in)\b/g;
+  const keywords = /\b(def|if|return|for|in|const|let|async|await|import|from)\b/g;
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   for (const match of line.matchAll(keywords)) {
@@ -55,6 +61,28 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
   const p = (scene.props || {}) as ChatBugProps;
 
   const codeLines = p.codeLines ?? DEFAULT_CODE;
+  const codeTitleVal = p.codeTitle ?? "quicksort.py";
+  const isLegacyCode = !p.codeTitle || p.codeTitle === "quicksort.py";
+  const footerLeft =
+    p.codeFooterLeft ?? (isLegacyCode ? "pytest tests/test_quicksort.py" : `run ${codeTitleVal}`);
+  const footerRight = p.codeFooterRight ?? (isLegacyCode ? "12/12 passed" : "✓ ready");
+
+  const q1HighlightText = p.q1AnswerWrong ?? "2 个 r";
+  const isLegacyQ1 = !p.q1AnswerWrong || p.q1AnswerWrong === "2 个 r";
+  const isLegacyQ2 = !p.q2Answer || p.q2Answer === "9.11 > 9.9";
+  const chatBadge = p.chatBadge ?? (isLegacyQ1 ? "翻车实录" : "现场对比");
+  const q1Tag = p.q1Tag !== undefined ? p.q1Tag : isLegacyQ1 ? "? 实际 3 个" : "";
+  const q2Tag = p.q2Tag !== undefined ? p.q2Tag : isLegacyQ2 ? "✗ 数学翻车" : "";
+  const showQ2Strike =
+    p.q2Strike !== undefined ? p.q2Strike : isLegacyQ2 || q2Tag.startsWith("✗");
+  const cjkLen = (q1HighlightText.match(/[\u4e00-\u9fff]/g) || []).length;
+  const otherLen = q1HighlightText.length - cjkLen;
+  const circleWidth = isLegacyQ1
+    ? 132
+    : Math.max(128, Math.min(420, cjkLen * 30 + otherLen * 17 + 44));
+  const q1AccentColor =
+    isLegacyQ1 || Boolean(q1Tag) ? NOTEBOOK_THEME.colors.red : NOTEBOOK_THEME.colors.amber;
+
   const codeDoneF = scene.cues.code_done ?? 45;
   const bugRF = scene.cues.bug_r ?? 88;
   const showNumF = scene.cues.show_num ?? 138;
@@ -155,7 +183,7 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                   color: NOTEBOOK_THEME.colors.inkSoft,
                 }}
               >
-                {p.codeTitle ?? "quicksort.py"}
+                {codeTitleVal}
               </span>
             </div>
 
@@ -260,8 +288,8 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                 frame >= codeDoneF ? NOTEBOOK_THEME.colors.green : NOTEBOOK_THEME.colors.muted,
             }}
           >
-            <span>pytest tests/test_quicksort.py</span>
-            <span>{frame >= codeDoneF ? "12/12 passed" : "running..."}</span>
+            <span>{footerLeft}</span>
+            <span>{frame >= codeDoneF ? footerRight : "running..."}</span>
           </div>
         </div>
 
@@ -302,14 +330,20 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
               style={{
                 padding: "5px 12px",
                 borderRadius: 8,
-                background: NOTEBOOK_THEME.colors.redSoft,
-                color: NOTEBOOK_THEME.colors.red,
+                background:
+                  isLegacyQ1 || Boolean(q1Tag)
+                    ? NOTEBOOK_THEME.colors.redSoft
+                    : NOTEBOOK_THEME.colors.amberSoft,
+                color:
+                  isLegacyQ1 || Boolean(q1Tag)
+                    ? NOTEBOOK_THEME.colors.red
+                    : NOTEBOOK_THEME.colors.amber,
                 fontFamily: NOTEBOOK_THEME.fonts.mono,
                 fontSize: 15,
                 fontWeight: 700,
               }}
             >
-              翻车实录
+              {chatBadge}
             </span>
           </div>
 
@@ -370,25 +404,28 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                   <span style={{ position: "relative", display: "inline-block", padding: "2px 10px" }}>
                     <span
                       style={{
-                        color:
-                          frame >= bugRF ? NOTEBOOK_THEME.colors.red : NOTEBOOK_THEME.colors.ink,
+                        color: frame >= bugRF ? q1AccentColor : NOTEBOOK_THEME.colors.ink,
                       }}
                     >
-                      {p.q1AnswerWrong ?? "2 个 r"}
+                      {q1HighlightText}
                     </span>
                     <HandCircle
-                      width={132}
+                      width={circleWidth}
                       height={56}
                       startFrame={bugRF}
                       durationFrames={15}
-                      color={NOTEBOOK_THEME.colors.red}
+                      color={q1AccentColor}
                       strokeWidth={4}
-                      style={{ left: -12, top: -6 }}
+                      style={
+                        isLegacyQ1
+                          ? { left: -12, top: -6 }
+                          : { left: "50%", transform: "translateX(-50%)", top: -6 }
+                      }
                     />
                   </span>
                 </div>
 
-                {frame >= bugRF + 6 && (
+                {q1Tag && frame >= bugRF + 6 && (
                   <div
                     style={{
                       padding: "8px 14px",
@@ -401,7 +438,7 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                       fontWeight: 700,
                     }}
                   >
-                    ? 实际 3 个
+                    {q1Tag}
                   </div>
                 )}
               </div>
@@ -450,7 +487,7 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                     borderRadius: "16px 16px 16px 4px",
                     background: NOTEBOOK_THEME.colors.paper,
                     border: `1.5px solid ${
-                      frame >= bugNumF
+                      showQ2Strike && frame >= bugNumF
                         ? NOTEBOOK_THEME.colors.redBorder
                         : NOTEBOOK_THEME.colors.border
                     }`,
@@ -459,11 +496,13 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                     fontSize: 28,
                     fontWeight: 700,
                     color:
-                      frame >= bugNumF ? NOTEBOOK_THEME.colors.red : NOTEBOOK_THEME.colors.ink,
+                      showQ2Strike && frame >= bugNumF
+                        ? NOTEBOOK_THEME.colors.red
+                        : NOTEBOOK_THEME.colors.ink,
                   }}
                 >
                   <span>{p.q2Answer ?? "9.11 > 9.9"}</span>
-                  {frame >= bugNumF && (
+                  {showQ2Strike && frame >= bugNumF && (
                     <div
                       style={{
                         position: "absolute",
@@ -480,7 +519,7 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                   )}
                 </div>
 
-                {frame >= bugNumF && (
+                {q2Tag && frame >= bugNumF && (
                   <div
                     style={{
                       padding: "8px 14px",
@@ -495,7 +534,7 @@ export const ChatBugScene: React.FC<{ scene: TimelineScene }> = ({ scene }) => {
                       opacity: bugNumSpr,
                     }}
                   >
-                    ✗ 数学翻车
+                    {q2Tag}
                   </div>
                 )}
               </div>

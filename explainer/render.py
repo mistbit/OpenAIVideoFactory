@@ -196,11 +196,28 @@ def cover_cache_hash(
     digest = studio_digest if studio_digest is not None else compute_studio_source_digest()
     scenes = timeline.get("scenes") or []
     token_source = next(
-        (s.get("props") for s in scenes if s.get("component") in ("TitleRevealScene", "TokenSplitScene")),
+        (
+            s.get("props")
+            for s in scenes
+            if s.get("component") in ("TitleRevealScene", "TokenSplitScene")
+            and isinstance((s.get("props") or {}).get("tokens"), list)
+            and isinstance((s.get("props") or {}).get("tokenIds"), list)
+            and len((s.get("props") or {}).get("tokens") or []) > 0
+        ),
         {},
     )
+    scene_summaries = [
+        {
+            "id": s.get("id"),
+            "component": s.get("component"),
+            "chapter": s.get("chapter"),
+            "title": s.get("title"),
+            "subtitle": s.get("subtitle"),
+        }
+        for s in scenes
+    ]
     payload = {
-        "version": "explainer-cover-v1",
+        "version": "explainer-cover-v2",
         "studio": digest,
         "series_title": timeline.get("series_title"),
         "episode_number": timeline.get("episode_number"),
@@ -208,8 +225,13 @@ def cover_cache_hash(
         "cover_headline": timeline.get("cover_headline"),
         "cover_highlight": timeline.get("cover_highlight"),
         "cover_badge": timeline.get("cover_badge"),
+        "duration_sec": timeline.get("duration_sec"),
+        "chapters": timeline.get("chapters") or [],
+        "scene_summaries": scene_summaries,
         "width": int(timeline.get("width") or 1920),
         "height": int(timeline.get("height") or 1080),
+        "word": (token_source or {}).get("word"),
+        "decimalNote": (token_source or {}).get("decimalNote"),
         "tokens": (token_source or {}).get("tokens"),
         "tokenIds": (token_source or {}).get("tokenIds"),
     }

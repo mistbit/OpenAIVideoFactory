@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 REGISTERED_COMPONENTS: dict[str, dict[str, Any]] = {
     "ChatBugScene": {
         "label": "对比翻车现场",
-        "description": "左代码卡片 + 右对话气泡双栏布局，适合开篇展现 AI 能力反差。",
+        "description": "左代码卡片 + 右对话气泡双栏布局，适合开篇展现 AI 能力或工作流对比。",
         "default_cues": ["code_done", "bug_r", "show_num", "bug_num"],
         "default_props": {
             "codeTitle": "quicksort.py",
@@ -19,12 +19,18 @@ REGISTERED_COMPONENTS: dict[str, dict[str, Any]] = {
                 "    return sorted(items)",
             ],
             "codeBadge": "3.1s · 全部通过",
+            "codeFooterLeft": "run solve.py",
+            "codeFooterRight": "✓ ready",
             "chatTitle": "LLM 对话现场",
+            "chatBadge": "现场对比",
             "q1Prompt": "输入一个看似简单的问题",
             "q1AnswerPrefix": "模型回答",
-            "q1AnswerWrong": "出错结论",
+            "q1AnswerWrong": "核心结论",
+            "q1Tag": "",
             "q2Prompt": "再问一个边界问题",
-            "q2Answer": "反直觉答案",
+            "q2Answer": "对比答案",
+            "q2Tag": "",
+            "q2Strike": False,
         },
     },
     "TitleRevealScene": {

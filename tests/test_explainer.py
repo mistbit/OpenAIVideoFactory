@@ -28,7 +28,11 @@ from explainer.bilibili import (
     load_publish_history,
     publish_explainer_to_bilibili,
 )
-from explainer.planner import generate_script_from_prompt, revise_script_with_prompt
+from explainer.planner import (
+    estimate_script_duration_sec,
+    generate_script_from_prompt,
+    revise_script_with_prompt,
+)
 from explainer.pronunciation import normalize_spoken_text, resolve_spoken_text
 from explainer.render import scene_cache_hash
 from explainer.schema import ExplainerScript, load_script, validate_scene_props
@@ -992,6 +996,124 @@ class ExplainerPlannerTests(unittest.TestCase):
             ep_resp = client.get(f"/api/explainer/episodes/{created_id}")
             self.assertEqual(ep_resp.status_code, 200)
             self.assertEqual(ep_resp.json()["script"]["title"], "什么是 Attention 注意力机制？")
+
+    def test_estimate_duration_and_ipa_sanitization(self) -> None:
+        raw_reply = {
+            "title": "Vibe Coding 读音与时长测试",
+            "cover_headline": "读音过滤测试",
+            "cover_highlight": "读音过滤",
+            "pronunciation_map": {
+                "Vibe Coding": "vaɪb ˈkoʊdɪŋ",
+                "Copilot": "ˈkoʊˌpaɪlət",
+                "BPE": "B P E",
+            },
+            "scenes": [
+                {
+                    "id": "s01",
+                    "component": "TakeawaySheetScene",
+                    "chapter": "01 · 核心测试",
+                    "title": "校验 IPA 过滤",
+                    "props": {"cards": [{"title": "测试卡片", "body": "保留正常映射"}]},
+                    "lines": [
+                        {
+                            "id": "l1",
+                            "text": "Vibe Coding 靠自然语言驱动模型生成代码，底层仍依赖 BPE 切分输入序列。",
+                            "spoken": "vaɪb ˈkoʊdɪŋ 靠自然语言",
+                            "hold": 0.25,
+                            "cues": [],
+                        },
+                        {
+                            "id": "l2",
+                            "text": "当上下文长度不断增加时，大模型甚至能够直接读取整座代码仓库完成工程级重构。",
+                            "hold": 0.25,
+                            "cues": [],
+                        },
+                    ],
+                }
+            ],
+        }
+        script, report = generate_script_from_prompt(
+            "Vibe Coding test",
+            target_duration_sec=20,
+            llm_fn=lambda m, **kw: (json.dumps(raw_reply, ensure_ascii=False), "mock-gpt"),
+        )
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertNotIn("Vibe Coding", script.pronunciation_map)
+        self.assertNotIn("Copilot", script.pronunciation_map)
+        self.assertEqual(script.pronunciation_map.get("BPE"), "B P E")
+        self.assertIsNone(script.scenes[0].lines[0].spoken)
+        est = estimate_script_duration_sec(script)
+        self.assertGreater(est, 10.0)
+
+    def test_generate_expands_underlength_script_and_validates_extended_duration(self) -> None:
+        from explainer.web_api import GenerateEpisodeRequest
+
+        req = GenerateEpisodeRequest(prompt="test extended duration", target_duration_sec=420)
+        self.assertEqual(req.target_duration_sec, 420)
+
+        short_draft = {
+            "title": "短稿触发扩写",
+            "cover_headline": "短稿测试",
+            "cover_highlight": "短稿",
+            "scenes": [
+                {
+                    "id": "s01",
+                    "component": "TakeawaySheetScene",
+                    "chapter": "01 · 简述",
+                    "title": "一句话概览",
+                    "props": {"cards": [{"title": "总结", "body": "太短了"}]},
+                    "lines": [
+                        {"id": "l1", "text": "这是一句明显偏短的开场测试台词。", "cues": []}
+                    ],
+                }
+            ],
+        }
+        expanded_draft = {
+            "title": "扩写后长稿",
+            "cover_headline": "扩写成功测试",
+            "cover_highlight": "扩写成功",
+            "scenes": [
+                {
+                    "id": f"s0{idx}",
+                    "component": "TakeawaySheetScene",
+                    "chapter": f"0{idx} · 章节 {idx}",
+                    "title": f"深入解析第 {idx} 幕",
+                    "props": {"cards": [{"title": f"要点 {idx}", "body": "详细展开背景机制"}]},
+                    "lines": [
+                        {
+                            "id": f"l{idx}_{j}",
+                            "text": (
+                                f"在第 {idx} 幕第 {j} 句中，我们详细拆解了 AI 编程代理如何在真实工程仓库里"
+                                "完成文件检索、上下文构建、多步修改计划生成以及自动化回归测试的完整流程闭环。"
+                            ),
+                            "hold": 0.25,
+                            "cues": [],
+                        }
+                        for j in range(1, 5)
+                    ],
+                }
+                for idx in range(1, 6)
+            ],
+        }
+
+        calls: list[list[dict[str, str]]] = []
+
+        def progressive_llm(messages, *, max_tokens=4096):
+            del max_tokens
+            calls.append(list(messages))
+            reply = short_draft if len(calls) == 1 else expanded_draft
+            return json.dumps(reply, ensure_ascii=False), "mock-gpt"
+
+        script, report = generate_script_from_prompt(
+            "Vibe Coding 深度发展史",
+            target_duration_sec=180,
+            llm_fn=progressive_llm,
+        )
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertIn("低于目标时长", calls[1][-1]["content"])
+        self.assertEqual(script.title, "扩写后长稿")
+        self.assertEqual(len(script.scenes), 5)
 
 
 if __name__ == "__main__":

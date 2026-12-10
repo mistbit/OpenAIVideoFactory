@@ -10,6 +10,8 @@ interface TitleRevealProps {
   tokens?: string[];
   tokenIds?: number[];
   marginNote?: string;
+  stampText?: string;
+  phase2Tag?: string;
   coverEyebrow?: string;
   coverTitle?: string;
   coverHighlight?: string;
@@ -25,6 +27,20 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
   const targetLetter = p.targetLetter ?? "r";
   const tokens = p.tokens ?? ["str", "aw", "berry"];
   const tokenIds = p.tokenIds ?? [496, 675, 15717];
+  const isLegacyWord = word.toLowerCase() === "strawberry";
+
+  const cutIndices = new Set<number>();
+  let cutAcc = 0;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    cutAcc += tokens[i].length;
+    cutIndices.add(cutAcc - 1);
+  }
+
+  const cTitle = p.coverTitle || scene.title || "核心拆解";
+  const cHigh = p.coverHighlight ?? (isLegacyWord ? "数不清" : "");
+  const cIdx = cHigh ? cTitle.indexOf(cHigh) : -1;
+  const cBefore = cIdx >= 0 ? cTitle.slice(0, cIdx) : cTitle;
+  const cAfter = cIdx >= 0 ? cTitle.slice(cIdx + cHigh.length) : "";
 
   const highlightF = scene.cues.highlight_letters ?? 24;
   const neverSeenF = scene.cues.never_seen ?? 68;
@@ -103,14 +119,14 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
               const isTarget = ch === targetLetter;
               const rIndex = isTarget ? ++rCounter : 0;
               const isLit = isTarget && frame >= highlightF;
-              const cutAfter = idx === 2 || idx === 4;
+              const cutAfter = cutIndices.has(idx);
 
               return (
                 <React.Fragment key={idx}>
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
                     <div
                       style={{
-                        width: 78,
+                        width: word.length > 11 ? 72 : 78,
                         height: 92,
                         borderRadius: 14,
                         background: isLit
@@ -145,7 +161,7 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
                           : NOTEBOOK_THEME.colors.pencil,
                       }}
                     >
-                      {isLit ? `r#${rIndex}` : idx + 1}
+                      {isLit ? `${targetLetter}#${rIndex}` : idx + 1}
                     </span>
                   </div>
 
@@ -233,7 +249,7 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
                 }}
               >
                 <NoteStamp
-                  text="字母压根没见过"
+                  text={p.stampText ?? (isLegacyWord ? "字母压根没见过" : "子词切块视角")}
                   startFrame={neverSeenF + 4}
                   color={NOTEBOOK_THEME.colors.red}
                   rotateDeg={-2}
@@ -305,7 +321,7 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
                   color: NOTEBOOK_THEME.colors.muted,
                 }}
               >
-                01 / TOKENIZER
+                {p.phase2Tag ?? (isLegacyWord ? "01 / TOKENIZER" : scene.chapter || "CHAPTER")}
               </span>
             </div>
 
@@ -318,14 +334,33 @@ export const TitleRevealScene: React.FC<{ scene: TimelineScene }> = ({ scene }) 
                 color: NOTEBOOK_THEME.colors.ink,
               }}
             >
-              为什么 AI{" "}
-              <HighlighterSweep startFrame={openCoverF + 6} durationFrames={16}>
-                {p.coverHighlight ?? "数不清"}
-              </HighlighterSweep>{" "}
-              <span style={{ fontFamily: NOTEBOOK_THEME.fonts.mono, color: NOTEBOOK_THEME.colors.blue }}>
-                strawberry
-              </span>
-              ？
+              {isLegacyWord && (!p.coverTitle || p.coverTitle.includes("strawberry")) ? (
+                <>
+                  为什么 AI{" "}
+                  <HighlighterSweep startFrame={openCoverF + 6} durationFrames={16}>
+                    {p.coverHighlight ?? "数不清"}
+                  </HighlighterSweep>{" "}
+                  <span
+                    style={{
+                      fontFamily: NOTEBOOK_THEME.fonts.mono,
+                      color: NOTEBOOK_THEME.colors.blue,
+                    }}
+                  >
+                    strawberry
+                  </span>
+                  ？
+                </>
+              ) : (
+                <>
+                  <span>{cBefore}</span>
+                  {cIdx >= 0 && (
+                    <HighlighterSweep startFrame={openCoverF + 6} durationFrames={16}>
+                      {cHigh}
+                    </HighlighterSweep>
+                  )}
+                  <span>{cAfter}</span>
+                </>
+              )}
             </div>
 
             <div

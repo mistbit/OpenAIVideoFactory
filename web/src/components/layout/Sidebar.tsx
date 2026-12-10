@@ -4,27 +4,19 @@ import {
   Cpu,
   FileText,
   Film,
+  Keyboard,
   Moon,
   Plus,
   Sliders,
   Sparkles,
   Sun,
   Terminal,
-  Waves,
   X,
 } from "lucide-react";
 import { useStudio } from "../../context/StudioContext";
 import { cn } from "../../lib/format";
-import type { ExplainerSubtab, NewsViewId } from "../../lib/types";
+import type { NewsViewId } from "../../lib/types";
 import { BrandLogo } from "../ui/BrandLogo";
-
-const CHANNEL_SHORT: Record<string, string> = {
-  ai: "AI",
-  hardtech: "硬核",
-  dev: "开发",
-  auto: "汽车",
-  leaderboards: "周榜",
-};
 
 export function Sidebar() {
   const {
@@ -44,14 +36,12 @@ export function Sidebar() {
     switchChannel,
     explainerEpisodes,
     explainerCurrentId,
-    explainerScript,
-    explainerSubtab,
-    setExplainerSubtab,
     explainerActiveJob,
     selectExplainerEpisode,
-    setExplainerCreateOpen,
+    triggerExplainerPrompt,
     envHealthy,
     setLogsOpen,
+    setShortcutsOpen,
     setCommandPaletteOpen,
     mobileSidebarOpen,
     setMobileSidebarOpen,
@@ -65,13 +55,6 @@ export function Sidebar() {
   const activeTaskCount = tasks.filter(
     (t) => t.state === "running" || t.state === "queued",
   ).length;
-
-  const activeEpSummary =
-    explainerEpisodes.find((e) => e.episode_id === explainerCurrentId) || null;
-  const currentEpNum =
-    explainerScript?.episode_number || activeEpSummary?.episode_number || "";
-  const currentScenesCount =
-    explainerScript?.scenes?.length ?? activeEpSummary?.scenes_count ?? 0;
 
   const newsItems: Array<{
     id: NewsViewId;
@@ -111,23 +94,6 @@ export function Sidebar() {
     },
   ];
 
-  const explainerItems: Array<{
-    id: ExplainerSubtab;
-    label: string;
-    icon: typeof FileText;
-    tone: string;
-    badge?: string;
-  }> = [
-    {
-      id: "outline",
-      label: "剧本与分镜",
-      icon: FileText,
-      tone: "text-[#007aff]",
-      badge: currentScenesCount ? String(currentScenesCount) : undefined,
-    },
-    { id: "voice", label: "音色与封面", icon: Waves, tone: "text-[#34c759]" },
-  ];
-
   const handleAction = (fn: () => Promise<unknown>) => {
     void fn()
       .then((res) => {
@@ -152,12 +118,12 @@ export function Sidebar() {
       <aside
         aria-label="主导航"
         className={cn(
-          "apple-glass fixed inset-y-0 left-0 z-40 flex w-[252px] shrink-0 flex-col border-r border-[var(--edge)] select-none transition-transform duration-200 lg:static lg:h-full lg:translate-x-0 lg:transition-none",
+          "apple-glass fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-[var(--edge)] select-none transition-transform duration-200 lg:static lg:h-full lg:translate-x-0 lg:transition-none",
           mobileSidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full",
         )}
       >
         {/* Brand Header */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--edge)] px-4">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--edge)] px-3.5">
           <a
             href="#/"
             onClick={(e) => {
@@ -359,7 +325,7 @@ export function Sidebar() {
                     onClick={() =>
                       handleAction(async () => {
                         if (view !== "explainer") await switchWorkspace("explainer");
-                        setExplainerCreateOpen(true);
+                        triggerExplainerPrompt({ mode: "new", text: "" });
                         setMobileSidebarOpen(false);
                       })
                     }
@@ -420,15 +386,10 @@ export function Sidebar() {
                             )}
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <span className="rounded-full bg-[#c85a32]/12 px-1.5 py-[1px] font-[var(--mono)] text-[10.5px] font-bold text-[#c85a32] dark:bg-[#c85a32]/22 dark:text-[#ff9f78]">
+                              <span className="font-[var(--mono)] text-[10.5px] font-bold text-[var(--muted)]">
                                 EP{ep.episode_number || "--"}
                               </span>
-                              <div className="flex items-center gap-1.5 font-[var(--mono)] text-[11px] text-[var(--muted)]">
-                                {ep.assets?.latest_bilibili?.bvid && (
-                                  <span className="rounded-full bg-[var(--green-soft)] px-1.5 py-[1px] font-sans text-[10px] font-semibold text-[var(--green)]">
-                                    B站
-                                  </span>
-                                )}
+                              <div className="flex items-center gap-1.5 font-[var(--mono)] text-[10.5px] text-[var(--muted)]">
                                 {ep.duration_sec != null && <span>{ep.duration_sec}s</span>}
                                 <span
                                   className={cn(
@@ -455,70 +416,6 @@ export function Sidebar() {
                       );
                     })
                   )}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 px-3 pb-1.5">
-                  <span className="text-[11px] font-semibold tracking-[0.04em] text-[var(--muted)] uppercase">
-                    当前剧集
-                  </span>
-                  {currentEpNum && (
-                    <span className="font-[var(--mono)] text-[11px] font-semibold text-[var(--muted)]">
-                      EP{currentEpNum}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  {explainerItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = view === "explainer" && explainerSubtab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-current={active ? "page" : undefined}
-                        onClick={() =>
-                          handleAction(async () => {
-                            if (view !== "explainer") {
-                              await switchWorkspace("explainer", { subtab: item.id });
-                            } else {
-                              setExplainerSubtab(item.id);
-                            }
-                            setMobileSidebarOpen(false);
-                          })
-                        }
-                        className={cn(
-                          "flex w-full items-center justify-between gap-2 rounded-[9px] px-3 py-[7px] text-left text-[13px] transition",
-                          active
-                            ? "bg-[var(--accent)] font-semibold text-white shadow-[0_1px_3px_rgba(0,0,0,0.14)]"
-                            : "font-medium text-[var(--ink-2)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]",
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <Icon
-                            className={cn(
-                              "h-4 w-4 shrink-0",
-                              active ? "text-white" : item.tone,
-                            )}
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {item.badge && (
-                          <span
-                            className={cn(
-                              "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold",
-                              active
-                                ? "bg-white/22 text-white"
-                                : "bg-[var(--surface-hover)] text-[var(--muted)]",
-                            )}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
             </div>
@@ -567,69 +464,9 @@ export function Sidebar() {
           </div>
         </nav>
 
-        {/* Footer Identity & Quick Tools */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--edge)] bg-white/45 px-3.5 py-2.5 dark:bg-white/[0.025]">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {isGlobalView ? (
-              <>
-                <span className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[11px] font-bold text-[var(--canvas)]">
-                  全局
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <strong className="truncate text-[12px] font-semibold text-[var(--ink)]">
-                    全局系统
-                  </strong>
-                  <span className="truncate font-[var(--mono)] text-[10.5px] text-[var(--muted)]">
-                    全站共享底座
-                  </span>
-                </div>
-              </>
-            ) : workspace === "explainer" ? (
-              <>
-                <span className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[#c85a32] text-[10.5px] font-bold text-white">
-                  {currentEpNum ? `EP${currentEpNum}` : "动画"}
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <strong className="truncate text-[12px] font-semibold text-[var(--ink)]">
-                    {explainerScript?.series_title ||
-                      activeEpSummary?.series_title ||
-                      "科普动画工坊"}
-                  </strong>
-                  <span className="truncate font-[var(--mono)] text-[10.5px] text-[var(--muted)]">
-                    {[
-                      activeEpSummary?.duration_sec != null
-                        ? `${activeEpSummary.duration_sec}s`
-                        : "",
-                      currentScenesCount ? `${currentScenesCount} 分镜` : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || (explainerEpisodes.length ? "未对齐" : "暂无剧集")}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <>
-                <span
-                  className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                  style={{ background: activeChannel.accent || "#007aff" }}
-                >
-                  {CHANNEL_SHORT[activeChannel.id] || activeChannel.label.slice(0, 2)}
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <strong className="truncate text-[12px] font-semibold text-[var(--ink)]">
-                    {activeChannel.label}
-                  </strong>
-                  <span className="truncate font-[var(--mono)] text-[10.5px] text-[var(--muted)]">
-                    {edition
-                      ? `${edition.date} · ${edition.id.split("_")[1]?.slice(0, 6) || ""}`
-                      : "未载入期号"}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5">
+        {/* Slim Utility Footer */}
+        <div className="flex shrink-0 items-center justify-between border-t border-[var(--edge)] bg-white/40 px-3 py-2 dark:bg-white/[0.02]">
+          <div className="flex items-center gap-1">
             <button
               id="theme-toggle"
               type="button"
@@ -651,14 +488,24 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              onClick={() => setCommandPaletteOpen(true)}
-              title="快捷指令面板 (⌘K)"
-              aria-label="快捷指令面板"
+              onClick={() => setShortcutsOpen(true)}
+              title="键盘快捷键 (?)"
+              aria-label="键盘快捷键"
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
             >
-              <Command className="h-3.5 w-3.5" />
+              <Keyboard className="h-3.5 w-3.5" />
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="快捷指令面板 (⌘K)"
+            aria-label="快捷指令面板"
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+          >
+            <Command className="h-3 w-3" />
+            <span className="font-[var(--mono)]">K</span>
+          </button>
         </div>
       </aside>
     </>

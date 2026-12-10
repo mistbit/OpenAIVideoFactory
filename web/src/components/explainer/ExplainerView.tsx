@@ -145,10 +145,9 @@ export function ExplainerView() {
     <div className="space-y-4">
       {explainerScript ? (
         <>
-          {/* Compact Single-Row Episode Header (stacks cleanly on mobile & truncates cleanly on desktop) */}
+          {/* Clean Single-Row Episode Header */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
-              {/* Mobile episode selector (desktop already uses left Sidebar) */}
               <select
                 value={explainerCurrentId}
                 onChange={(e) => void selectExplainerEpisode(e.target.value)}
@@ -166,22 +165,21 @@ export function ExplainerView() {
                 <span className="shrink-0 rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-text)]">
                   EP{explainerScript.episode_number}
                 </span>
-                <h2 className="min-w-0 truncate text-[16px] font-bold tracking-[-0.015em] text-[var(--ink)]">
+                <h2 className="min-w-0 truncate text-[17px] font-bold tracking-[-0.018em] text-[var(--ink)]">
                   {explainerScript.title}
                 </h2>
               </div>
               <span className="shrink-0 text-[12px] text-[var(--muted)] tabular-nums">
-                {durStr} · {explainerScript.scenes.length} 分镜 ·{" "}
-                {speakerDisplayName(explainerScript.default_speaker)}
+                {durStr} · {speakerDisplayName(explainerScript.default_speaker)}
               </span>
               {latestBili?.url && (
                 <a
                   href={latestBili.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--green-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--green)] hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1 font-mono text-[11.5px] font-semibold text-[var(--accent-text)] hover:underline"
                 >
-                  {latestBili.bvid || "已投稿 B 站"}
+                  {latestBili.bvid || "已投稿"}
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
@@ -298,24 +296,18 @@ export function ExplainerView() {
             </div>
           </div>
 
-          {/* 2-Column Prompt-First Studio */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-            <div className="min-w-0 space-y-4">
-              {/* Sleek Always-Ready Prompt Composer */}
-              <ExplainerDirector />
-
-              {/* Only 2 Clean Workspace Tabs */}
-              <div className="flex items-center justify-between gap-2">
-                <SegmentedControl<ExplainerSubtab>
-                  value={explainerSubtab}
-                  onChange={setExplainerSubtab}
-                  ariaLabel="科普剧本工作区切换"
-                  options={[
-                    { value: "outline", label: "剧本与分镜" },
-                    { value: "voice", label: "音色与封面" },
-                  ]}
-                />
-              </div>
+          {/* Balanced Hero-Stage 2-Column Workspace */}
+          <div className="grid grid-cols-1 gap-6 pb-8 lg:grid-cols-[minmax(0,1fr)_minmax(360px,44%)] xl:grid-cols-[minmax(0,1fr)_minmax(440px,48%)] lg:items-start">
+            <div className="min-w-0 space-y-3">
+              <SegmentedControl<ExplainerSubtab>
+                value={explainerSubtab}
+                onChange={setExplainerSubtab}
+                ariaLabel="科普剧本工作区切换"
+                options={[
+                  { value: "outline", label: "剧本" },
+                  { value: "voice", label: "音色与封面" },
+                ]}
+              />
 
               {explainerSubtab === "outline" ? (
                 <ExplainerOutline
@@ -339,18 +331,20 @@ export function ExplainerView() {
             <ExplainerStage videoRef={videoRef} />
           </div>
 
+          {/* Floating Centered Bottom AI Command Bar */}
+          <ExplainerDirector />
+
           <ExplainerAdvancedDrawer
             expandedScenes={expandedScenes}
             setExpandedScenes={setExpandedScenes}
           />
         </>
       ) : (
-        <div className="mx-auto max-w-[820px] space-y-4">
-          <ExplainerDirector />
+        <div className="mx-auto max-w-[820px] space-y-6 pb-8">
           <Card className="p-8 text-center">
             <div className="text-[16px] font-bold text-[var(--ink)]">还没有科普动画剧集</div>
             <p className="mt-1.5 text-[13px] text-[var(--muted)]">
-              直接在上方输入科普主题点击「一键生成并出片」，或手动创建空白草稿。
+              在下方输入科普主题，AI 导演将自动生成分镜剧本并渲染成片。
             </p>
             <div className="mt-4 flex justify-center gap-2">
               <Button
@@ -363,6 +357,7 @@ export function ExplainerView() {
               </Button>
             </div>
           </Card>
+          <ExplainerDirector />
         </div>
       )}
     </div>

@@ -17,6 +17,7 @@ interface TokenSplitProps {
   leftDecimal?: DecimalItem;
   rightDecimal?: DecimalItem;
   decimalNote?: string;
+  lowerTitle?: string;
   stampText?: string;
 }
 
@@ -31,6 +32,7 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
   const tokenIds = p.tokenIds ?? [496, 675, 15717];
   const leftDec = p.leftDecimal ?? { text: "9.11", parts: ["9", ".", "11"] };
   const rightDec = p.rightDecimal ?? { text: "9.9", parts: ["9", ".", "9"] };
+  const isLegacyDecimal = leftDec.text === "9.11" && rightDec.text === "9.9";
 
   const sliceF = scene.cues.slice_word ?? 24;
   const chunksF = scene.cues.show_chunks ?? 54;
@@ -131,7 +133,7 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
               color: NOTEBOOK_THEME.colors.muted,
             }}
           >
-            len(&quot;{word}&quot;) = 10 chars → 3 tokens
+            len(&quot;{word}&quot;) = {word.length} chars → {tokens.length} tokens
           </span>
         </div>
 
@@ -211,41 +213,33 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
               style={{
                 position: "relative",
                 fontFamily: NOTEBOOK_THEME.fonts.mono,
-                fontSize: 36,
+                fontSize: word.length > 10 ? 30 : 36,
                 fontWeight: 700,
                 letterSpacing: "0.02em",
                 color: NOTEBOOK_THEME.colors.ink,
                 display: "flex",
                 alignItems: "center",
+                flexWrap: "nowrap",
+                whiteSpace: "nowrap",
               }}
             >
-              <span>str</span>
-              {frame >= sliceF && (
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: 3,
-                    height: 44,
-                    margin: "0 4px",
-                    borderLeft: `3px dashed ${NOTEBOOK_THEME.colors.red}`,
-                    transform: `scaleY(${sliceSpr})`,
-                  }}
-                />
-              )}
-              <span>aw</span>
-              {frame >= sliceF && (
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: 3,
-                    height: 44,
-                    margin: "0 4px",
-                    borderLeft: `3px dashed ${NOTEBOOK_THEME.colors.red}`,
-                    transform: `scaleY(${sliceSpr})`,
-                  }}
-                />
-              )}
-              <span>berry</span>
+              {tokens.map((tok, tIdx) => (
+                <React.Fragment key={`${tIdx}-${tok}`}>
+                  <span>{tok}</span>
+                  {tIdx < tokens.length - 1 && frame >= sliceF && (
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 3,
+                        height: 44,
+                        margin: "0 4px",
+                        borderLeft: `3px dashed ${NOTEBOOK_THEME.colors.red}`,
+                        transform: `scaleY(${sliceSpr})`,
+                      }}
+                    />
+                  )}
+                </React.Fragment>
+              ))}
             </div>
           </div>
 
@@ -415,7 +409,7 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
                 color: "#D1D5DB",
               }}
             >
-              [496, 675, 15717] → Embed
+              [{tokenIds.join(", ")}] → Embed
             </span>
           </div>
         </div>
@@ -460,7 +454,10 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
                 CASE 02
               </span>
               <span style={{ fontSize: 24, fontWeight: 700, color: NOTEBOOK_THEME.colors.ink }}>
-                为什么模型觉得 9.11 比 9.9 大？
+                {p.lowerTitle ??
+                  (isLegacyDecimal
+                    ? "为什么模型觉得 9.11 比 9.9 大？"
+                    : scene.subtitle || scene.title || `"${leftDec.text}" vs "${rightDec.text}"`)}
               </span>
             </div>
 
@@ -512,7 +509,7 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   {item.parts.map((part, pIdx) => {
-                    const isTailCompare = pIdx === 2 && frame >= cmpF;
+                    const isTailCompare = pIdx === item.parts.length - 1 && frame >= cmpF;
                     const isLastCompare = rowIdx === 0 ? part === highlightVal && isTailCompare : isTailCompare;
                     return (
                       <div
@@ -564,25 +561,45 @@ export const TokenSplitScene: React.FC<{ scene: TimelineScene }> = ({ scene }) =
               opacity: frame >= cmpF ? cmpSpr : 0.45,
             }}
           >
-            <div style={{ fontSize: 24, fontWeight: 600, color: NOTEBOOK_THEME.colors.ink }}>
-              在整数语感里，模型看见末尾的{" "}
-              <HighlighterSweep startFrame={cmpF} durationFrames={14}>
-                <span style={{ fontFamily: NOTEBOOK_THEME.fonts.mono, fontWeight: 700 }}>
-                  11 vs 9
+            {isLegacyDecimal ? (
+              <>
+                <div style={{ fontSize: 24, fontWeight: 600, color: NOTEBOOK_THEME.colors.ink }}>
+                  在整数语感里，模型看见末尾的{" "}
+                  <HighlighterSweep startFrame={cmpF} durationFrames={14}>
+                    <span style={{ fontFamily: NOTEBOOK_THEME.fonts.mono, fontWeight: 700 }}>
+                      11 vs 9
+                    </span>
+                  </HighlighterSweep>{" "}
+                  → 于是把版本号逻辑套进了小数比较
+                </div>
+                <span
+                  style={{
+                    fontFamily: NOTEBOOK_THEME.fonts.mono,
+                    fontSize: 19,
+                    fontWeight: 700,
+                    color: NOTEBOOK_THEME.colors.amber,
+                  }}
+                >
+                  {p.decimalNote ?? "11 > 9 ？ 语感错觉"}
                 </span>
-              </HighlighterSweep>{" "}
-              → 于是把版本号逻辑套进了小数比较
-            </div>
-            <span
-              style={{
-                fontFamily: NOTEBOOK_THEME.fonts.mono,
-                fontSize: 19,
-                fontWeight: 700,
-                color: NOTEBOOK_THEME.colors.amber,
-              }}
-            >
-              {p.decimalNote ?? "11 > 9 ？ 语感错觉"}
-            </span>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 24, fontWeight: 600, color: NOTEBOOK_THEME.colors.ink }}>
+                  {p.decimalNote || scene.subtitle || "子词切分与编码映射对比"}
+                </div>
+                <span
+                  style={{
+                    fontFamily: NOTEBOOK_THEME.fonts.mono,
+                    fontSize: 19,
+                    fontWeight: 700,
+                    color: NOTEBOOK_THEME.colors.amber,
+                  }}
+                >
+                  {scene.chapter || p.stampText || "TOKEN SPLIT"}
+                </span>
+              </>
+            )}
           </div>
         </div>
       )}

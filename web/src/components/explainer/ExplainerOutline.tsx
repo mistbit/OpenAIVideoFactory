@@ -1,16 +1,65 @@
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { AlertCircle, Settings2, Sparkles, Zap } from "lucide-react";
 import { useStudio } from "../../context/StudioContext";
 import { cn, formatPadTwo } from "../../lib/format";
 import { Button, Card, Subcard } from "../ui/Primitives";
 
-const COMP_BORDER: Record<string, string> = {
-  ChatBugScene: "border-l-[var(--accent)]",
-  TitleRevealScene: "border-l-[var(--amber)]",
-  TokenSplitScene: "border-l-[var(--green)]",
-  AlgoStepBoardScene: "border-l-[var(--indigo)]",
-  BarDistributionScene: "border-l-[var(--accent)]",
-  TakeawaySheetScene: "border-l-[var(--green)]",
+const COMP_DOT: Record<string, string> = {
+  ChatBugScene: "bg-[var(--accent)]",
+  TitleRevealScene: "bg-[var(--amber)]",
+  TokenSplitScene: "bg-[var(--green-dot)]",
+  AlgoStepBoardScene: "bg-[var(--indigo)]",
+  BarDistributionScene: "bg-[var(--accent)]",
+  TakeawaySheetScene: "bg-[var(--green-dot)]",
 };
+
+function cleanChapterLabel(chapter: string): string {
+  return String(chapter || "")
+    .replace(/^\s*0?\d+\s*[·.\-、:：]\s*/, "")
+    .trim();
+}
+
+function AutoResizeTextarea({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  ariaLabel: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  const syncHeight = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.max(36, el.scrollHeight)}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, syncHeight]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncHeight());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncHeight]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full resize-none overflow-hidden rounded-[9px] border border-transparent bg-transparent px-2.5 py-1.5 text-[14px] leading-[1.7] text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] focus:border-[var(--edge-strong)] focus:bg-[var(--surface-sub)]/70 focus:outline-none"
+    />
+  );
+}
 
 export function ExplainerOutline({
   onPreviewScene,
@@ -46,41 +95,6 @@ export function ExplainerOutline({
 
   return (
     <div className="min-w-0 space-y-3">
-      {/* Compact Clickable Timeline Ribbon */}
-      {explainerScript.scenes.length > 0 && (
-        <div className="flex w-full min-w-0 gap-2 overflow-x-auto pb-1">
-          {explainerScript.scenes.map((sc, idx) => {
-            const tls = tlMap.get(sc.id);
-            const durSec = tls ? (tls.duration_frames / fps).toFixed(1) : "--";
-            const seekSec = tls ? tls.start_frame / fps : null;
-            return (
-              <button
-                key={sc.id}
-                type="button"
-                onClick={() => {
-                  if (seekSec !== null) onJumpVideoTime(seekSec);
-                  document
-                    .getElementById(`exp-outline-scene-${sc.id}`)
-                    ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                }}
-                style={{ flex: tls ? Math.max(1, tls.duration_frames) : 1 }}
-                className="apple-card min-w-[130px] px-3 py-2 text-left transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
-              >
-                <div className="flex items-center justify-between gap-2 font-mono text-[11px] font-semibold text-[var(--muted)] tabular-nums">
-                  <span>
-                    {formatPadTwo(idx + 1)} · {sc.chapter || sc.id}
-                  </span>
-                  <span>{durSec}s</span>
-                </div>
-                <div className="mt-0.5 truncate text-[12px] font-semibold text-[var(--ink)]">
-                  {sc.title || sc.component}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {/* Conditional Warning/Error Banner Only */}
       {hasIssues && explainerCheck && (
         <Subcard
@@ -118,39 +132,57 @@ export function ExplainerOutline({
         </Subcard>
       )}
 
-      {/* Clean Storyboard Transcript Cards */}
-      <div className="space-y-3">
+      {/* Single Serene De-Boxed Script Document Surface */}
+      <Card className="divide-y divide-[var(--edge)] px-5 py-2">
         {explainerScript.scenes.map((sc, sIdx) => {
-          const borderCls = COMP_BORDER[sc.component] || "border-l-[var(--accent)]";
+          const dotCls = COMP_DOT[sc.component] || "bg-[var(--accent)]";
+          const tls = tlMap.get(sc.id);
+          const durSec = tls ? `${(tls.duration_frames / fps).toFixed(1)}s` : "";
+          const seekSec = tls ? tls.start_frame / fps : null;
+          const chapterClean = cleanChapterLabel(sc.chapter);
+
           return (
-            <Card
+            <section
               key={sc.id}
               id={`exp-outline-scene-${sc.id}`}
-              className={cn("border-l-[3px] p-3.5", borderCls)}
+              className="group py-4 first:pt-3 last:pb-3"
             >
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-[var(--accent-soft)] font-mono text-[11.5px] font-bold text-[var(--accent-text)] tabular-nums">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className={cn("h-2 w-2 shrink-0 rounded-full", dotCls)} />
+                  <span className="font-mono text-[11.5px] font-semibold text-[var(--muted)] tabular-nums">
                     {formatPadTwo(sIdx + 1)}
                   </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-[13.5px] font-bold text-[var(--ink)]">
-                      {sc.title || sc.chapter || sc.id}
-                    </div>
-                    {sc.chapter && (
-                      <div className="truncate text-[11px] text-[var(--muted)]">{sc.chapter}</div>
-                    )}
-                  </div>
+                  <h3 className="truncate text-[14.5px] font-bold text-[var(--ink)]">
+                    {sc.title || chapterClean || sc.id}
+                  </h3>
+                  {chapterClean && chapterClean !== sc.title && (
+                    <span className="truncate text-[12px] text-[var(--muted)]">
+                      {chapterClean}
+                    </span>
+                  )}
+                  {durSec && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (seekSec !== null) onJumpVideoTime(seekSec);
+                      }}
+                      title="跳转到此幕视频位置"
+                      className="rounded-full bg-[var(--surface-sub)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--muted)] tabular-nums hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                    >
+                      {durSec}
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() =>
                       triggerExplainerPrompt({
                         mode: "revise",
-                        text: `针对第 ${formatPadTwo(sIdx + 1)} 幕「${sc.title || sc.chapter}」：`,
+                        text: `针对第 ${formatPadTwo(sIdx + 1)} 幕「${sc.title || chapterClean}」：`,
                       })
                     }
                   >
@@ -159,7 +191,7 @@ export function ExplainerOutline({
                   </Button>
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="ghost"
                     onClick={() => onPreviewScene(sc.id)}
                   >
                     <Zap className="h-3.5 w-3.5 text-[var(--amber)]" />
@@ -177,17 +209,15 @@ export function ExplainerOutline({
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-1 pl-3">
                 {sc.lines.map((line, lIdx) => {
                   const pron = pronMap.get(`${sc.id}/${line.id}`);
                   return (
-                    <div key={line.id} className="space-y-1">
-                      <textarea
-                        rows={2}
-                        aria-label="分镜台词"
+                    <div key={line.id}>
+                      <AutoResizeTextarea
+                        ariaLabel={`第 ${sIdx + 1} 幕台词`}
                         value={line.text}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
+                        onChange={(nextVal) => {
                           updateExplainerScript((prev) => {
                             const nextScenes = [...prev.scenes];
                             const targetScene = { ...nextScenes[sIdx] };
@@ -198,23 +228,20 @@ export function ExplainerOutline({
                             return { ...prev, scenes: nextScenes };
                           });
                         }}
-                        className="apple-input w-full resize-y bg-[var(--surface-sub)]/75 text-[13px] leading-relaxed"
                       />
                       {pron && pron.source !== "same" && (
-                        <div className="flex flex-wrap gap-1.5 pl-0.5">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--indigo-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--indigo)]">
-                            读音：{pron.resolved_spoken}
-                          </span>
+                        <div className="px-2.5 pb-1 text-[11.5px] text-[var(--muted)]">
+                          注音：{pron.resolved_spoken}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
-            </Card>
+            </section>
           );
         })}
-      </div>
+      </Card>
     </div>
   );
 }

@@ -274,7 +274,7 @@ class GenerateEpisodeRequest(BaseModel):
     mode: Literal["new", "revise"] = "new"
     episode_id: str | None = None
     series_title: str = Field(default="AI 黑盒手记", min_length=1, max_length=64)
-    target_duration_sec: int = Field(default=60, ge=20, le=300)
+    target_duration_sec: int = Field(default=60, ge=20, le=600)
     speaker: str | None = None
     tts_provider: Literal["volc", "mlx"] | None = None
     auto_build: bool = True
