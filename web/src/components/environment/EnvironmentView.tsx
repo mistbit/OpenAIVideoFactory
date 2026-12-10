@@ -90,16 +90,26 @@ export function EnvironmentView() {
     for (const secKey of [
       "llm_api_key",
       "tts_api_key",
+      "volc_tts_api_key",
+      "youtube_client_secret",
       "x_bearer_token",
       "twitterapi_io_key",
+      "github_token",
+      "openrouter_api_key",
+      "artificial_analysis_api_key",
     ]) {
       if (!reqBody[secKey]) delete reqBody[secKey];
     }
     for (const clrKey of [
       "clear_llm_api_key",
       "clear_tts_api_key",
+      "clear_volc_tts_api_key",
+      "clear_youtube_client_secret",
       "clear_x_bearer_token",
       "clear_twitterapi_io_key",
+      "clear_github_token",
+      "clear_openrouter_api_key",
+      "clear_artificial_analysis_api_key",
     ]) {
       if (!reqBody[clrKey]) delete reqBody[clrKey];
     }
@@ -134,7 +144,7 @@ export function EnvironmentView() {
       await refreshEnvCards();
       notice(
         updated.restart_required
-          ? "配置已写入 .env（更改输出/缓存目录需重启 ./studio-ui.sh restart 生效）"
+          ? "配置已写入 .env（更改目录或 Web 监听设置需重启 ./studio-ui.sh restart 生效）"
           : "全局配置已保存并热生效",
       );
     } catch (err) {
@@ -152,6 +162,7 @@ export function EnvironmentView() {
           value={tab}
           onChange={setTab}
           ariaLabel="全局环境与系统分区"
+          className="flex-wrap max-w-full"
           options={ENV_TABS}
         />
 
@@ -172,11 +183,11 @@ export function EnvironmentView() {
         <Subcard className="flex items-center gap-2.5 border-[var(--amber)]/35 bg-[var(--amber-soft)] px-4 py-3 text-[12.5px]">
           <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--amber)]" />
           <span>
-            检测到输出根目录或缓存目录已修改，请在终端执行{" "}
+            检测到输出/缓存目录或 Web 服务监听设置（Host / 端口 / 允许域名）已修改，请在终端执行{" "}
             <code className="rounded bg-black/10 px-1.5 py-0.5 font-mono dark:bg-white/10">
               ./studio-ui.sh restart
             </code>{" "}
-            重启后台服务使新路径完全生效。
+            重启后台服务使新配置完全生效。
           </span>
         </Subcard>
       )}

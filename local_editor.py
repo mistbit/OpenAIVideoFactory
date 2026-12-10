@@ -556,6 +556,15 @@ _CLEARABLE_ENV_FIELDS: tuple[tuple[str, str], ...] = (
     ("tts_en_voice", "STUDIO_TTS_EN_VOICE"),
     ("tts_edge_zh_voice", "STUDIO_TTS_EDGE_ZH_VOICE"),
     ("tts_edge_en_voice", "STUDIO_TTS_EDGE_EN_VOICE"),
+    ("volc_tts_resource_id", "VOLC_TTS_RESOURCE_ID"),
+    ("volc_tts_endpoint", "VOLC_TTS_ENDPOINT"),
+    ("tts_volc_zh_voice", "STUDIO_TTS_VOLC_ZH_VOICE"),
+    ("tts_volc_en_voice", "STUDIO_TTS_VOLC_EN_VOICE"),
+    ("tts_volc_context", "STUDIO_TTS_VOLC_CONTEXT"),
+    ("youtube_client_id", "STUDIO_YOUTUBE_CLIENT_ID"),
+    ("youtube_redirect_uri", "STUDIO_YOUTUBE_REDIRECT_URI"),
+    ("ui_host", "STUDIO_UI_HOST"),
+    ("allowed_hosts", "STUDIO_ALLOWED_HOSTS"),
     ("output_dir", "STUDIO_OUTPUT_DIR"),
     ("cache_dir", "STUDIO_CACHE_DIR"),
     ("sources_config", "STUDIO_SOURCES_CONFIG"),
@@ -597,7 +606,7 @@ class RuntimeSettingsUpdate(BaseModel):
     aligner_model: str | None = Field(default=None, max_length=240)
     zh_ref_audio: str | None = Field(default=None, max_length=400)
     zh_ref_text: str | None = Field(default=None, max_length=500)
-    tts_provider: Literal["mlx", "openai", "edge", "http"] | None = None
+    tts_provider: Literal["mlx", "volc", "openai", "edge", "http"] | None = None
     tts_base_url: str | None = Field(default=None, max_length=300)
     tts_api_key: str | None = Field(default=None, max_length=400)
     clear_tts_api_key: bool = False
@@ -606,8 +615,16 @@ class RuntimeSettingsUpdate(BaseModel):
     tts_en_voice: str | None = Field(default=None, max_length=120)
     tts_edge_zh_voice: str | None = Field(default=None, max_length=120)
     tts_edge_en_voice: str | None = Field(default=None, max_length=120)
+    volc_tts_api_key: str | None = Field(default=None, max_length=400)
+    clear_volc_tts_api_key: bool = False
+    volc_tts_resource_id: str | None = Field(default=None, max_length=120)
+    volc_tts_endpoint: str | None = Field(default=None, max_length=300)
+    tts_volc_zh_voice: str | None = Field(default=None, max_length=120)
+    tts_volc_en_voice: str | None = Field(default=None, max_length=120)
+    tts_volc_speech_rate: int | None = Field(default=None, ge=-50, le=100)
+    tts_volc_context: str | None = Field(default=None, max_length=500)
 
-    # Paths & External Binaries
+    # Paths & External Binaries & UI Network
     output_dir: str | None = Field(default=None, max_length=400)
     cache_dir: str | None = Field(default=None, max_length=400)
     sources_config: str | None = Field(default=None, max_length=400)
@@ -616,6 +633,15 @@ class RuntimeSettingsUpdate(BaseModel):
     ffprobe_bin: str | None = Field(default=None, max_length=400)
     biliup_bin: str | None = Field(default=None, max_length=400)
     biliup_cookies: str | None = Field(default=None, max_length=400)
+    ui_host: str | None = Field(default=None, max_length=120)
+    ui_port: int | None = Field(default=None, ge=1024, le=65535)
+    allowed_hosts: str | None = Field(default=None, max_length=400)
+
+    # YouTube OAuth
+    youtube_client_id: str | None = Field(default=None, max_length=240)
+    youtube_client_secret: str | None = Field(default=None, max_length=400)
+    clear_youtube_client_secret: bool = False
+    youtube_redirect_uri: str | None = Field(default=None, max_length=300)
 
     # Render, Capture & Worker
     video_encoder: Literal["auto", "videotoolbox", "libx264"] | None = None
@@ -623,8 +649,9 @@ class RuntimeSettingsUpdate(BaseModel):
     capture_skip_hosts: str | None = Field(default=None, max_length=400)
     capture_timeout_ms: int | None = Field(default=None, ge=3000, le=120000)
     worker_idle_seconds: int | None = Field(default=None, ge=0, le=3600)
+    task_timeout_seconds: int | None = Field(default=None, ge=60, le=14400)
 
-    # Proxy & X/Twitter API
+    # Proxy, Sources, Leaderboards & X/Twitter API
     http_proxy: str | None = Field(default=None, max_length=300)
     https_proxy: str | None = Field(default=None, max_length=300)
     no_proxy: str | None = Field(default=None, max_length=400)
@@ -634,6 +661,12 @@ class RuntimeSettingsUpdate(BaseModel):
     twitterapi_io_key: str | None = Field(default=None, max_length=400)
     clear_twitterapi_io_key: bool = False
     x_accounts: str | None = Field(default=None, max_length=600)
+    github_token: str | None = Field(default=None, max_length=400)
+    clear_github_token: bool = False
+    openrouter_api_key: str | None = Field(default=None, max_length=400)
+    clear_openrouter_api_key: bool = False
+    artificial_analysis_api_key: str | None = Field(default=None, max_length=400)
+    clear_artificial_analysis_api_key: bool = False
 
     @field_validator("magpie_model", "llm_model", mode="before")
     @classmethod
@@ -650,7 +683,7 @@ class RuntimeSettingsUpdate(BaseModel):
     def _validate_base_url(cls, value):
         return _clean_optional_url(value, label="LLM 网关地址", allow_empty=False)
 
-    @field_validator("hf_endpoint", "tts_base_url", mode="before")
+    @field_validator("hf_endpoint", "tts_base_url", "volc_tts_endpoint", "youtube_redirect_uri", mode="before")
     @classmethod
     def _validate_hf_or_tts_endpoint(cls, value):
         return _clean_optional_url(value, label="服务或镜像地址", allow_empty=True)
@@ -669,8 +702,13 @@ class RuntimeSettingsUpdate(BaseModel):
         "magpie_api_key",
         "llm_api_key",
         "tts_api_key",
+        "volc_tts_api_key",
+        "youtube_client_secret",
         "x_bearer_token",
         "twitterapi_io_key",
+        "github_token",
+        "openrouter_api_key",
+        "artificial_analysis_api_key",
         mode="before",
     )
     @classmethod
@@ -694,6 +732,13 @@ class RuntimeSettingsUpdate(BaseModel):
         "tts_en_voice",
         "tts_edge_zh_voice",
         "tts_edge_en_voice",
+        "volc_tts_resource_id",
+        "tts_volc_zh_voice",
+        "tts_volc_en_voice",
+        "tts_volc_context",
+        "youtube_client_id",
+        "ui_host",
+        "allowed_hosts",
         "output_dir",
         "cache_dir",
         "sources_config",
@@ -778,12 +823,16 @@ class ModelDownloadRequest(BaseModel):
 
 
 class TTSTestRequest(BaseModel):
-    provider: Literal["mlx", "openai", "edge", "http"] | None = None
+    provider: Literal["mlx", "volc", "openai", "edge", "http"] | None = None
     base_url: str | None = Field(default=None, max_length=300)
     api_key: str | None = Field(default=None, max_length=400)
     model: str | None = Field(default=None, max_length=160)
     zh_voice: str | None = Field(default=None, max_length=120)
     edge_zh_voice: str | None = Field(default=None, max_length=120)
+    volc_resource_id: str | None = Field(default=None, max_length=120)
+    volc_zh_voice: str | None = Field(default=None, max_length=120)
+    volc_speech_rate: int | None = Field(default=None, ge=-50, le=100)
+    volc_context: str | None = Field(default=None, max_length=500)
 
     @field_validator("base_url", mode="before")
     @classmethod
@@ -797,13 +846,26 @@ class TTSTestRequest(BaseModel):
             raise ValueError("TTS 接口地址必须以 http:// 或 https:// 开头")
         return text
 
-    @field_validator("api_key", "model", "zh_voice", "edge_zh_voice", mode="before")
+    @field_validator(
+        "api_key",
+        "model",
+        "zh_voice",
+        "edge_zh_voice",
+        "volc_resource_id",
+        "volc_zh_voice",
+        mode="before",
+    )
     @classmethod
     def _clean_tts_opt_text(cls, value):
         if value is None:
             return None
         text = _check_no_newlines(str(value)).strip()
         return text or None
+
+    @field_validator("volc_context", mode="before")
+    @classmethod
+    def _clean_volc_ctx(cls, value):
+        return _clean_optional_text(value)
 
 
 class RefAudioUploadRequest(BaseModel):
@@ -1859,6 +1921,7 @@ def create_app(
         bili_ver = bilibili_publish.biliup_version(bili_bin) if bili_bin else ""
         bili_cookies = bilibili_publish.inspect_cookies(resolve_cookies_path())
         bili_ready = bool(bili_bin and bili_ver and bili_cookies["has_session"])
+        yt_st = youtube_publish.status()
 
         if tts_cfg["provider"] == "mlx":
             voice_card = {
@@ -1928,10 +1991,17 @@ def create_app(
                 "hint": "可在「总览与账户」一键安装 biliup 并扫码登录，或运行 ./studio bilibili install / login。",
             },
             {
-                "label": "豆包语音合成 (科普动画)",
-                "ready": bool(os.getenv("VOLC_TTS_API_KEY", "").strip()),
+                "label": "YouTube 自动上传 (OAuth)",
+                "ready": bool(yt_st.get("connected")),
+                "degraded": bool(yt_st.get("configured") and not yt_st.get("connected")),
                 "optional": True,
-                "hint": "科普动画工坊推荐音色引擎（火山引擎 Seed-TTS V3，在 .env 配置 VOLC_TTS_API_KEY）；未配置时可切换本机 MLX Qwen3-TTS。",
+                "hint": "配置好 Google OAuth 并授权连接后，可一键私密上传英文版成片；请在「账号定时与系统」配置。",
+            },
+            {
+                "label": "火山豆包语音 (Seed-TTS)",
+                "ready": bool(tts_cfg["volc_key_configured"]),
+                "optional": True,
+                "hint": "跨工坊可用的云端语音引擎（科普动画默认、资讯工坊可选）。可在「写稿模型与语音」配置 API Key 与音色。",
             },
             {
                 "label": "科普动画渲染 (Remotion)",
@@ -1945,6 +2015,7 @@ def create_app(
     @app.get("/api/settings/runtime")
     def runtime_settings():
         from broadcast import _supports_videotoolbox
+        from explainer.providers.base import VOLC_SPEAKER_CATALOG
 
         _reload_env_if_changed()
         llm_cfg = resolve_llm_config()
@@ -1989,6 +2060,19 @@ def create_app(
             )
         except ValueError:
             idle_seconds = 240
+        try:
+            task_timeout_seconds = max(
+                60, min(14400, int(float(os.getenv("STUDIO_TASK_TIMEOUT_SECONDS", "1800"))))
+            )
+        except ValueError:
+            task_timeout_seconds = 1800
+        try:
+            ui_port = max(
+                1024, min(65535, int(float(os.getenv("STUDIO_UI_PORT", "8740"))))
+            )
+        except ValueError:
+            ui_port = 8740
+        ui_host_raw = os.getenv("STUDIO_UI_HOST", "").strip()
         raw_x_provider = os.getenv("X_PROVIDER", "auto").strip().lower()
         x_provider = (
             raw_x_provider
@@ -2041,13 +2125,22 @@ def create_app(
             "tts_is_local": tts_cfg["is_local"],
             "tts_ready": tts_cfg["ready"],
             "tts_status_hint": tts_cfg["status_hint"],
-            "tts_model": tts_cfg["model"],
+            "tts_model": os.getenv("STUDIO_TTS_MODEL", "").strip() or "tts-1",
             "tts_zh_voice": tts_cfg["zh_voice"],
             "tts_en_voice": tts_cfg["en_voice"],
             "tts_edge_zh_voice": tts_cfg["edge_zh_voice"],
             "tts_edge_en_voice": tts_cfg["edge_en_voice"],
+            "volc_tts_key_configured": tts_cfg["volc_key_configured"],
+            "volc_tts_resource_id": tts_cfg["volc_resource_id"],
+            "volc_tts_endpoint": os.getenv("VOLC_TTS_ENDPOINT", "").strip(),
+            "volc_tts_endpoint_effective": tts_cfg["volc_endpoint"],
+            "tts_volc_zh_voice": tts_cfg["volc_zh_voice"],
+            "tts_volc_en_voice": tts_cfg["volc_en_voice"],
+            "tts_volc_speech_rate": tts_cfg["volc_speech_rate"],
+            "tts_volc_context": tts_cfg["volc_context"],
+            "volc_speakers": VOLC_SPEAKER_CATALOG,
 
-            # Paths & Tools
+            # Paths & Tools & Web UI Network
             "output_dir": os.getenv("STUDIO_OUTPUT_DIR", "").strip(),
             "effective_output_dir": str(base_output_dir),
             "cache_dir": os.getenv("STUDIO_CACHE_DIR", "").strip(),
@@ -2064,6 +2157,16 @@ def create_app(
             "biliup_bin_effective": str(bili_bin_eff or ""),
             "biliup_cookies": os.getenv("BILIUP_COOKIES", "").strip(),
             "biliup_cookies_effective": str(bili_cookies_eff),
+            "ui_host": ui_host_raw,
+            "ui_host_effective": ui_host_raw or "127.0.0.1",
+            "ui_port": ui_port,
+            "allowed_hosts": os.getenv("STUDIO_ALLOWED_HOSTS", "").strip(),
+
+            # YouTube OAuth
+            "youtube_client_id": os.getenv("STUDIO_YOUTUBE_CLIENT_ID", "").strip(),
+            "youtube_client_secret_configured": bool(os.getenv("STUDIO_YOUTUBE_CLIENT_SECRET", "").strip()),
+            "youtube_redirect_uri": os.getenv("STUDIO_YOUTUBE_REDIRECT_URI", "").strip(),
+            "youtube_redirect_uri_effective": youtube_publish.DEFAULT_REDIRECT,
 
             # Render, Capture & Worker
             "video_encoder": encoder,
@@ -2072,8 +2175,9 @@ def create_app(
             "capture_skip_hosts": os.getenv("STUDIO_CAPTURE_SKIP_HOSTS", "").strip(),
             "capture_timeout_ms": capture_timeout_ms,
             "worker_idle_seconds": idle_seconds,
+            "task_timeout_seconds": task_timeout_seconds,
 
-            # Proxy & X/Twitter
+            # Proxy, Sources, Leaderboards & X/Twitter
             "http_proxy": os.getenv("HTTP_PROXY", "").strip(),
             "https_proxy": os.getenv("HTTPS_PROXY", "").strip(),
             "no_proxy": os.getenv("NO_PROXY", "").strip(),
@@ -2082,6 +2186,9 @@ def create_app(
             "twitterapi_io_key_configured": bool(os.getenv("TWITTERAPI_IO_KEY", "").strip()),
             "x_accounts": os.getenv("STUDIO_X_ACCOUNTS", "").strip(),
             "effective_x_accounts": list(xnews.watched_accounts()),
+            "github_token_configured": bool(os.getenv("GITHUB_TOKEN", "").strip()),
+            "openrouter_api_key_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+            "artificial_analysis_api_key_configured": bool(os.getenv("ARTIFICIAL_ANALYSIS_API_KEY", "").strip()),
 
             "restart_required": bool(env_state.get("restart_required", False)),
         }
@@ -2204,6 +2311,10 @@ def create_app(
             updates["STUDIO_CAPTURE_TIMEOUT_MS"] = str(body.capture_timeout_ms)
         if body.worker_idle_seconds is not None:
             updates["STUDIO_WORKER_IDLE_SECONDS"] = str(body.worker_idle_seconds)
+        if body.task_timeout_seconds is not None:
+            updates["STUDIO_TASK_TIMEOUT_SECONDS"] = str(body.task_timeout_seconds)
+        if body.ui_port is not None:
+            updates["STUDIO_UI_PORT"] = str(body.ui_port)
 
         if body.tts_provider is not None:
             updates["STUDIO_TTS_PROVIDER"] = body.tts_provider
@@ -2211,6 +2322,17 @@ def create_app(
             removals.add("STUDIO_TTS_API_KEY")
         elif body.tts_api_key is not None:
             updates["STUDIO_TTS_API_KEY"] = body.tts_api_key
+        if body.clear_volc_tts_api_key:
+            removals.add("VOLC_TTS_API_KEY")
+        elif body.volc_tts_api_key is not None:
+            updates["VOLC_TTS_API_KEY"] = body.volc_tts_api_key
+        if body.tts_volc_speech_rate is not None:
+            updates["STUDIO_TTS_VOLC_SPEECH_RATE"] = str(body.tts_volc_speech_rate)
+
+        if body.clear_youtube_client_secret:
+            removals.add("STUDIO_YOUTUBE_CLIENT_SECRET")
+        elif body.youtube_client_secret is not None:
+            updates["STUDIO_YOUTUBE_CLIENT_SECRET"] = body.youtube_client_secret
 
         if body.x_provider is not None:
             if body.x_provider == "auto" and "X_PROVIDER" in env_state["keys"]:
@@ -2225,12 +2347,30 @@ def create_app(
             removals.add("TWITTERAPI_IO_KEY")
         elif body.twitterapi_io_key is not None:
             updates["TWITTERAPI_IO_KEY"] = body.twitterapi_io_key
+        if body.clear_github_token:
+            removals.add("GITHUB_TOKEN")
+        elif body.github_token is not None:
+            updates["GITHUB_TOKEN"] = body.github_token
+        if body.clear_openrouter_api_key:
+            removals.add("OPENROUTER_API_KEY")
+        elif body.openrouter_api_key is not None:
+            updates["OPENROUTER_API_KEY"] = body.openrouter_api_key
+        if body.clear_artificial_analysis_api_key:
+            removals.add("ARTIFICIAL_ANALYSIS_API_KEY")
+        elif body.artificial_analysis_api_key is not None:
+            updates["ARTIFICIAL_ANALYSIS_API_KEY"] = body.artificial_analysis_api_key
 
         if updates or removals:
             with lock:
-                before_paths = {
+                before_restart = {
                     k: os.getenv(k, "").strip()
-                    for k in ("STUDIO_OUTPUT_DIR", "STUDIO_CACHE_DIR")
+                    for k in (
+                        "STUDIO_OUTPUT_DIR",
+                        "STUDIO_CACHE_DIR",
+                        "STUDIO_UI_HOST",
+                        "STUDIO_UI_PORT",
+                        "STUDIO_ALLOWED_HOSTS",
+                    )
                 }
                 target_env = _active_env_file()
                 _update_env_file(target_env, updates, remove=removals)
@@ -2239,11 +2379,17 @@ def create_app(
                 for k, v in updates.items():
                     if k not in removals:
                         os.environ[k] = v
-                after_paths = {
+                after_restart = {
                     k: os.getenv(k, "").strip()
-                    for k in ("STUDIO_OUTPUT_DIR", "STUDIO_CACHE_DIR")
+                    for k in (
+                        "STUDIO_OUTPUT_DIR",
+                        "STUDIO_CACHE_DIR",
+                        "STUDIO_UI_HOST",
+                        "STUDIO_UI_PORT",
+                        "STUDIO_ALLOWED_HOSTS",
+                    )
                 }
-                if before_paths != after_paths:
+                if before_restart != after_restart:
                     env_state["restart_required"] = True
                 env_state["path"] = target_env
                 env_state["sig"] = _env_sig(target_env)
@@ -2266,6 +2412,10 @@ def create_app(
             model=req.model,
             zh_voice=req.zh_voice,
             edge_zh_voice=req.edge_zh_voice,
+            volc_resource_id=req.volc_resource_id,
+            volc_zh_voice=req.volc_zh_voice,
+            volc_speech_rate=req.volc_speech_rate,
+            volc_context=req.volc_context,
             http_client_cls=httpx.Client,
         )
 

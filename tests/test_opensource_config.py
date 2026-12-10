@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import plistlib
 import tempfile
@@ -9,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+import numpy as np
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 from openai import BadRequestError
@@ -16,6 +19,7 @@ from openai import BadRequestError
 import llm_client
 import model_hub
 import sources_config
+import tts_backends
 import xnews
 from channels import AI_DEFAULT_FEEDS
 from hexmedia import (
@@ -600,6 +604,192 @@ class OpenSourceConfigTests(unittest.TestCase):
             "maintenance/cleanup",
         ):
             self.assertIn(token, env_src)
+
+    def test_volc_tts_backend_resolve_synthesize_and_probe(self):
+        t = np.arange(8000, dtype=np.float32) / 24000.0
+        pcm = (np.sin(2.0 * np.pi * 440.0 * t) * 12000).astype("<i2").tobytes()
+        b64 = base64.b64encode(pcm).decode("ascii")
+        lines_payload = [
+            json.dumps({"code": 0, "data": b64}),
+            json.dumps({"code": 20000000, "message": "ok"}),
+        ]
+        captured: list[tuple[dict, dict]] = []
+
+        class FakeStreamResp:
+            status_code = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_lines(self):
+                return iter(lines_payload)
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stream(self, method, url, headers=None, json=None):
+                captured.append((dict(headers or {}), dict(json or {})))
+                return FakeStreamResp()
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "STUDIO_TTS_PROVIDER": "volc",
+                    "VOLC_TTS_API_KEY": "volc-secret-key",
+                    "VOLC_TTS_RESOURCE_ID": "seed-tts-2.0",
+                    "STUDIO_TTS_VOLC_ZH_VOICE": "zh_female_vv_uranus_bigtts",
+                    "STUDIO_TTS_VOLC_EN_VOICE": "zh_female_vv_uranus_bigtts",
+                    "STUDIO_TTS_VOLC_SPEECH_RATE": "15",
+                    "STUDIO_TTS_VOLC_CONTEXT": "科技播报风格",
+                },
+                clear=True,
+            ),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            cfg = tts_backends.resolve_tts_config()
+            self.assertEqual(cfg["provider"], "volc")
+            self.assertTrue(cfg["ready"])
+            self.assertTrue(cfg["volc_key_configured"])
+            self.assertEqual(cfg["volc_speech_rate"], 15)
+            self.assertEqual(tts_backends.resolve_external_voice(cfg, "zh"), "zh_female_vv_uranus_bigtts")
+
+            out_wav = Path(tmp) / "news.wav"
+            tts_backends.synthesize_to_wav(
+                "测试火山语音合成",
+                out_wav,
+                lang="zh",
+                http_client_cls=FakeClient,
+            )
+            self.assertTrue(out_wav.is_file())
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0][0]["x-api-key"], "volc-secret-key")
+            self.assertEqual(captured[0][0]["X-Api-Resource-Id"], "seed-tts-2.0")
+
+            probe = tts_backends.probe_tts_backend(
+                provider="volc",
+                http_client_cls=FakeClient,
+            )
+            self.assertTrue(probe["ok"], probe)
+            self.assertEqual(probe["provider"], "volc")
+            self.assertIn("火山豆包语音连通正常", probe["detail"])
+
+            # Do not leak saved API key when probing a custom changed endpoint
+            changed = tts_backends.probe_tts_backend(
+                provider="volc",
+                base_url="https://custom.invalid/tts",
+                http_client_cls=FakeClient,
+            )
+            self.assertFalse(changed["ok"])
+            self.assertIn("API Key", changed["error"])
+
+    def test_runtime_settings_volc_youtube_keys_and_network_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "output"
+            env_file = Path(tmp) / ".env"
+            env_file.write_text("LLM_PROVIDER=openai\n", encoding="utf-8")
+            with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
+                app = create_app(root, env_file=env_file)
+                client = TestClient(app)
+                headers = {"X-Editor": "studio"}
+
+                res = client.put(
+                    "/api/settings/runtime",
+                    json={
+                        "tts_provider": "volc",
+                        "volc_tts_api_key": "volc-secret-123",
+                        "volc_tts_resource_id": "seed-tts-2.0",
+                        "volc_tts_endpoint": "https://openspeech.bytedance.com/api/v3/tts/unidirectional",
+                        "tts_volc_zh_voice": "zh_female_tianmeixiaoyuan_uranus_bigtts",
+                        "tts_volc_en_voice": "zh_female_vv_uranus_bigtts",
+                        "tts_volc_speech_rate": 10,
+                        "tts_volc_context": "清晰解说",
+                        "youtube_client_id": "yt-client-id",
+                        "youtube_client_secret": "yt-secret-xyz",
+                        "youtube_redirect_uri": "http://127.0.0.1:8740/api/youtube/oauth/callback",
+                        "github_token": "ghp-secret",
+                        "openrouter_api_key": "or-secret",
+                        "artificial_analysis_api_key": "aa-secret",
+                        "task_timeout_seconds": 2400,
+                        "ui_host": "0.0.0.0",
+                        "ui_port": 8741,
+                        "allowed_hosts": "nas.local, *",
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(res.status_code, 200, res.text)
+                body = res.json()
+                self.assertEqual(body["tts_provider"], "volc")
+                self.assertTrue(body["volc_tts_key_configured"])
+                self.assertEqual(body["tts_volc_speech_rate"], 10)
+                self.assertEqual(body["tts_model"], "tts-1")
+                self.assertTrue(body["youtube_client_secret_configured"])
+                self.assertEqual(body["youtube_client_id"], "yt-client-id")
+                self.assertTrue(body["github_token_configured"])
+                self.assertTrue(body["openrouter_api_key_configured"])
+                self.assertTrue(body["artificial_analysis_api_key_configured"])
+                self.assertEqual(body["task_timeout_seconds"], 2400)
+                self.assertEqual(body["ui_host"], "0.0.0.0")
+                self.assertEqual(body["ui_port"], 8741)
+                self.assertEqual(body["allowed_hosts"], "nas.local, *")
+                self.assertTrue(body["restart_required"])
+
+                raw_text = json.dumps(body, ensure_ascii=False)
+                for secret in (
+                    "volc-secret-123",
+                    "yt-secret-xyz",
+                    "ghp-secret",
+                    "or-secret",
+                    "aa-secret",
+                ):
+                    self.assertNotIn(secret, raw_text)
+
+                env_vals = dotenv_values(env_file)
+                self.assertEqual(env_vals.get("VOLC_TTS_API_KEY"), "volc-secret-123")
+                self.assertEqual(env_vals.get("STUDIO_YOUTUBE_CLIENT_SECRET"), "yt-secret-xyz")
+                self.assertEqual(env_vals.get("GITHUB_TOKEN"), "ghp-secret")
+                self.assertEqual(env_vals.get("OPENROUTER_API_KEY"), "or-secret")
+                self.assertEqual(env_vals.get("ARTIFICIAL_ANALYSIS_API_KEY"), "aa-secret")
+
+                # Verify clear flags remove secrets cleanly
+                cleared = client.put(
+                    "/api/settings/runtime",
+                    json={
+                        "clear_volc_tts_api_key": True,
+                        "clear_youtube_client_secret": True,
+                        "clear_github_token": True,
+                        "clear_openrouter_api_key": True,
+                        "clear_artificial_analysis_api_key": True,
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(cleared.status_code, 200)
+                cbody = cleared.json()
+                self.assertFalse(cbody["volc_tts_key_configured"])
+                self.assertFalse(cbody["youtube_client_secret_configured"])
+                self.assertFalse(cbody["github_token_configured"])
+                self.assertFalse(cbody["openrouter_api_key_configured"])
+                self.assertFalse(cbody["artificial_analysis_api_key_configured"])
+
+                # Test Volc TTS probe endpoint validation without saved key
+                probe_res = client.post(
+                    "/api/settings/tts/test",
+                    json={"provider": "volc"},
+                    headers=headers,
+                )
+                self.assertEqual(probe_res.status_code, 200)
+                self.assertFalse(probe_res.json()["ok"])
+                self.assertIn("VOLC_TTS_API_KEY", probe_res.json()["error"])
 
 
 if __name__ == "__main__":

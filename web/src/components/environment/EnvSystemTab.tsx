@@ -3,6 +3,7 @@ import {
   CalendarClock,
   Copy,
   Download,
+  ExternalLink,
   HardDrive,
   LogOut,
   QrCode,
@@ -10,6 +11,7 @@ import {
   Settings,
   Trash2,
   UserCheck,
+  Youtube,
 } from "lucide-react";
 import { useStudio } from "../../context/StudioContext";
 import { newsApi, rootApi } from "../../lib/api";
@@ -19,6 +21,7 @@ import type {
   DiskSummary,
   RuntimeSettings,
   ScheduleListResponse,
+  YouTubeStatus,
 } from "../../lib/types";
 import { Button, Card, Field, StatusPill, Subcard } from "../ui/Primitives";
 import type { RuntimeDraft } from "./types";
@@ -35,8 +38,10 @@ export function EnvSystemTab({
   const { currentChannel, activeChannel, refreshEnvCards, confirm, notice } =
     useStudio();
 
-  // Bilibili account state
+  // Bilibili & YouTube account state
   const [bili, setBili] = useState<BilibiliStatus | null>(null);
+  const [ytStatus, setYtStatus] = useState<YouTubeStatus | null>(null);
+  const [ytBusy, setYtBusy] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState("");
   const [qrMsg, setQrMsg] = useState("");
@@ -60,12 +65,14 @@ export function EnvSystemTab({
   }, []);
 
   const loadSystemWidgets = useCallback(async () => {
-    const [bRes, sRes, dRes] = await Promise.allSettled([
+    const [bRes, yRes, sRes, dRes] = await Promise.allSettled([
       rootApi<BilibiliStatus>("bilibili/status"),
+      rootApi<YouTubeStatus>("youtube/status"),
       rootApi<ScheduleListResponse>("maintenance/schedule"),
       newsApi<DiskSummary>("maintenance/disk", currentChannel),
     ]);
     if (bRes.status === "fulfilled") setBili(bRes.value);
+    if (yRes.status === "fulfilled") setYtStatus(yRes.value);
     if (sRes.status === "fulfilled") {
       setSchedules(sRes.value);
       const tMap: Record<string, string> = {};
@@ -226,6 +233,54 @@ export function EnvSystemTab({
     }
   };
 
+  const handleStartYoutubeOAuth = async () => {
+    setYtBusy(true);
+    try {
+      const res = await newsApi<{ url: string }>("youtube/oauth/start", currentChannel, {
+        method: "POST",
+      });
+      window.open(res.url, "_blank", "noopener,noreferrer");
+      notice("已打开 Google OAuth 授权页，授权完成后点击「刷新状态」核验");
+    } catch (err) {
+      notice(err instanceof Error ? err.message : "启动 Google OAuth 失败");
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleRefreshYoutube = async () => {
+    setYtBusy(true);
+    try {
+      const st = await rootApi<YouTubeStatus>("youtube/status");
+      setYtStatus(st);
+      await refreshEnvCards();
+      notice(st.connected ? "YouTube 账号已连接" : st.message || "尚未完成 YouTube 授权");
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleDisconnectYoutube = async () => {
+    const ok = await confirm({
+      title: "确认断开 YouTube 授权？",
+      description: "将移除本地缓存的 Google OAuth 刷新令牌，需重新授权后才可上传。",
+      confirmLabel: "断开授权",
+      destructive: true,
+    });
+    if (!ok) return;
+    setYtBusy(true);
+    try {
+      const st = await newsApi<YouTubeStatus>("youtube/oauth/disconnect", currentChannel, {
+        method: "POST",
+      });
+      setYtStatus(st);
+      await refreshEnvCards();
+      notice("已断开 YouTube 账号连接");
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
   const update = <K extends keyof RuntimeDraft>(key: K, value: RuntimeDraft[K]) => {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
@@ -313,6 +368,130 @@ export function EnvSystemTab({
             </Button>
           </Subcard>
         )}
+      </Card>
+
+      {/* Global YouTube Account & OAuth Settings */}
+      <Card className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Youtube className="h-4 w-4 text-[var(--red)]" />
+            <div>
+              <h3 className="text-[15.5px] font-bold text-[var(--ink)]">
+                YouTube 全局上传账号与 Google OAuth 配置
+              </h3>
+              <p className="text-[12px] text-[var(--muted)]">
+                用于英语资讯简报一键私密上传到 YouTube Studio；填写下方客户端 ID 与密钥并保存后即可授权连接。
+              </p>
+            </div>
+          </div>
+
+          <StatusPill
+            tone={
+              ytStatus?.connected
+                ? "ready"
+                : ytStatus?.configured
+                  ? "dirty"
+                  : "neutral"
+            }
+          >
+            {ytStatus
+              ? ytStatus.connected
+                ? "已授权连接"
+                : ytStatus.configured
+                  ? "待授权登录"
+                  : "未配置 OAuth"
+              : "检测中…"}
+          </StatusPill>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Google Client ID (STUDIO_YOUTUBE_CLIENT_ID)">
+            <input
+              value={draft.youtube_client_id}
+              onChange={(e) => update("youtube_client_id", e.target.value)}
+              placeholder="123456.apps.googleusercontent.com"
+              className="apple-input w-full font-mono text-[12px]"
+            />
+          </Field>
+
+          <Field
+            label={
+              <span className="flex items-center justify-between">
+                <span>Google Client Secret</span>
+                {rt.youtube_client_secret_configured && !draft.clear_youtube_client_secret && (
+                  <button
+                    type="button"
+                    onClick={() => update("clear_youtube_client_secret", true)}
+                    className="text-[11px] font-semibold text-[var(--red)] hover:underline"
+                  >
+                    清除密钥
+                  </button>
+                )}
+                {draft.clear_youtube_client_secret && (
+                  <button
+                    type="button"
+                    onClick={() => update("clear_youtube_client_secret", false)}
+                    className="text-[11px] font-semibold text-[var(--accent-text)] hover:underline"
+                  >
+                    撤销
+                  </button>
+                )}
+              </span>
+            }
+          >
+            <input
+              type="password"
+              value={draft.youtube_client_secret}
+              disabled={draft.clear_youtube_client_secret}
+              onChange={(e) => update("youtube_client_secret", e.target.value)}
+              placeholder={
+                draft.clear_youtube_client_secret
+                  ? "保存后清除"
+                  : rt.youtube_client_secret_configured
+                    ? "已配置，留空保持不变"
+                    : "GOCSPX-..."
+              }
+              className="apple-input w-full"
+            />
+          </Field>
+
+          <Field label="OAuth 回调地址 (STUDIO_YOUTUBE_REDIRECT_URI)">
+            <input
+              type="url"
+              value={draft.youtube_redirect_uri}
+              onChange={(e) => update("youtube_redirect_uri", e.target.value)}
+              placeholder={rt.youtube_redirect_uri_effective}
+              className="apple-input w-full font-mono text-[12px]"
+            />
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={ytBusy || !rt.youtube_client_id || !rt.youtube_client_secret_configured}
+            onClick={handleStartYoutubeOAuth}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {ytStatus?.connected ? "重新授权 Google 账号" : "授权连接 YouTube"}
+          </Button>
+          <Button size="sm" variant="secondary" disabled={ytBusy} onClick={handleRefreshYoutube}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            刷新授权状态
+          </Button>
+          {ytStatus?.connected && (
+            <Button size="sm" variant="ghost" disabled={ytBusy} onClick={handleDisconnectYoutube}>
+              <LogOut className="h-3.5 w-3.5" />
+              断开授权
+            </Button>
+          )}
+          {(!rt.youtube_client_id || !rt.youtube_client_secret_configured) && (
+            <span className="text-[11.5px] text-[var(--muted)]">
+              提示：首次填写客户端 ID 与密钥后，请先点击底部「保存配置」再发起 Google 授权。
+            </span>
+          )}
+        </div>
       </Card>
 
       {/* Automated Schedule Card */}
@@ -502,6 +681,17 @@ export function EnvSystemTab({
             />
           </Field>
 
+          <Field label="单任务最大超时秒数 (60-14400)">
+            <input
+              type="number"
+              min={60}
+              max={14400}
+              value={draft.task_timeout_seconds}
+              onChange={(e) => update("task_timeout_seconds", Number(e.target.value) || 1800)}
+              className="apple-input w-full font-mono tabular-nums"
+            />
+          </Field>
+
           <Field label="HTTP 代理 (http_proxy)">
             <input
               value={draft.http_proxy}
@@ -564,6 +754,81 @@ export function EnvSystemTab({
             />
           </Field>
         </div>
+
+        <details className="rounded-[12px] border border-[var(--edge)] bg-[var(--surface-sub)]/50 p-3.5">
+          <summary className="cursor-pointer select-none text-[12.5px] font-semibold text-[var(--ink-2)]">
+            高级路径、外部程序与 Web 监听设置（可选 · 监听设置修改需重启服务）
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="FFprobe 可执行路径 (OVD_FFPROBE_BIN)">
+              <input
+                value={draft.ffprobe_bin}
+                onChange={(e) => update("ffprobe_bin", e.target.value)}
+                placeholder={rt.ffprobe_bin_effective}
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+
+            <Field label="B 站 Cookies 路径 (BILIUP_COOKIES)">
+              <input
+                value={draft.biliup_cookies}
+                onChange={(e) => update("biliup_cookies", e.target.value)}
+                placeholder={rt.biliup_cookies_effective}
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+
+            <Field label="信源配置文件路径 (STUDIO_SOURCES_CONFIG)">
+              <input
+                value={draft.sources_config}
+                onChange={(e) => update("sources_config", e.target.value)}
+                placeholder={rt.effective_sources_config}
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+
+            <Field label="自定义频道配置文件路径 (STUDIO_CHANNELS_CONFIG)">
+              <input
+                value={draft.channels_config}
+                onChange={(e) => update("channels_config", e.target.value)}
+                placeholder={rt.effective_channels_config}
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+
+            <Field label="Web 服务绑定地址 (STUDIO_UI_HOST · 需重启)">
+              <input
+                value={draft.ui_host}
+                onChange={(e) => update("ui_host", e.target.value)}
+                placeholder={rt.ui_host_effective}
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+
+            <Field label="Web 服务端口 (STUDIO_UI_PORT · 需重启)">
+              <input
+                type="number"
+                min={1024}
+                max={65535}
+                value={draft.ui_port}
+                onChange={(e) => update("ui_port", Number(e.target.value) || 8740)}
+                className="apple-input w-full font-mono tabular-nums"
+              />
+            </Field>
+
+            <Field
+              label="允许访问域名 Host 白名单 (STUDIO_ALLOWED_HOSTS · 需重启)"
+              className="sm:col-span-2 lg:col-span-3"
+            >
+              <input
+                value={draft.allowed_hosts}
+                onChange={(e) => update("allowed_hosts", e.target.value)}
+                placeholder="例如：nas.local, 192.168.1.50 或 *（默认仅限本机）"
+                className="apple-input w-full font-mono text-[12px]"
+              />
+            </Field>
+          </div>
+        </details>
       </Card>
 
       {/* Disk Usage & Cleanup */}

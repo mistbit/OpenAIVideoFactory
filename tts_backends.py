@@ -14,12 +14,21 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
+import numpy as np
 
 from llm_client import is_local_endpoint, normalize_provider
-from media_utils import decode_audio_to_pcm16_wav, inspect_wav_file
+from media_utils import (
+    decode_audio_to_pcm16_wav,
+    inspect_wav_file,
+    trim_and_normalize_waveform,
+    write_pcm16_wav,
+)
 
-TTSProvider = Literal["mlx", "openai", "edge", "http"]
+TTSProvider = Literal["mlx", "volc", "openai", "edge", "http"]
 MLX_SPEAKER_PRESETS = frozenset({"Ryan", "Aiden", "Serena", "Vivian"})
+DEFAULT_VOLC_ZH_VOICE = "zh_female_tianmeixiaoyuan_uranus_bigtts"
+DEFAULT_VOLC_EN_VOICE = "zh_female_vv_uranus_bigtts"
+DEFAULT_VOLC_SPEECH_RATE = 0
 
 
 class TTSError(RuntimeError):
@@ -34,7 +43,7 @@ def _sanitize(text: str, max_len: int = 240) -> str:
 
 def normalize_tts_provider(value: str | None) -> TTSProvider:
     raw = (value or "mlx").strip().lower()
-    if raw in ("openai", "edge", "http"):
+    if raw in ("volc", "openai", "edge", "http"):
         return raw  # type: ignore[return-value]
     return "mlx"
 
@@ -45,11 +54,32 @@ def _has_edge_tts() -> bool:
 
 def resolve_tts_config() -> dict[str, Any]:
     """Resolve active TTS provider, endpoints, voices, and readiness status."""
+    from explainer.providers.volc import DEFAULT_VOLC_ENDPOINT
+
     provider = normalize_tts_provider(os.getenv("STUDIO_TTS_PROVIDER", "mlx"))
     explicit_base = os.getenv("STUDIO_TTS_BASE_URL", "").strip().rstrip("/")
     llm_provider = normalize_provider(os.getenv("LLM_PROVIDER", "openai"))
+
+    volc_api_key = os.getenv("VOLC_TTS_API_KEY", "").strip()
+    volc_key_configured = bool(volc_api_key)
+    volc_resource_id = os.getenv("VOLC_TTS_RESOURCE_ID", "").strip() or "seed-tts-2.0"
+    volc_endpoint = (
+        os.getenv("VOLC_TTS_ENDPOINT", "").strip().rstrip("/") or DEFAULT_VOLC_ENDPOINT
+    )
+    volc_zh_voice = os.getenv("STUDIO_TTS_VOLC_ZH_VOICE", "").strip() or DEFAULT_VOLC_ZH_VOICE
+    volc_en_voice = os.getenv("STUDIO_TTS_VOLC_EN_VOICE", "").strip() or DEFAULT_VOLC_EN_VOICE
+    try:
+        volc_speech_rate = max(
+            -50, min(100, int(float(os.getenv("STUDIO_TTS_VOLC_SPEECH_RATE", str(DEFAULT_VOLC_SPEECH_RATE)))))
+        )
+    except ValueError:
+        volc_speech_rate = DEFAULT_VOLC_SPEECH_RATE
+    volc_context = os.getenv("STUDIO_TTS_VOLC_CONTEXT", "").strip()
+
     if explicit_base:
         base_url = explicit_base
+    elif provider == "volc":
+        base_url = volc_endpoint
     elif provider == "openai":
         llm_base = os.getenv("LLM_BASE_URL", "").strip()
         if llm_provider == "openai" and llm_base:
@@ -73,7 +103,10 @@ def resolve_tts_config() -> dict[str, Any]:
     else:
         api_key = ""
 
-    model = os.getenv("STUDIO_TTS_MODEL", "").strip() or "tts-1"
+    if provider == "volc":
+        model = f"{volc_resource_id}:{volc_speech_rate}:{volc_context}"
+    else:
+        model = os.getenv("STUDIO_TTS_MODEL", "").strip() or "tts-1"
     zh_voice = os.getenv("STUDIO_TTS_ZH_VOICE", "").strip() or "nova"
     en_voice = os.getenv("STUDIO_TTS_EN_VOICE", "").strip() or "alloy"
     edge_zh_voice = os.getenv("STUDIO_TTS_EDGE_ZH_VOICE", "").strip() or "zh-CN-XiaoxiaoNeural"
@@ -83,6 +116,13 @@ def resolve_tts_config() -> dict[str, Any]:
     if provider == "mlx":
         ready = True
         hint = "使用本机 Apple Silicon MLX Qwen3-TTS 推理。"
+    elif provider == "volc":
+        ready = bool(volc_api_key)
+        hint = (
+            f"使用火山引擎豆包语音（{volc_resource_id} · 中文 {volc_zh_voice}）。"
+            if ready
+            else "请先配置 VOLC_TTS_API_KEY（火山引擎豆包语音 API Key）。"
+        )
     elif provider == "openai":
         ready = bool(base_url and (api_key or is_local))
         hint = (
@@ -116,6 +156,14 @@ def resolve_tts_config() -> dict[str, Any]:
         "en_voice": en_voice,
         "edge_zh_voice": edge_zh_voice,
         "edge_en_voice": edge_en_voice,
+        "volc_api_key": volc_api_key,
+        "volc_key_configured": volc_key_configured,
+        "volc_resource_id": volc_resource_id,
+        "volc_endpoint": volc_endpoint,
+        "volc_zh_voice": volc_zh_voice,
+        "volc_en_voice": volc_en_voice,
+        "volc_speech_rate": volc_speech_rate,
+        "volc_context": volc_context,
         "ready": ready,
         "status_hint": hint,
     }
@@ -145,6 +193,11 @@ def resolve_external_voice(
         return str(
             (explicit if is_en and explicit else None)
             or (cfg["edge_en_voice"] if is_en else cfg["edge_zh_voice"])
+        )
+    if provider == "volc":
+        return str(
+            (explicit if is_en and explicit else None)
+            or (cfg["volc_en_voice"] if is_en else cfg["volc_zh_voice"])
         )
     return str(
         (explicit if is_en and explicit else None)
@@ -200,6 +253,51 @@ def _synthesize_edge(text: str, voice: str, dest_wav: Path) -> Path:
     raise last_exc
 
 
+def _synthesize_volc(
+    text: str,
+    dest_wav: Path,
+    *,
+    cfg: dict[str, Any],
+    speaker: str,
+    http_client_cls: Any = None,
+) -> Path:
+    from explainer.providers.volc import _synthesize_one_volc_pcm, resolve_volc_resource
+
+    api_key = str(cfg.get("volc_api_key") or "").strip()
+    if not api_key:
+        raise TTSError("请先填写火山引擎豆包语音 API Key（VOLC_TTS_API_KEY）。")
+    endpoint = str(cfg.get("volc_endpoint") or "").strip()
+    if not endpoint.startswith(("http://", "https://")):
+        raise TTSError("请填写有效的 HTTP/HTTPS 火山豆包 TTS 接口地址。")
+    eff_res = resolve_volc_resource(
+        speaker, str(cfg.get("volc_resource_id") or "").strip() or None
+    )
+    rate_param = int(cfg.get("volc_speech_rate") or 0)
+    tts_ctx = str(cfg.get("volc_context") or "").strip()
+    client_factory = http_client_cls or httpx.Client
+    try:
+        with client_factory(timeout=30.0) as client:
+            pcm_bytes = _synthesize_one_volc_pcm(
+                client,
+                endpoint,
+                api_key,
+                eff_res,
+                speaker,
+                text,
+                rate_param,
+                tts_context=tts_ctx,
+            )
+    except Exception as exc:
+        raise TTSError(f"火山豆包语音合成失败：{_sanitize(str(exc))}") from exc
+    rate = 24000
+    samples = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768.0
+    samples = trim_and_normalize_waveform(samples, rate, pad_head_ms=20, pad_tail_ms=50)
+    if len(samples) == 0:
+        raise TTSError("火山豆包语音未返回有效音频片段")
+    write_pcm16_wav(dest_wav, samples, rate)
+    return dest_wav
+
+
 def synthesize_to_wav(
     text: str,
     dest_wav: Path,
@@ -218,6 +316,14 @@ def synthesize_to_wav(
     eff_voice = resolve_external_voice(cfg, lang, voice)
     if provider == "edge":
         return _synthesize_edge(text, eff_voice, dest_wav)
+    if provider == "volc":
+        return _synthesize_volc(
+            text,
+            dest_wav,
+            cfg=cfg,
+            speaker=eff_voice,
+            http_client_cls=http_client_cls,
+        )
 
     base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
     api_key = str(cfg.get("api_key") or "").strip()
@@ -277,11 +383,105 @@ def probe_tts_backend(
     model: str | None = None,
     zh_voice: str | None = None,
     edge_zh_voice: str | None = None,
+    volc_resource_id: str | None = None,
+    volc_zh_voice: str | None = None,
+    volc_speech_rate: int | None = None,
+    volc_context: str | None = None,
     http_client_cls: Any = None,
 ) -> dict[str, Any]:
     """Verify configured or candidate TTS backend without mutating .env."""
     cfg = resolve_tts_config()
     eff_provider = normalize_tts_provider(provider or cfg["provider"])
+    if eff_provider == "volc":
+        eff_endpoint = (
+            base_url.strip().rstrip("/")
+            if base_url is not None and base_url.strip()
+            else cfg["volc_endpoint"]
+        )
+        if api_key is not None and api_key.strip():
+            eff_key = api_key.strip()
+        elif eff_endpoint == cfg["volc_endpoint"]:
+            eff_key = cfg["volc_api_key"]
+        else:
+            eff_key = ""
+        if not eff_key:
+            changed_endpoint = (
+                eff_endpoint != cfg["volc_endpoint"] and bool(cfg["volc_api_key"])
+            )
+            return {
+                "ok": False,
+                "provider": "volc",
+                "error": (
+                    "更换豆包 TTS 接口地址后，请输入对应的 API Key 再测试"
+                    if changed_endpoint
+                    else "请先填写火山引擎豆包语音 API Key（VOLC_TTS_API_KEY）"
+                ),
+                "detail": "",
+            }
+        eff_voice = (
+            zh_voice.strip()
+            if zh_voice is not None and zh_voice.strip()
+            else (
+                volc_zh_voice.strip()
+                if volc_zh_voice is not None and volc_zh_voice.strip()
+                else cfg["volc_zh_voice"]
+            )
+        )
+        from explainer.providers.volc import resolve_volc_resource
+
+        eff_res = resolve_volc_resource(
+            eff_voice,
+            volc_resource_id.strip()
+            if volc_resource_id and volc_resource_id.strip()
+            else cfg["volc_resource_id"],
+        )
+        eff_rate = (
+            max(-50, min(100, int(volc_speech_rate)))
+            if volc_speech_rate is not None
+            else int(cfg["volc_speech_rate"])
+        )
+        eff_ctx = volc_context.strip() if volc_context is not None else cfg["volc_context"]
+        volc_override: dict[str, Any] = {
+            "provider": "volc",
+            "volc_endpoint": eff_endpoint,
+            "volc_api_key": eff_key,
+            "volc_resource_id": eff_res,
+            "volc_zh_voice": eff_voice,
+            "volc_speech_rate": eff_rate,
+            "volc_context": eff_ctx,
+        }
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                wav = synthesize_to_wav(
+                    "测试语音",
+                    Path(tmp) / "probe.wav",
+                    lang="zh",
+                    voice=eff_voice,
+                    config_override=volc_override,
+                    http_client_cls=http_client_cls,
+                )
+                info = inspect_wav_file(wav)
+            if not info["valid"]:
+                return {"ok": False, "provider": "volc", "error": "合成音频校验失败", "detail": ""}
+            return {
+                "ok": True,
+                "provider": "volc",
+                "duration_sec": info["duration_sec"],
+                "sample_rate": info["sample_rate"],
+                "detail": (
+                    f"火山豆包语音连通正常（{eff_res} / {eff_voice}"
+                    f" · 试合成 {info['duration_sec']}s / {info['sample_rate']}Hz）"
+                ),
+                "error": "",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "provider": "volc",
+                "error": _sanitize(str(exc), max_len=240),
+                "detail": "",
+            }
+
     if eff_provider == "mlx":
         from hexmedia import resolve_cached_hf_model, zh_ref_audio_path, zh_tts_spec
 

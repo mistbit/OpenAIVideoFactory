@@ -266,7 +266,7 @@ export interface RuntimeSettings {
   zh_ref_audio_effective: string;
   zh_ref_text: string;
   zh_ref_text_effective: string;
-  tts_provider: "mlx" | "openai" | "edge" | "http";
+  tts_provider: "mlx" | "volc" | "openai" | "edge" | "http";
   tts_base_url: string;
   tts_base_url_effective: string;
   tts_key_configured: boolean;
@@ -278,6 +278,15 @@ export interface RuntimeSettings {
   tts_en_voice: string;
   tts_edge_zh_voice: string;
   tts_edge_en_voice: string;
+  volc_tts_key_configured: boolean;
+  volc_tts_resource_id: string;
+  volc_tts_endpoint: string;
+  volc_tts_endpoint_effective: string;
+  tts_volc_zh_voice: string;
+  tts_volc_en_voice: string;
+  tts_volc_speech_rate: number;
+  tts_volc_context: string;
+  volc_speakers?: ExplainerSpeaker[];
   output_dir: string;
   effective_output_dir: string;
   cache_dir: string;
@@ -294,12 +303,21 @@ export interface RuntimeSettings {
   biliup_bin_effective: string;
   biliup_cookies: string;
   biliup_cookies_effective: string;
+  ui_host: string;
+  ui_host_effective: string;
+  ui_port: number;
+  allowed_hosts: string;
+  youtube_client_id: string;
+  youtube_client_secret_configured: boolean;
+  youtube_redirect_uri: string;
+  youtube_redirect_uri_effective: string;
   video_encoder: "auto" | "videotoolbox" | "libx264";
   videotoolbox_available: boolean;
   vt_quality: number;
   capture_skip_hosts: string;
   capture_timeout_ms: number;
   worker_idle_seconds: number;
+  task_timeout_seconds: number;
   http_proxy: string;
   https_proxy: string;
   no_proxy: string;
@@ -308,6 +326,9 @@ export interface RuntimeSettings {
   twitterapi_io_key_configured: boolean;
   x_accounts: string;
   effective_x_accounts: string[];
+  github_token_configured: boolean;
+  openrouter_api_key_configured: boolean;
+  artificial_analysis_api_key_configured: boolean;
   restart_required: boolean;
 }
 

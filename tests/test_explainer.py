@@ -656,8 +656,10 @@ class ExplainerWebApiTests(unittest.TestCase):
 
             env_cards = client.get("/api/environment").json()
             labels = {c["label"]: c for c in env_cards}
-            self.assertIn("豆包语音合成 (科普动画)", labels)
-            self.assertTrue(labels["豆包语音合成 (科普动画)"]["optional"])
+            self.assertIn("火山豆包语音 (Seed-TTS)", labels)
+            self.assertTrue(labels["火山豆包语音 (Seed-TTS)"]["optional"])
+            self.assertIn("YouTube 自动上传 (OAuth)", labels)
+            self.assertTrue(labels["YouTube 自动上传 (OAuth)"]["optional"])
             self.assertIn("科普动画渲染 (Remotion)", labels)
             self.assertTrue(labels["科普动画渲染 (Remotion)"]["optional"])
 

@@ -118,7 +118,7 @@ def main():
     setup_cmd.add_argument("--skip-playwright", action="store_true", help="跳过安装项目隔离版 Playwright CLI")
     setup_cmd.add_argument(
         "--tts",
-        choices=["auto", "mlx", "edge", "openai", "http"],
+        choices=["auto", "mlx", "volc", "edge", "openai", "http"],
         default="auto",
         help="首次创建 .env 时的默认 TTS 引擎（auto 在 Apple Silicon 选 mlx，其余平台选 edge）",
     )

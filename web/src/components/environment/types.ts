@@ -19,7 +19,7 @@ export interface RuntimeDraft {
   zh_ref_audio: string;
   zh_ref_text: string;
 
-  tts_provider: "mlx" | "openai" | "edge" | "http";
+  tts_provider: "mlx" | "volc" | "openai" | "edge" | "http";
   tts_base_url: string;
   tts_api_key: string;
   clear_tts_api_key: boolean;
@@ -28,6 +28,14 @@ export interface RuntimeDraft {
   tts_en_voice: string;
   tts_edge_zh_voice: string;
   tts_edge_en_voice: string;
+  volc_tts_api_key: string;
+  clear_volc_tts_api_key: boolean;
+  volc_tts_resource_id: string;
+  volc_tts_endpoint: string;
+  tts_volc_zh_voice: string;
+  tts_volc_en_voice: string;
+  tts_volc_speech_rate: number;
+  tts_volc_context: string;
 
   output_dir: string;
   cache_dir: string;
@@ -37,12 +45,21 @@ export interface RuntimeDraft {
   ffprobe_bin: string;
   biliup_bin: string;
   biliup_cookies: string;
+  ui_host: string;
+  ui_port: number;
+  allowed_hosts: string;
+
+  youtube_client_id: string;
+  youtube_client_secret: string;
+  clear_youtube_client_secret: boolean;
+  youtube_redirect_uri: string;
 
   video_encoder: "auto" | "videotoolbox" | "libx264";
   vt_quality: number;
   capture_skip_hosts: string;
   capture_timeout_ms: number;
   worker_idle_seconds: number;
+  task_timeout_seconds: number;
 
   http_proxy: string;
   https_proxy: string;
@@ -53,6 +70,12 @@ export interface RuntimeDraft {
   twitterapi_io_key: string;
   clear_twitterapi_io_key: boolean;
   x_accounts: string;
+  github_token: string;
+  clear_github_token: boolean;
+  openrouter_api_key: string;
+  clear_openrouter_api_key: boolean;
+  artificial_analysis_api_key: string;
+  clear_artificial_analysis_api_key: boolean;
 }
 
 export function runtimeToDraft(rt: RuntimeSettings): RuntimeDraft {
@@ -84,6 +107,14 @@ export function runtimeToDraft(rt: RuntimeSettings): RuntimeDraft {
     tts_en_voice: rt.tts_en_voice || "alloy",
     tts_edge_zh_voice: rt.tts_edge_zh_voice || "zh-CN-XiaoxiaoNeural",
     tts_edge_en_voice: rt.tts_edge_en_voice || "en-US-AndrewNeural",
+    volc_tts_api_key: "",
+    clear_volc_tts_api_key: false,
+    volc_tts_resource_id: rt.volc_tts_resource_id || "seed-tts-2.0",
+    volc_tts_endpoint: rt.volc_tts_endpoint || "",
+    tts_volc_zh_voice: rt.tts_volc_zh_voice || "zh_female_tianmeixiaoyuan_uranus_bigtts",
+    tts_volc_en_voice: rt.tts_volc_en_voice || "zh_female_vv_uranus_bigtts",
+    tts_volc_speech_rate: Number(rt.tts_volc_speech_rate ?? 0),
+    tts_volc_context: rt.tts_volc_context || "",
 
     output_dir: rt.output_dir || "",
     cache_dir: rt.cache_dir || "",
@@ -93,12 +124,21 @@ export function runtimeToDraft(rt: RuntimeSettings): RuntimeDraft {
     ffprobe_bin: rt.ffprobe_bin || "",
     biliup_bin: rt.biliup_bin || "",
     biliup_cookies: rt.biliup_cookies || "",
+    ui_host: rt.ui_host || "",
+    ui_port: Number(rt.ui_port ?? 8740),
+    allowed_hosts: rt.allowed_hosts || "",
+
+    youtube_client_id: rt.youtube_client_id || "",
+    youtube_client_secret: "",
+    clear_youtube_client_secret: false,
+    youtube_redirect_uri: rt.youtube_redirect_uri || "",
 
     video_encoder: rt.video_encoder || "auto",
     vt_quality: Number(rt.vt_quality ?? 76),
     capture_skip_hosts: rt.capture_skip_hosts || "",
     capture_timeout_ms: Number(rt.capture_timeout_ms ?? 12000),
     worker_idle_seconds: Number(rt.worker_idle_seconds ?? 240),
+    task_timeout_seconds: Number(rt.task_timeout_seconds ?? 1800),
 
     http_proxy: rt.http_proxy || "",
     https_proxy: rt.https_proxy || "",
@@ -109,5 +149,11 @@ export function runtimeToDraft(rt: RuntimeSettings): RuntimeDraft {
     twitterapi_io_key: "",
     clear_twitterapi_io_key: false,
     x_accounts: rt.x_accounts || "",
+    github_token: "",
+    clear_github_token: false,
+    openrouter_api_key: "",
+    clear_openrouter_api_key: false,
+    artificial_analysis_api_key: "",
+    clear_artificial_analysis_api_key: false,
   };
 }
