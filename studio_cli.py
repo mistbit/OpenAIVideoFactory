@@ -100,7 +100,7 @@ def export(brief, script, paths, folder, materials):
 
 def main():
     load_dotenv(ROOT / ".env")
-    parser = argparse.ArgumentParser(description="News Video Studio：从同一期日报制作 B 站、YouTube 和抖音成片")
+    parser = argparse.ArgumentParser(description="CueStudio：本地优先的多工坊 AI 视频制片工作室（资讯简报 / 大模型周榜 / Remotion 科普动画）")
     parser.add_argument(
         "-V",
         "--version",
@@ -108,7 +108,7 @@ def main():
         version=f"%(prog)s {_project_version()}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    local = sub.add_parser("ui", help="启动本地新闻编辑室")
+    local = sub.add_parser("ui", help="启动 CueStudio 本地制片控制台")
     local.add_argument("--host", default=None, help="监听地址（默认 127.0.0.1 或 $STUDIO_UI_HOST）")
     local.add_argument("--port", type=int, default=8740)
     local.add_argument("--channel", default="ai", help="默认打开的频道目录")

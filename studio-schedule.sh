@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manage a daily macOS launchd job to prepare (or produce) today's News Video Studio edition.
+# Manage a daily macOS launchd job to prepare (or produce) today's CueStudio edition.
 # All logs, caches, and outputs stay inside the project directory.
 set -euo pipefail
 

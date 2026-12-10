@@ -95,6 +95,7 @@ from program_audio import TURN_FILE, ProgramSettings, load_program
 from video_targets import TARGETS, TargetId, daily_targets, full_target
 
 WEB = ROOT / "editor_ui"
+WEB_DIST = WEB / "dist"
 ENV_FILE = ROOT / ".env"
 
 
@@ -1006,16 +1007,10 @@ def create_app(
         ):
             return JSONResponse({"detail": "请从本地编辑室操作"}, status_code=403)
         response = await call_next(request)
-        if request.url.path in (
-            "/",
-            "/index.html",
-            "/studio.js",
-            "/studio.css",
-            "/explainer.js",
-            "/explainer.css",
-            "/logo.svg",
-        ):
+        if request.url.path in ("/", "/index.html", "/logo.svg"):
             response.headers["Cache-Control"] = "no-cache"
+        elif request.url.path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
     def folder_for(ch_root: Path, eid: str):
@@ -1932,6 +1927,19 @@ def create_app(
                 "optional": True,
                 "hint": "可在「总览与账户」一键安装 biliup 并扫码登录，或运行 ./studio bilibili install / login。",
             },
+            {
+                "label": "豆包语音合成 (科普动画)",
+                "ready": bool(os.getenv("VOLC_TTS_API_KEY", "").strip()),
+                "optional": True,
+                "hint": "科普动画工坊推荐音色引擎（火山引擎 Seed-TTS V3，在 .env 配置 VOLC_TTS_API_KEY）；未配置时可切换本机 MLX Qwen3-TTS。",
+            },
+            {
+                "label": "科普动画渲染 (Remotion)",
+                "ready": bool(shutil.which("node"))
+                and (ROOT / "explainer_studio" / "node_modules" / ".bin" / "remotion").is_file(),
+                "optional": True,
+                "hint": "用于科普动画工坊 1080p 分镜增量渲染；需安装 Node.js 并在 explainer_studio/ 目录执行 npm install。",
+            },
         ]
 
     @app.get("/api/settings/runtime")
@@ -2750,7 +2758,8 @@ def create_app(
             output_dir=explainer_output_dir,
         )
     )
-    app.mount("/", StaticFiles(directory=WEB, html=True), name="editor")
+    static_dir = WEB_DIST if (WEB_DIST / "index.html").is_file() else WEB
+    app.mount("/", StaticFiles(directory=static_dir, html=True), name="editor")
     return app
 
 

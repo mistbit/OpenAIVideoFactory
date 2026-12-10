@@ -3,6 +3,13 @@
 FROM ghcr.io/astral-sh/uv:latest AS uv_bin
 FROM node:22-bookworm-slim AS node_runtime
 
+FROM node:22-bookworm-slim AS web_builder
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm
 
 COPY --from=uv_bin /uv /uvx /usr/local/bin/
@@ -45,6 +52,7 @@ RUN mkdir -p /app/.tools/playwright-cli \
     && rm -rf /tmp/npm-cache
 
 COPY . .
+COPY --from=web_builder /src/editor_ui/dist /app/editor_ui/dist
 
 RUN chmod +x /app/studio /app/studio-ui.sh /app/studio-schedule.sh /app/install.sh \
     && mkdir -p /app/output /app/.cache \

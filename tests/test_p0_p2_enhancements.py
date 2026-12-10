@@ -379,24 +379,23 @@ class P0ToP2EnhancementsTests(unittest.TestCase):
                 self.assertTrue((setup_root / ".env").is_file())
 
     def test_frontend_no_stale_magpie_branding_and_has_new_hooks(self):
-        html = (media_utils.ROOT / "editor_ui" / "index.html").read_text(encoding="utf-8")
-        js = (media_utils.ROOT / "editor_ui" / "studio.js").read_text(encoding="utf-8")
-        for dom_id in (
-            "rt-tts-provider",
-            "tts-openai-fields",
-            "tts-edge-fields",
-            "rt-test-tts",
-            "rt-zh-ref-upload-btn",
-            "rt-zh-ref-audio-player",
-            "rt-zh-ref-warning",
-            "src-new-channel-toggle",
-            "src-new-channel-box",
-            "src-delete-channel-btn",
+        dist_html = (media_utils.ROOT / "editor_ui" / "dist" / "index.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("CueStudio", dist_html)
+        env_dir = media_utils.ROOT / "web" / "src" / "components" / "environment"
+        env_src = "\n".join(
+            p.read_text(encoding="utf-8") for p in sorted(env_dir.glob("*.tsx"))
+        )
+        self.assertNotIn("Magpie 模型热切换", env_src)
+        for token in (
+            "tts_provider",
+            "settings/tts/test",
+            "models/ref-audio",
+            "zh_ref_text_warning",
+            "channels",
         ):
-            self.assertIn(f'id="{dom_id}"', html)
-        self.assertNotIn("Magpie 模型热切换", js)
-        self.assertIn("toggleTtsProviderFields", js)
-        self.assertIn("setRuntimeBaseline", js)
+            self.assertIn(token, env_src)
 
     def test_cross_host_key_non_leak_and_custom_channel_topic_filter(self):
         # 1. Cross-host probe in llm_client must NOT reuse saved API key for another host

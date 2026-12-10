@@ -450,6 +450,58 @@ wheels = [
 ]
 
 [[package]]
+name = "cuestudio"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "huggingface-hub" },
+    { name = "numpy" },
+    { name = "openai" },
+    { name = "opencv-python-headless" },
+    { name = "pillow" },
+    { name = "pyarrow" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "scipy" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+edge-tts = [
+    { name = "edge-tts" },
+]
+mlx = [
+    { name = "mlx-audio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "edge-tts", marker = "extra == 'edge-tts'", specifier = ">=6.1.12" },
+    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "httpx", specifier = ">=0.27.0" },
+    { name = "huggingface-hub", specifier = ">=0.25.0" },
+    { name = "mlx-audio", marker = "extra == 'mlx'", specifier = ">=0.2.0" },
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "openai", specifier = ">=1.50.0" },
+    { name = "opencv-python-headless", specifier = ">=4.10.0" },
+    { name = "pillow", specifier = ">=10.4.0" },
+    { name = "pyarrow", specifier = ">=18.0.0" },
+    { name = "pydantic", specifier = ">=2.8.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
+    { name = "python-dotenv", specifier = ">=1.0.1" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
+    { name = "scipy", specifier = ">=1.13.0" },
+    { name = "uvicorn", specifier = ">=0.32.0" },
+]
+provides-extras = ["mlx", "edge-tts", "dev"]
+
+[[package]]
 name = "edge-tts"
 version = "7.4.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1351,58 +1403,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7b/80/37d26f26d20b937344cfd68d9a1f57d8bc4f64adae416fc6828a7f8c8a10/multidict-7.2.1-cp315-cp315t-win_arm64.whl", hash = "sha256:4d61be3725016ef5db3543c95f1f062d7d150ba776582d959a982af88e75fa55", size = 98863, upload-time = "2026-10-24T20:40:59.146Z" },
     { url = "https://files.pythonhosted.org/packages/9d/96/1aaad0e5df33f1f5af21775c411349c0234a6edd581ea403bc81919a6eab/multidict-7.2.1-py3-none-any.whl", hash = "sha256:08ea94663d9e7c25d14d78222f7aee906c472d4837766bec62477c38f6e419dc", size = 28145, upload-time = "2026-10-24T20:40:59.159Z" },
 ]
-
-[[package]]
-name = "news-video-studio"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "numpy" },
-    { name = "openai" },
-    { name = "opencv-python-headless" },
-    { name = "pillow" },
-    { name = "pyarrow" },
-    { name = "pydantic" },
-    { name = "python-dotenv" },
-    { name = "scipy" },
-    { name = "uvicorn" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "ruff" },
-]
-edge-tts = [
-    { name = "edge-tts" },
-]
-mlx = [
-    { name = "mlx-audio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "edge-tts", marker = "extra == 'edge-tts'", specifier = ">=6.1.12" },
-    { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "huggingface-hub", specifier = ">=0.25.0" },
-    { name = "mlx-audio", marker = "extra == 'mlx'", specifier = ">=0.2.0" },
-    { name = "numpy", specifier = ">=1.26.0" },
-    { name = "openai", specifier = ">=1.50.0" },
-    { name = "opencv-python-headless", specifier = ">=4.10.0" },
-    { name = "pillow", specifier = ">=10.4.0" },
-    { name = "pyarrow", specifier = ">=18.0.0" },
-    { name = "pydantic", specifier = ">=2.8.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
-    { name = "python-dotenv", specifier = ">=1.0.1" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
-    { name = "scipy", specifier = ">=1.13.0" },
-    { name = "uvicorn", specifier = ">=0.32.0" },
-]
-provides-extras = ["mlx", "edge-tts", "dev"]
 
 [[package]]
 name = "numpy"

@@ -1,41 +1,41 @@
 <p align="left">
-  <img src="editor_ui/logo.svg" width="52" height="52" alt="News Video Studio Logo" />
+  <img src="editor_ui/logo.svg" width="52" height="52" alt="CueStudio Logo" />
 </p>
 
-# News Video Studio
+# CueStudio
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
-[![CI](https://github.com/mistbit/news-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/mistbit/news-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/mistbit/news-video-studio?include_prereleases)](https://github.com/mistbit/news-video-studio/releases)
+[![CI](https://github.com/mistbit/cuestudio/actions/workflows/ci.yml/badge.svg)](https://github.com/mistbit/cuestudio/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mistbit/cuestudio?include_prereleases)](https://github.com/mistbit/cuestudio/releases)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon%20%7C%20Linux%20%7C%20Docker-lightgrey.svg)](#快速开始)
 
-将每日 AI / 科技 / 开源资讯全自动采编、取证截图、多语配音，一次性制作成 B 站、YouTube、抖音三端成片的本地视频制片工作室。
+**CueStudio** 是一套本地优先、多工坊的 **AI 视频制片工作室**——从自动采编取证、AI 导演编排、多语种配音到 Remotion / FFmpeg 渲染与 B 站 / YouTube 直传，一站完成多形态视频创作。
 
-- **一次采编，三端出片**：B 站（16:9 中文完整版）· YouTube（16:9 英文独立口播版）· 抖音（9:16 竖屏前 3 条快讯）。
-- **Apple Silicon 原生加速 + 跨平台支持**：Mac 上本地运行 MLX Qwen3-TTS / 精准字幕对齐 / VideoToolbox 硬编；Linux / NAS / WSL2 支持一键安装或 Docker Compose。
-- **可视化本地 Web 控制台**：审稿改稿、语音试听、多频道 RSS/X 订阅、爆款发布文案，以及 B 站一键投稿和 YouTube 私密上传。
+- **双核心制片工坊**：
+  - **资讯简报工坊**：自动采集 AI / 硬核科技 / 开发者 / 汽车资讯与 6 源 10 榜 **AI 大模型周榜**，一次采编同步产出 B 站（16:9 中文完整版）、YouTube（16:9 英文独立口播版）与抖音（9:16 竖屏前 3 条快讯）。
+  - **科普动画工坊**：输入一句提示词由 AI 导演编排暖白手记分镜，结合火山引擎 Seed-TTS / 本机 MLX 配音、词级强制对齐与 **Remotion 1080p 分镜增量缓存渲染**，并支持一键直传 B 站。
+- **Apple 专业工作室风 Web 控制台**（React 19 + TypeScript + Tailwind CSS）：支持浅色 / 深色工作室主题、全站统一后台任务抽屉、审稿与波形试听、`⌘K` 指令面板、多频道 RSS/X 订阅管理与一键投稿。
+- **Apple Silicon 原生加速 + 跨平台支持**：Mac 上本地运行 MLX Qwen3-TTS / Qwen3-ForcedAligner / VideoToolbox 硬编；Linux / NAS / WSL2 支持一键安装或 Docker Compose。
 - **本地优先、零供应商锁定**：OpenAI / Claude / Gemini / DeepSeek / Ollama 热切换，缓存与模型权重隔离在项目目录。
 
-欢迎 [提交 PR](https://github.com/mistbit/news-video-studio/pulls)，也欢迎加入 [QQ 交流群](#参与与交流) 一起聊用法、想法和合作。
+欢迎 [提交 PR](https://github.com/mistbit/cuestudio/pulls)，也欢迎加入 [QQ 交流群](#参与与交流) 一起聊用法、想法和合作。
 
 https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
-
-
-
 
 <details>
 <summary>展开查看更多界面截图（稿件审阅台 · 逐条试听与来源证据）</summary>
 
-![News Video Studio 稿件审阅台](docs/editor.png)
+![CueStudio 稿件审阅台](docs/editor.png)
 
 </details>
 
-| 平台 | 内容与语言 | 画幅规格 |
+| 工坊 / 平台 | 内容与语言 | 画幅规格 |
 | :--- | :--- | :--- |
-| **B 站** | 完整中文日报（共享选题与原文证据截图） | 16:9 · 1920 × 1080 |
-| **YouTube** | 完整英文日报（独立英文口播稿、配音与字幕） | 16:9 · 1920 × 1080 |
-| **抖音** | 中文竖屏快讯（取中文审稿前 3 条未跳过新闻，独立竖屏排版） | 9:16 · 1080 × 1920 |
+| **资讯简报 · B 站** | 完整中文日报 / 周榜数据动画（共享选题与原文证据） | 16:9 · 1920 × 1080 |
+| **资讯简报 · YouTube** | 完整英文日报（独立英文口播稿、配音与字幕） | 16:9 · 1920 × 1080 |
+| **资讯简报 · 抖音** | 中文竖屏快讯（取中文审稿前 3 条未跳过新闻） | 9:16 · 1080 × 1920 |
+| **科普动画 · B 站** | Prompt 驱动暖白手记科普动画（Remotion 增量渲染 + 章节/直传） | 16:9 · 1920 × 1080 |
 
 ---
 
@@ -43,31 +43,31 @@ https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
 
 ### 方式一：一键安装（macOS / Linux 推荐）
 
-自动检查基础依赖（`uv` / `ffmpeg` / `node` / Chrome）、同步 `Python 3.12` 环境、初始化 `.env` 与隔离版 Playwright CLI，并自动打开本地控制台：
+自动检查基础依赖（`uv` / `ffmpeg` / `node` / Chrome）、同步 `Python 3.12` 环境、构建控制台前端、初始化 `.env` 与隔离版 Playwright CLI，并自动打开本地控制台：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash
 ```
 
 常见安装参数：
 
 ```sh
 # 国内网络加速（启用 hf-mirror.com，并预下载本地中文 MLX 语音权重）
-curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash -s -- --cn-mirror --with-models
+curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash -s -- --cn-mirror --with-models
 
 # Linux / Intel Mac / 云主机（默认选用跨平台 Edge-TTS，可加 --no-open 不自启浏览器）
-curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash -s -- --tts edge --no-open
+curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash -s -- --tts edge --no-open
 ```
 
-安装完成后会创建快捷命令 `~/.local/bin/news-video-studio` 与 `~/.local/bin/news-video-studio-ui`；已有源码目录也可直接执行 `./install.sh` 原地初始化或升级。
+安装完成后会创建快捷命令 `~/.local/bin/cuestudio` 与 `~/.local/bin/cuestudio-ui`（同时保留 `news-video-studio` 兼容别名）；已有源码目录也可直接执行 `./install.sh` 原地初始化或升级。
 
 ### 方式二：Docker Compose（Linux / NAS / 服务器 / Windows WSL2）
 
-内置 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，开箱打包 Python 3.12、FFmpeg、Node.js、Chromium、Noto CJK 中文字体与 `edge-tts`：
+内置 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，多阶段构建前端静态资源并打包 Python 3.12、FFmpeg、Node.js、Chromium、Noto CJK 中文字体与 `edge-tts`：
 
 ```sh
-git clone https://github.com/mistbit/news-video-studio.git
-cd news-video-studio
+git clone https://github.com/mistbit/cuestudio.git
+cd cuestudio
 docker compose up -d --build
 ```
 
@@ -76,19 +76,22 @@ docker compose up -d --build
 <details>
 <summary>方式三：手动源码安装（开发者）</summary>
 
-需要 **Python 3.12**、**FFmpeg**（推荐 `ffmpeg-full`）与 **Google Chrome / Chromium**（也支持通过 `OPENVIVIDDUB_DIR` / `STUDIO_PYTHON` 复用兄弟仓库 `OpenVividDub` 的 `.venv`）：
+需要 **Python 3.12**、**Node.js 22+**、**FFmpeg**（推荐 `ffmpeg-full`）与 **Google Chrome / Chromium**（也支持通过 `OPENVIVIDDUB_DIR` / `STUDIO_PYTHON` 复用兄弟仓库 `OpenVividDub` 的 `.venv`）：
 
 ```sh
 brew install uv ffmpeg-full node
 brew install --cask google-chrome
 
-git clone https://github.com/mistbit/news-video-studio.git
-cd news-video-studio
+git clone https://github.com/mistbit/cuestudio.git
+cd cuestudio
 
 # Apple Silicon macOS（包含本机 MLX Qwen3-TTS 与对齐模型）：
 uv sync --frozen --extra mlx
 # 若仅使用跨平台 Edge-TTS / OpenAI TTS（Linux / 云主机 / 非 Apple Silicon）：
 # uv sync --frozen --extra edge-tts
+
+# 构建 React Web 控制台（产出至 editor_ui/dist/）
+npm --prefix web ci && npm --prefix web run build
 
 # 初始化 .env、项目隔离版 Playwright CLI 与基础依赖自检（加 --with-models 可预下载 MLX 权重）：
 ./studio setup
@@ -100,8 +103,8 @@ uv sync --frozen --extra mlx
 ### 首次使用（3 步）
 
 1. 打开控制台 [http://127.0.0.1:8740/](http://127.0.0.1:8740/)。
-2. 在左侧进入 **「环境与维护」** 填写文稿大模型 API Key 并保存（本地 Ollama 填写 `http://127.0.0.1:11434/v1` 可免 Key 使用；无 Key 也可先运行 `./studio demo` 或 `./studio hex --topics-only` 体验）。
-3. 点击右上角 **「制作成片」**（或先 **「载入日报」** 到 **「稿件审阅台」** 调整标题、口播、排序与跳过项后再制作），在 **「出片与发布」** 预览下载三端成片或生成发布文案。
+2. 在左侧底部进入 **「全局系统 → 环境与维护」** 填写文稿大模型 API Key 并保存（本地 Ollama 填写 `http://127.0.0.1:11434/v1` 可免 Key 使用；无 Key 也可先运行 `./studio demo` 或 `./studio hex --topics-only` 体验）。
+3. 在左上角工作区切换器选择 **「资讯简报」**（点击 **「制作成片」** 或先在 **「稿件审阅台」** 核对文本与配音）或 **「科普动画」**（用顶部折叠 **AI 导演条** 一句话生成分镜并渲染成片）。
 
 ---
 
@@ -117,9 +120,10 @@ uv sync --frozen --extra mlx
 | `LLM_PROVIDER` | `openai` | 文稿大模型协议：`openai`（兼容 OpenAI / DeepSeek / OpenRouter / 硅基流动 / Ollama）\| `anthropic` \| `gemini` |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | 接口地址（Ollama 本地可填 `http://127.0.0.1:11434/v1` 并留空 Key） |
 | `LLM_API_KEY` | *(必填，本地可留空)* | 对应协议的密钥（向后兼容旧 `MAGPIE_*` 变量） |
-| `LLM_MODEL` | `gpt-4.1-mini` | 写稿与发布文案模型名（如 `claude-sonnet-4-5`、`gemini-2.5-flash`、`deepseek-chat`） |
+| `LLM_MODEL` | `gpt-4.1-mini` | 写稿、AI 导演与发布文案模型名（如 `claude-sonnet-4-5`、`gemini-2.5-flash`、`deepseek-chat`） |
 | `LLM_REASONING_EFFORT` | `off` | 推理/思考强度（`off` / `low` / `medium` / `high`） |
 | `STUDIO_TTS_PROVIDER` | `mlx` | 语音合成引擎：`mlx`（Apple Silicon 本机）\| `openai` \| `edge` \| `http` |
+| `VOLC_TTS_API_KEY` | *(可选)* | 火山引擎豆包 Seed-TTS V3 密钥（用于科普动画工坊推荐音色；未配置时可切换本机 MLX） |
 | `HF_ENDPOINT` | *(官方源)* | HuggingFace 镜像（国内建议 `https://hf-mirror.com`） |
 | `HF_HOME` | *(自动)* | 模型缓存根目录 |
 | `STUDIO_OUTPUT_DIR` / `STUDIO_CACHE_DIR` | `./output` / `./.cache` | 自定义成片输出目录与运行缓存目录 |
@@ -127,11 +131,11 @@ uv sync --frozen --extra mlx
 | `STUDIO_WORKER_IDLE_SECONDS` | `240` | 后台 TTS Worker 空闲保活秒数（`0` 表示用完即退） |
 | `STUDIO_CAPTURE_TIMEOUT_MS` | `12000` | 单页证据截图超时时间（毫秒） |
 | `STUDIO_CAPTURE_SKIP_HOSTS` | *(空)* | 跳过截图的逗号分隔域名列表 |
-| `STUDIO_UI_HOST` / `STUDIO_UI_PORT` | `127.0.0.1` / `8740` | Web 编辑室监听地址与端口（Docker / 局域网按需配合 `STUDIO_ALLOWED_HOSTS` 放开） |
+| `STUDIO_UI_HOST` / `STUDIO_UI_PORT` | `127.0.0.1` / `8740` | Web 控制台监听地址与端口（Docker / 局域网按需配合 `STUDIO_ALLOWED_HOSTS` 放开） |
 | `OPENROUTER_API_KEY` / `ARTIFICIAL_ANALYSIS_API_KEY` | *(可选)* | 大模型榜单官方 API 凭据（留空仍可零 Key 抓取全部公开榜单） |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(空)* | 可选网络代理，启动脚本会自动透传 |
 
-> AI 频道支持「何夕 2077 聚合页」或「独立多源 RSS / GitHub / HN」模式；所有频道均可在 Web UI **「环境与维护 → 新闻数据源」** 中开关订阅、添加自定义源或新建自定义频道。
+> AI 频道支持「何夕 2077 聚合页」或「独立多源 RSS / GitHub / HN」模式；所有频道均可在 Web UI **「环境与维护 → 资讯频道数据源」** 中开关订阅、添加自定义源或新建自定义频道。
 
 </details>
 
@@ -142,12 +146,12 @@ uv sync --frozen --extra mlx
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `./studio-ui.sh start [--open]` | 后台启动编辑室（默认端口 `8740`），自动执行健康检查 |
-| `./studio-ui.sh stop [--all]` | 优雅停止编辑室；加 `--all` 一并停止后台常驻任务 Worker |
-| `./studio-ui.sh restart [--all]` | 重启编辑室；加 `--all` 同时重启/释放常驻 Worker |
-| `./studio-ui.sh status` | 查看编辑室与后台任务 Worker 的运行状态、PID、访问地址与日志路径 |
+| `./studio-ui.sh start [--open]` | 后台启动控制台（默认端口 `8740`），自动执行健康检查 |
+| `./studio-ui.sh stop [--all]` | 优雅停止控制台；加 `--all` 一并停止后台常驻任务 Worker |
+| `./studio-ui.sh restart [--all]` | 重启控制台；加 `--all` 同时重启/释放常驻 Worker |
+| `./studio-ui.sh status` | 查看控制台与后台任务 Worker 的运行状态、PID、访问地址与日志路径 |
 | `./studio-ui.sh logs [-f] [--worker]` | 查看最近服务日志（`-f` 实时追踪，`--worker` 查看制作任务日志） |
-| `./studio-ui.sh open` | 在浏览器打开编辑室（若服务未启动会自动先启动） |
+| `./studio-ui.sh open` | 在浏览器打开控制台（若服务未启动会自动先启动） |
 | `./studio-ui.sh doctor` | 诊断 Python 环境、端口占用与服务健康状态 |
 
 可选参数：`--host <地址>`（或 `STUDIO_UI_HOST`）、`-p / --port <端口>`（或 `STUDIO_UI_PORT`）、`--output-dir <输出目录>`。也可运行 `./studio ui` 或 `./studio --version` 查看版本。
@@ -170,7 +174,7 @@ uv sync --frozen --extra mlx
 | `./studio bilibili install\|login\|status\|renew\|seasons` | 安装隔离在 `.tools/bin/` 的 `biliup`、扫码登录 B 站、查看凭据与合集列表 |
 | `./studio publish [--channel <id>] [--mode only_self\|scheduled\|public]` | 自动投稿最新一期 B 站成片、封面、标题、简介与章节时间轴（支持 `--schedule "+5h"`、`--dry-run`） |
 | `./studio cleanup [--keep-renders 2]` | 清理旧成片渲染、无引用配音缓存并自动轮转超大日志 |
-| `./studio ui [--host 127.0.0.1] [--port 8740]` | 前台启动本地编辑室 |
+| `./studio ui [--host 127.0.0.1] [--port 8740]` | 前台启动 CueStudio 本地控制台 |
 | `./studio demo` | 使用仓库自带样例与定稿离线生成一条演示视频 |
 | `./studio draft / render / build` | 使用自备素材单步写稿、渲染或一步出片 |
 | `./studio intake / monitor / shortlist` | 多源 RSS 与 X 监测、事件归并与选题导出（详见 [NEWS_INTAKE.md](NEWS_INTAKE.md)） |
@@ -263,17 +267,22 @@ output/hex2077/
 </details>
 
 <details>
-<summary>测试与开发</summary>
+<summary>测试与前端开发</summary>
 
 ```sh
+# 后端 CLI & 单元测试
 ./studio --help >/dev/null
 PY="${STUDIO_PYTHON:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo ../OpenVividDub/.venv/bin/python)}"
 RUFF="${OPENVIVIDDUB_DIR:-../OpenVividDub}/.venv/bin/ruff"
 [ -x .venv/bin/ruff ] && RUFF=".venv/bin/ruff"
-TMPDIR="$PWD/.cache/tmp" "$PY" -m unittest discover -s tests -v
-
-node --check editor_ui/studio.js && node --check hex_evidence.cjs
+TMPDIR="$PWD/.cache/tmp" "$PY" -m pytest
 "$RUFF" check .
+
+# React Web 控制台开发与构建
+npm --prefix web run dev       # 本地热更新开发服务器 (http://127.0.0.1:5173, 代理 /api & /media 到 8740)
+npm --prefix web run typecheck # TypeScript 类型检查
+npm --prefix web run build     # 构建静态产物至 editor_ui/dist/
+node --check hex_evidence.cjs
 ```
 
 </details>
@@ -293,7 +302,7 @@ node --check editor_ui/studio.js && node --check hex_evidence.cjs
 
 ## 参与与交流
 
-欢迎 PR，也欢迎加群交流。修 bug、补文档、加频道数据源、改进出片效果都可以直接开 [Pull Request](https://github.com/mistbit/news-video-studio/pulls)；使用上的问题、功能想法，或改动较大想先对一下方案，进群聊就行。
+欢迎 PR，也欢迎加群交流。修 bug、补文档、加频道数据源、改进出片效果或贡献新的制片工坊都可以直接开 [Pull Request](https://github.com/mistbit/cuestudio/pulls)；使用上的问题、功能想法，或改动较大想先对一下方案，进群聊就行。
 
 - **QQ 交流群**：`1019170429`（mistbit-ai 技术交流，扫码加入）
 - **邮箱**：[sherlock.yin1994@gmail.com](mailto:sherlock.yin1994@gmail.com)

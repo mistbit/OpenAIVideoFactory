@@ -38,7 +38,9 @@ jobs:
       - name: Lint and syntax checks
         run: |
           uv run ruff check .
-          node --check editor_ui/studio.js
+          npm --prefix web ci
+          npm --prefix web run typecheck
+          npm --prefix web run build
           node --check hex_evidence.cjs
           sh -n studio
           bash -n studio-ui.sh

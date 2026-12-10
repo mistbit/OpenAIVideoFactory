@@ -627,10 +627,35 @@ class ExplainerWebApiTests(unittest.TestCase):
             bad_trav = client.get("/media/explainer/ep01-pilot/%2e%2e/%2e%2e/secret.txt")
             self.assertIn(bad_trav.status_code, (403, 404))
 
-            # HTML static cache-control header verification
-            js_resp = client.get("/explainer.js")
+            # HTML shell & Vite asset cache-control header verification
+            html_resp = client.get("/")
+            self.assertEqual(html_resp.status_code, 200)
+            self.assertEqual(html_resp.headers.get("cache-control"), "no-cache")
+            html = html_resp.text
+            self.assertIn("CueStudio", html)
+            self.assertIn("/assets/", html)
+            js_part = html.split('/assets/', 1)[1].split('"', 1)[0]
+            js_resp = client.get(f"/assets/{js_part}")
             self.assertEqual(js_resp.status_code, 200)
-            self.assertEqual(js_resp.headers.get("cache-control"), "no-cache")
+            self.assertIn("immutable", js_resp.headers.get("cache-control", ""))
+
+            # Workspace hierarchy UI in React Sidebar source & global environment optional explainer checks
+            sidebar_src = (
+                ROOT / "web" / "src" / "components" / "layout" / "Sidebar.tsx"
+            ).read_text(encoding="utf-8")
+            self.assertIn('id="ws-news-btn"', sidebar_src)
+            self.assertIn('id="ws-explainer-btn"', sidebar_src)
+            self.assertIn('id="sidebar-news-pane"', sidebar_src)
+            self.assertIn('id="sidebar-explainer-pane"', sidebar_src)
+            self.assertIn("CueStudio", sidebar_src)
+            self.assertNotIn('id="explainer-tab"', sidebar_src)
+
+            env_cards = client.get("/api/environment").json()
+            labels = {c["label"]: c for c in env_cards}
+            self.assertIn("豆包语音合成 (科普动画)", labels)
+            self.assertTrue(labels["豆包语音合成 (科普动画)"]["optional"])
+            self.assertIn("科普动画渲染 (Remotion)", labels)
+            self.assertTrue(labels["科普动画渲染 (Remotion)"]["optional"])
 
 
 class ExplainerBilibiliTests(unittest.TestCase):

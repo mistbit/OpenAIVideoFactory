@@ -578,56 +578,28 @@ class OpenSourceConfigTests(unittest.TestCase):
                 self.assertEqual(disk_summary(root, ROOT)["hf_cache_bytes"], 6)
 
     def test_frontend_preserves_env_panel_hooks_and_new_tabs(self):
-        html = (ROOT / "editor_ui" / "index.html").read_text(encoding="utf-8")
-        js = (ROOT / "editor_ui" / "studio.js").read_text(encoding="utf-8")
-
-        required_ids = [
-            "env-panel",
-            "env-title",
-            "env-refresh-btn",
-            "environment-list",
-            "runtime-form",
-            "rt-provider",
-            "rt-preset-pills",
-            "rt-base-url",
-            "rt-api-key",
-            "rt-model",
-            "rt-model-list",
-            "rt-test-magpie",
-            "rt-model-select",
-            "rt-magpie-status",
-            "rt-effort",
-            "rt-max-tokens",
-            "rt-encoder",
-            "rt-encoder-hint",
-            "rt-skip-hosts",
-            "rt-worker-idle",
-            "rt-save-btn",
-            "rt-restart-banner",
-            "models-download-card",
-            "models-list",
-            "sources-manager-card",
-            "src-channel-select",
-            "src-feed-list",
-            "schedule-card",
-            "schedule-list",
-            "env-bili-section",
-            "disk-card",
-            "cleanup-btn",
-            "disk-metrics",
-        ]
-        for dom_id in required_ids:
-            self.assertIn(f'id="{dom_id}"', html)
-        self.assertIn('<form id="runtime-form" class="env-runtime-form" novalidate>', html)
-        for fn in (
-            "selectEnvTab",
-            "startModelDownload",
-            "pollModelDownload",
-            "loadSourcesPanel",
-            "saveSourcesPanel",
-            "renderSchedules",
+        dist_html = (ROOT / "editor_ui" / "dist" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("CueStudio", dist_html)
+        env_dir = ROOT / "web" / "src" / "components" / "environment"
+        env_src = "\n".join(
+            p.read_text(encoding="utf-8") for p in sorted(env_dir.glob("*.tsx"))
+        )
+        for token in (
+            "overview",
+            "llm",
+            "models",
+            "sources",
+            "system",
+            "llm_presets",
+            "settings/llm/test",
+            "models/download",
+            "models/download/status",
+            "sources/",
+            "maintenance/schedule",
+            "bilibili/login/start",
+            "maintenance/cleanup",
         ):
-            self.assertIn(fn, js)
+            self.assertIn(token, env_src)
 
 
 if __name__ == "__main__":

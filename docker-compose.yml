@@ -2,8 +2,8 @@ services:
   studio:
     build: .
     # 如需直接拉取 GitHub Container Registry 预构建镜像，可取消下一行注释并注释掉 build: .
-    # image: ghcr.io/mistbit/news-video-studio:latest
-    container_name: news-video-studio
+    # image: ghcr.io/mistbit/cuestudio:latest
+    container_name: cuestudio
     init: true
     shm_size: "1gb"
     restart: unless-stopped

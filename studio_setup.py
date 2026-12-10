@@ -1,4 +1,4 @@
-"""One-command interactive/non-interactive environment setup for News Video Studio."""
+"""One-command interactive/non-interactive environment setup for CueStudio."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def run_setup(
     cache_dir = resolve_cache_dir(ROOT)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    print("=== News Video Studio 环境初始化 ===")
+    print("=== CueStudio 环境初始化 ===")
 
     # 1. Create .env from .env.example if missing
     env_file = ROOT / ".env"
@@ -180,5 +180,5 @@ def run_setup(
                 )
                 print("[OK] 中文 TTS 模型下载完成")
 
-    print("\n[NEXT] 运行 ./studio-ui.sh start --open 启动本地新闻编辑室，或在界面查看与调整全部设置。")
+    print("\n[NEXT] 运行 ./studio-ui.sh start --open 启动 CueStudio 控制台，或在界面查看与调整全部设置。")
     return 0

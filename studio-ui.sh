@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Service launcher for News Video Studio Local Editor UI.
+# Service launcher for CueStudio Local Studio UI.
 # Supports: start | stop | restart | status | logs | open | doctor
 # Confines PID files, logs, caches, models, and tools inside the project directory.
 set -euo pipefail
@@ -67,12 +67,12 @@ usage() {
 Usage: ./studio-ui.sh <command> [options]
 
 Commands:
-  start      后台启动本地新闻编辑室（自动健康检查）
-  stop       优雅停止本地新闻编辑室（加 --all 同时停止后台任务 Worker）
-  restart    重启本地新闻编辑室（加 --all 同时重启/释放常驻 Worker）
-  status     查看编辑室与后台任务 Worker 的运行状态、PID、地址与日志路径
+  start      后台启动 CueStudio 制片控制台（自动健康检查）
+  stop       优雅停止 CueStudio 制片控制台（加 --all 同时停止后台任务 Worker）
+  restart    重启 CueStudio 制片控制台（加 --all 同时重启/释放常驻 Worker）
+  status     查看控制台与后台任务 Worker 的运行状态、PID、地址与日志路径
   logs       查看最近日志（-f 实时追踪，--worker 查看后台制作任务日志）
-  open       在浏览器中打开编辑室（若未启动则自动先启动）
+  open       在浏览器中打开 CueStudio 控制台（若未启动则自动先启动）
   doctor     检查运行环境、端口占用与服务健康状态
 
 Options:
@@ -262,7 +262,7 @@ do_start() {
 
   local existing_pid
   if existing_pid="$(find_running_pid)"; then
-    echo "News Video Studio 编辑室已在运行中 (PID: $existing_pid) -> $URL"
+    echo "CueStudio 控制台已在运行中 (PID: $existing_pid) -> $URL"
     if [[ "$OPEN_BROWSER" -eq 1 ]]; then
       open_url
     fi
@@ -290,7 +290,7 @@ do_start() {
       mv "$LOG_FILE" "${LOG_FILE}.1"
     fi
   fi
-  printf "\n=== [%s] Starting News Video Studio UI on %s ===\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$URL" >>"$LOG_FILE"
+  printf "\n=== [%s] Starting CueStudio UI on %s ===\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$URL" >>"$LOG_FILE"
 
   launch_ui
   local pid="$LAUNCHED_PID"
@@ -300,13 +300,13 @@ do_start() {
   local max_wait=40 # 40 * 0.25s = 10s
   while [[ $waited -lt $max_wait ]]; do
     if ! is_pid_running "$pid"; then
-      echo "错误: News Video Studio 编辑室启动失败，最近日志如下:" >&2
+      echo "错误: CueStudio 控制台启动失败，最近日志如下:" >&2
       tail -n 30 "$LOG_FILE" >&2 || true
       rm -f "$PID_FILE"
       return 1
     fi
     if check_health; then
-      echo "News Video Studio 编辑室已启动 (PID: $pid)"
+      echo "CueStudio 控制台已启动 (PID: $pid)"
       echo "  访问地址: $URL"
       echo "  服务日志: $LOG_FILE"
       if [[ "$OPEN_BROWSER" -eq 1 ]]; then
@@ -375,11 +375,11 @@ do_stop() {
 
   if [[ ${#targets[@]} -eq 0 ]]; then
     rm -f "$PID_FILE"
-    echo "News Video Studio 编辑室未在运行。"
+    echo "CueStudio 控制台未在运行。"
   else
-    stop_pids "News Video Studio 编辑室" "${targets[@]}"
+    stop_pids "CueStudio 控制台" "${targets[@]}"
     rm -f "$PID_FILE"
-    echo "News Video Studio 编辑室已停止。"
+    echo "CueStudio 控制台已停止。"
   fi
 
   local worker_entries=()
@@ -414,12 +414,12 @@ do_status() {
     if check_health; then
       health="healthy"
     fi
-    echo "News Video Studio 编辑室: RUNNING ($health)"
+    echo "CueStudio 控制台: RUNNING ($health)"
     echo "  PID:      $pid"
     echo "  访问地址: $URL"
     echo "  服务日志: $LOG_FILE"
   else
-    echo "News Video Studio 编辑室: STOPPED"
+    echo "CueStudio 控制台: STOPPED"
   fi
 
   local worker_entries=()
@@ -469,7 +469,7 @@ do_open() {
 }
 
 do_doctor() {
-  echo "=== News Video Studio 环境自检 ==="
+  echo "=== CueStudio 环境自检 ==="
   echo "项目目录: $ROOT"
   echo "输出目录: $OUTPUT_DIR"
   if [[ -f "$ROOT/.env" ]]; then

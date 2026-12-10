@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# One-click installer / upgrader for News Video Studio (macOS & Linux).
+# One-click installer / upgrader for CueStudio (macOS & Linux).
 # Supports both:
-#   curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash
 #   ./install.sh [options]
 set -euo pipefail
 
-DEFAULT_REPO="https://github.com/mistbit/news-video-studio.git"
+DEFAULT_REPO="https://github.com/mistbit/cuestudio.git"
 REPO_URL="${STUDIO_REPO_URL:-$DEFAULT_REPO}"
 INSTALL_DIR=""
 EXPLICIT_DIR=0
@@ -23,16 +23,16 @@ DRY_RUN=0
 
 usage() {
   cat <<'EOF'
-News Video Studio 一键安装 / 升级脚本
+CueStudio 一键安装 / 升级脚本
 
 用法:
-  curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash
-  curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash -s -- [选项]
+  curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash -s -- [选项]
   ./install.sh [选项]
 
 选项:
-  --dir <path>         指定安装目录（默认：若在仓库内运行则原地安装，否则为 ~/news-video-studio）
-  --repo <url>         指定 Git 仓库地址（默认：https://github.com/mistbit/news-video-studio.git）
+  --dir <path>         指定安装目录（默认：若在仓库内运行则原地安装，否则为 ~/cuestudio）
+  --repo <url>         指定 Git 仓库地址（默认：https://github.com/mistbit/cuestudio.git）
   --ref <branch|tag>   安装或切换到指定分支 / 标签（如 v0.1.0）
   --tts <mode>         默认 TTS 引擎：auto | mlx | edge | openai | http（默认：auto）
                        auto 在 Apple Silicon macOS 上选用 mlx，在 Intel Mac / Linux 上选用 edge
@@ -49,10 +49,10 @@ News Video Studio 一键安装 / 升级脚本
 
 常用示例:
   # Apple Silicon Mac（完整本地 MLX 配音 + 自动拉起界面）
-  curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash
 
   # 国内网络加速 + 预下载本地中文配音权重
-  curl -fsSL https://raw.githubusercontent.com/mistbit/news-video-studio/main/install.sh | bash -s -- --cn-mirror --with-models
+  curl -fsSL https://raw.githubusercontent.com/mistbit/cuestudio/main/install.sh | bash -s -- --cn-mirror --with-models
 
   # Linux / Intel Mac（使用跨平台 Edge-TTS，不自启浏览器）
   ./install.sh --tts edge --no-open
@@ -235,7 +235,7 @@ if [[ "$EXPLICIT_DIR" -eq 0 ]]; then
     IN_PLACE=1
     INSTALL_DIR="$SCRIPT_DIR"
   else
-    INSTALL_DIR="$(resolve_abs_path "${STUDIO_INSTALL_DIR:-$HOME/news-video-studio}")"
+    INSTALL_DIR="$(resolve_abs_path "${STUDIO_INSTALL_DIR:-$HOME/cuestudio}")"
   fi
 else
   INSTALL_DIR="$(resolve_abs_path "$INSTALL_DIR")"
@@ -273,7 +273,7 @@ if [[ "$NO_OPEN" -eq 0 ]]; then
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "=== News Video Studio 安装计划 (--dry-run) ==="
+  echo "=== CueStudio 安装计划 (--dry-run) ==="
   echo "  操作系统 / 架构 : $OS_NAME / $ARCH_NAME"
   echo "  安装模式        : $([[ "$IN_PLACE" -eq 1 ]] && echo "原地初始化 (in-place)" || echo "克隆/更新安装 (clone/update)")"
   echo "  安装目录        : $INSTALL_DIR"
@@ -283,7 +283,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "  计划同步命令    : (cd \"$INSTALL_DIR\" && uv ${UV_SYNC_ARGS[*]})"
   echo "  计划初始化命令  : \"$INSTALL_DIR/studio\" ${SETUP_ARGS[*]}"
   if [[ "$NO_BIN" -eq 0 ]]; then
-    echo "  快捷命令包装器  : $HOME/.local/bin/news-video-studio, $HOME/.local/bin/news-video-studio-ui"
+    echo "  快捷命令包装器  : $HOME/.local/bin/cuestudio, $HOME/.local/bin/cuestudio-ui (兼容别名: news-video-studio)"
   else
     echo "  快捷命令包装器  : 跳过 (--no-bin)"
   fi
@@ -442,7 +442,7 @@ install_system_deps_linux() {
   fi
 }
 
-echo "=== News Video Studio 一键安装 ($OS_NAME / $ARCH_NAME · TTS: $TTS_MODE) ==="
+echo "=== CueStudio 一键安装 ($OS_NAME / $ARCH_NAME · TTS: $TTS_MODE) ==="
 
 if [[ "$SKIP_DEPS" -eq 0 ]]; then
   if [[ "$OS_NAME" == "Darwin" ]]; then
@@ -490,7 +490,7 @@ else
   elif [[ -f "$INSTALL_DIR/studio_cli.py" ]]; then
     log_info "检测到已有源码目录（非 Git 工作区）：$INSTALL_DIR"
   else
-    log_err "目标目录 $INSTALL_DIR 已存在且不是 News Video Studio 仓库，为防误覆盖已中止。请通过 --dir 指定新路径。"
+    log_err "目标目录 $INSTALL_DIR 已存在且不是 CueStudio 仓库，为防误覆盖已中止。请通过 --dir 指定新路径。"
     exit 1
   fi
 fi
@@ -507,6 +507,16 @@ fi
 log_info "正在同步 Python 3.12 虚拟环境（uv ${UV_SYNC_ARGS[*]}）..."
 (cd "$INSTALL_DIR" && uv "${UV_SYNC_ARGS[@]}")
 
+if [[ -f "$INSTALL_DIR/web/package.json" && ! -f "$INSTALL_DIR/editor_ui/dist/index.html" ]]; then
+  if command -v npm >/dev/null 2>&1; then
+    log_info "正在构建 CueStudio Web 控制台前端资源 ..."
+    npm --prefix "$INSTALL_DIR/web" ci --no-audit --no-fund
+    npm --prefix "$INSTALL_DIR/web" run build
+  else
+    log_warn "未检测到 npm，跳过 Web 前端构建；请安装 Node.js 后执行 npm --prefix web ci && npm --prefix web run build。"
+  fi
+fi
+
 chmod +x "$INSTALL_DIR/studio" "$INSTALL_DIR/studio-ui.sh" "$INSTALL_DIR/studio-schedule.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || true
 
 log_info "正在初始化 .env、隔离工具与依赖自检 ..."
@@ -515,6 +525,14 @@ log_info "正在初始化 .env、隔离工具与依赖自检 ..."
 if [[ "$NO_BIN" -eq 0 ]]; then
   BIN_DIR="$HOME/.local/bin"
   mkdir -p "$BIN_DIR"
+  cat >"$BIN_DIR/cuestudio" <<EOF
+#!/bin/sh
+exec "$INSTALL_DIR/studio" "\$@"
+EOF
+  cat >"$BIN_DIR/cuestudio-ui" <<EOF
+#!/bin/sh
+exec "$INSTALL_DIR/studio-ui.sh" "\$@"
+EOF
   cat >"$BIN_DIR/news-video-studio" <<EOF
 #!/bin/sh
 exec "$INSTALL_DIR/studio" "\$@"
@@ -523,15 +541,15 @@ EOF
 #!/bin/sh
 exec "$INSTALL_DIR/studio-ui.sh" "\$@"
 EOF
-  chmod +x "$BIN_DIR/news-video-studio" "$BIN_DIR/news-video-studio-ui"
-  log_ok "已写入全局快捷命令：$BIN_DIR/news-video-studio / news-video-studio-ui"
+  chmod +x "$BIN_DIR/cuestudio" "$BIN_DIR/cuestudio-ui" "$BIN_DIR/news-video-studio" "$BIN_DIR/news-video-studio-ui"
+  log_ok "已写入全局快捷命令：$BIN_DIR/cuestudio / cuestudio-ui（保留兼容别名 news-video-studio）"
   if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
     log_warn "$BIN_DIR 尚未加入 PATH，如需在任意目录直接调用，请添加：export PATH=\"\$HOME/.local/bin:\$PATH\""
   fi
 fi
 
 if [[ "$NO_START" -eq 0 ]]; then
-  log_info "正在启动本地新闻编辑室 ..."
+  log_info "正在启动 CueStudio 制片控制台 ..."
   "$INSTALL_DIR/studio-ui.sh" "${START_ARGS[@]}"
 fi
 
@@ -541,4 +559,4 @@ echo "  安装目录 : $INSTALL_DIR"
 echo "  访问地址 : http://127.0.0.1:8740/"
 echo "  启停管理 : $INSTALL_DIR/studio-ui.sh start|stop|status|doctor"
 echo "  命令行   : $INSTALL_DIR/studio --help"
-echo "  下一步   : 打开编辑室右上角「制作环境 → 文稿大模型」填写 API Key（或编辑 $INSTALL_DIR/.env），无 Key 也可先运行 ./studio demo 或 ./studio hex --topics-only 体验。"
+echo "  下一步   : 打开控制台「环境与维护 → 文稿大模型」填写 API Key（或编辑 $INSTALL_DIR/.env），无 Key 也可先运行 ./studio demo 或 ./studio hex --topics-only 体验。"

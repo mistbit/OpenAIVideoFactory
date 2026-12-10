@@ -1,7 +1,7 @@
 [project]
-name = "news-video-studio"
+name = "cuestudio"
 version = "0.1.0"
-description = "Local editorial studio and multi-channel video factory for daily news briefings (Bilibili, YouTube, Douyin)."
+description = "Local-first AI video production studio for automated multi-platform briefings, LLM leaderboards, and Remotion explainer animations."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

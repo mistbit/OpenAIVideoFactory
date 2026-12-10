@@ -643,15 +643,14 @@ class BilibiliPublishTests(unittest.TestCase):
             html_res = client.get("/")
             self.assertEqual(html_res.status_code, 200)
             self.assertEqual(html_res.headers.get("cache-control"), "no-cache")
-            self.assertIn("publish-card-bili-btn", html_res.text)
-            self.assertIn("env-bili-section", html_res.text)
-            self.assertIn("bili-qr-box", html_res.text)
-            self.assertIn("bili-season-select", html_res.text)
+            self.assertIn("CueStudio", html_res.text)
+            self.assertIn("/assets/", html_res.text)
 
-            js_res = client.get("/studio.js")
+            js_part = html_res.text.split('/assets/', 1)[1].split('"', 1)[0]
+            js_res = client.get(f"/assets/{js_part}")
             self.assertEqual(js_res.status_code, 200)
-            self.assertEqual(js_res.headers.get("cache-control"), "no-cache")
-            self.assertIn("startBiliQrLogin", js_res.text)
+            self.assertIn("immutable", js_res.headers.get("cache-control", ""))
+            self.assertIn("bilibili/login/start", js_res.text)
 
             with patch("local_editor.install_biliup", return_value=self.fake_bin) as mock_install:
                 ins = client.post("/api/bilibili/install", headers=headers)
