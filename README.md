@@ -37,7 +37,7 @@
 
 ## 演示预览
 
-https://github.com/user-attachments/assets/daacea5d-23cc-4f44-aa20-306781ab0051
+https://github.com/user-attachments/assets/e7b0de1f-3324-4240-aeb3-ca368ab7b41f
 
 <details>
 <summary>展开查看更多界面截图（稿件审阅台 · 逐条试听与来源证据）</summary>
