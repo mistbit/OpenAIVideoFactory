@@ -1,8 +1,12 @@
+import errno
 import json
 import os
+import shutil
 import tempfile
+import time
 import unittest
 import wave
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +36,25 @@ from program_audio import ProgramSettings, default_program_for_channel, load_pro
 from video_targets import TARGETS
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+@contextmanager
+def _patient_tempdir():
+    # Linux CI: rmdir(output) races a sidecar recreated between scandir and rmdir.
+    path = tempfile.mkdtemp()
+    try:
+        yield path
+    finally:
+        delay = 0.05
+        for attempt in range(6):
+            try:
+                shutil.rmtree(path)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTEMPTY, errno.EBUSY) or attempt == 5:
+                    raise
+                time.sleep(delay)
+                delay *= 2
 
 
 def _write_tone(path: Path, seconds: float = 1.1, rate: int = 24000, freq: float = 360.0):
@@ -252,7 +275,7 @@ class ChannelsAndHardTechTests(unittest.TestCase):
             self.assertTrue((Path(tmp) / "topics.html").is_file())
 
     def test_hardtech_three_platform_e2e_render_and_api_isolation(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _patient_tempdir() as tmp:
             root = Path(tmp) / "output" / "hex2077"
             ht_root = Path(tmp) / "output" / "hardtech"
             eid = "2026-12-06_abcdef012345"
@@ -455,6 +478,8 @@ class ChannelsAndHardTechTests(unittest.TestCase):
             self.assertEqual(ht_client.get("/api/library").json()["default_channel"], "hardtech")
             self.assertEqual(ht_client.get("/api/library?channel=ai").json()["channel"], "ai")
             self.assertEqual(ht_client.get("/api/library?channel=ai").json()["editions"], [])
+            ht_client.close()
+            client.close()
 
     def test_source_diversity_units_and_deterministic_en_section(self):
         day = date(2026, 12, 6)
