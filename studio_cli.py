@@ -39,7 +39,7 @@ def _project_version() -> str:
             return ver
     except OSError:
         pass
-    return "0.1.0"
+    return "0.2.0"
 
 
 def export(brief, script, paths, folder, materials):

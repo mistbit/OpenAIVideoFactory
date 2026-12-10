@@ -33,7 +33,7 @@ CueStudio 一键安装 / 升级脚本
 选项:
   --dir <path>         指定安装目录（默认：若在仓库内运行则原地安装，否则为 ~/cuestudio）
   --repo <url>         指定 Git 仓库地址（默认：https://github.com/mistbit/cuestudio.git）
-  --ref <branch|tag>   安装或切换到指定分支 / 标签（如 v0.1.0）
+  --ref <branch|tag>   安装或切换到指定分支 / 标签（如 v0.2.0）
   --tts <mode>         默认 TTS 引擎：auto | mlx | edge | openai | http（默认：auto）
                        auto 在 Apple Silicon macOS 上选用 mlx，在 Intel Mac / Linux 上选用 edge
   --with-models        预下载本地中文 MLX TTS 权重（仅 mlx 模式有效）
@@ -514,6 +514,15 @@ if [[ -f "$INSTALL_DIR/web/package.json" && ! -f "$INSTALL_DIR/editor_ui/dist/in
     npm --prefix "$INSTALL_DIR/web" run build
   else
     log_warn "未检测到 npm，跳过 Web 前端构建；请安装 Node.js 后执行 npm --prefix web ci && npm --prefix web run build。"
+  fi
+fi
+
+if [[ -f "$INSTALL_DIR/explainer_studio/package.json" && ! -d "$INSTALL_DIR/explainer_studio/node_modules" ]]; then
+  if command -v npm >/dev/null 2>&1; then
+    log_info "正在安装科普动画工坊 Remotion 渲染依赖 ..."
+    npm --prefix "$INSTALL_DIR/explainer_studio" ci --no-audit --no-fund
+  else
+    log_warn "未检测到 npm，跳过 Remotion 依赖安装；如需渲染科普动画请执行 npm --prefix explainer_studio ci。"
   fi
 fi
 

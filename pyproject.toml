@@ -1,6 +1,6 @@
 [project]
 name = "cuestudio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first AI video production studio for automated multi-platform briefings, LLM leaderboards, and Remotion explainer animations."
 readme = "README.md"
 license = "MIT"
